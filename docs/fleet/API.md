@@ -151,3 +151,27 @@ The response data is an ordered array of `{id,state,code?}` records:
 HTTP 200 does not mean every node succeeded. Reconcile unknown outcomes against node details and audit history before retrying. Revocation cannot be undone; disabling management does not stop the server or its containers. No remote shell or Docker side effect is executed by this endpoint.
 
 The management page supports selection within one 50-row page and shows each result separately. Its optional 30-second refresh reads the registry snapshots and pauses during selection or modal/detail interaction; it does not replace or start the server-side health monitor.
+
+## Native management page integration
+
+The Fleet node list and detail drawer can open the existing home, file, container,
+website, MySQL, application catalog, installed applications, firewall and cronjob
+pages. The sidebar and Fleet shortcuts use the same node-switch procedure:
+refresh node options, check approval/online/panel-proxy eligibility and compare
+the remote Agent version to the local Agent version before changing CurrentNode.
+Native Agent requests then use the existing API modules and proxy middleware.
+
+The layout recreates native page instances on a node change so keep-alive data
+does not survive across nodes. Community selector failures do not silently
+change the current remote node to local. Use the explicit local switch to return.
+
+The bridge includes explicitly selected dashboard and OpenResty HTTP routes.
+The dashboard system-restart endpoint and WebSocket/terminal/console remain
+outside the supported bridge. Application icon URLs also carry the selected
+node because browser image requests do not use the Axios interceptor.
+
+The integration tests exercise representative paths over two independent mTLS
+listeners and Unix-socket backends. The backends are test doubles; this does not
+establish that every upstream native page or destructive operation is supported.
+Real installed Agent/browser acceptance tests, upstream Core-only/xpack routes
+and WebSocket features remain separate work.
