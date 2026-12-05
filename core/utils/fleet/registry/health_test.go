@@ -43,3 +43,26 @@ func TestProbeLifecycle(t *testing.T){
 	if err=m.Revoke(ctx,"admin",n.ID);err!=nil{t.Fatal(err)}
 	if err=m.RecordProbe(ctx,n,s.now().Add(time.Second),"online",h,10);!errors.Is(err,ErrStateConflict){t.Fatalf("revoked: %v",err)}
 }
+
+func TestMetricHistoryAndRetention(t *testing.T){
+	s,db,csr:=setup(t)
+	for _,migrate:=range []func(*gorm.DB)error{MigrateCredentials,MigrateManagement,MigrateHealth}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
+	m:=&Management{store:s};ctx:=context.Background()
+	inv:=issue(t,s,"metrics","https://10.0.0.8:9443")
+	n,err:=s.Consume(ctx,inv.Token,csr);if err!=nil{t.Fatal(err)}
+	if err=m.Approve(ctx,"admin",n.ID,n.CSRFingerprint);err!=nil{t.Fatal(err)}
+	n,err=m.Get(ctx,n.ID);if err!=nil{t.Fatal(err)}
+	now:=s.now().UTC()
+	cpu,mem,disk:=23.5,61.2,72.1
+	h:=&fleet.Health{NodeID:n.ID,Protocol:fleet.ProtocolVersion,CPUs:4,Resources:&fleet.Resources{CPUPercent:&cpu,MemoryPercent:&mem,RootDiskPercent:&disk,MemoryTotal:1000,MemoryAvailable:388,RootDiskTotal:2000,RootDiskFree:558,NetworkBytesSent:12345,NetworkBytesRecv:67890}}
+	if err=m.RecordProbe(ctx,n,now,"online",h,12);err!=nil{t.Fatal(err)}
+	items,err:=m.Metrics(ctx,n.ID,time.Time{},time.Time{},100)
+	if err!=nil||len(items)!=1||items[0].CPUPercent==nil||*items[0].CPUPercent!=cpu||items[0].NetworkBytesRecv!=67890{t.Fatalf("metric history: %+v %v",items,err)}
+	if _,err=m.Metrics(ctx,n.ID,now.Add(-15*24*time.Hour),now,100);!errors.Is(err,ErrInvalidInput){t.Fatalf("retention window accepted: %v",err)}
+	future:=now.Add(15*24*time.Hour);s.now=func()time.Time{return future}
+	n,err=m.Get(ctx,n.ID);if err!=nil{t.Fatal(err)}
+	h2:=*h
+	if err=m.RecordProbe(ctx,n,future,"online",&h2,12);err!=nil{t.Fatal(err)}
+	var count int64
+	if err=db.Model(&MetricSample{}).Where("node_id = ?",n.ID).Count(&count).Error;err!=nil||count!=1{t.Fatalf("retention purge count=%d err=%v",count,err)}
+}
