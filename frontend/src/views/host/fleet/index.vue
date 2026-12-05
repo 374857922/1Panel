@@ -67,26 +67,27 @@
             <div class="filter-bar">
                 <el-input
                     v-model="filters.q"
+                    :disabled="busy"
                     clearable
                     class="search-input"
                     placeholder="搜索名称、地址或备注"
                     @keyup.enter="applyFilters"
                     @clear="applyFilters"
                 />
-                <el-select v-model="filters.state" clearable placeholder="全部管理状态" class="filter-select" @change="applyFilters">
+                <el-select v-model="filters.state" :disabled="busy" clearable placeholder="全部管理状态" class="filter-select" @change="applyFilters">
                     <el-option label="待审批" value="pending" />
                     <el-option label="已启用" value="approved" />
                     <el-option label="已禁用" value="disabled" />
                     <el-option label="已吊销" value="revoked" />
                 </el-select>
-                <el-select v-model="filters.connectivity" clearable placeholder="全部连接状态" class="filter-select" @change="applyFilters">
+                <el-select v-model="filters.connectivity" :disabled="busy" clearable placeholder="全部连接状态" class="filter-select" @change="applyFilters">
                     <el-option label="在线" value="online" />
                     <el-option label="连接过期" value="stale" />
                     <el-option label="不可达" value="unreachable" />
                     <el-option label="未配置凭据" value="unconfigured" />
                     <el-option label="未知" value="unknown" />
                 </el-select>
-                <el-select v-model="filters.group" clearable filterable placeholder="全部分组" class="filter-select" @change="applyFilters">
+                <el-select v-model="filters.group" :disabled="busy" clearable filterable placeholder="全部分组" class="filter-select" @change="applyFilters">
                     <el-option v-for="group in groups" :key="group" :label="group" :value="group" />
                 </el-select>
                 <el-button type="primary" :disabled="busy" @click="applyFilters">查询</el-button>
@@ -150,7 +151,7 @@
         <el-card v-if="batchResults.length" class="section-card">
             <template #header>
                 <div class="section-heading">
-                    <span>最近批量{{ batchLabel(batchAction) }}结果</span>
+                    <span>最近批量{{ batchLabel(lastBatchAction) }}结果</span>
                     <el-button link @click="batchResults = []">关闭</el-button>
                 </div>
             </template>
@@ -422,6 +423,7 @@ const nodeTable = ref<{ clearSelection: () => void }>();
 const autoRefresh = ref(true);
 const showBatch = ref(false);
 const batchAction = ref<FleetBatchAction>('disable');
+const lastBatchAction = ref<FleetBatchAction>('disable');
 const batchGroup = ref('');
 const batchTargets = ref<FleetNode[]>([]);
 const batchResults = ref<FleetBatchResult[]>([]);
@@ -561,6 +563,7 @@ function executeBatch() {
         const targets = [...batchTargets.value];
         const action = batchAction.value;
         if (!targets.length) return;
+        lastBatchAction.value = action;
         batchNames.value = Object.fromEntries(targets.map(n => [n.id, n.displayName || n.name]));
         try {
             batchResults.value = (await fleetBatch(targets.map(n => n.id), action, batchGroup.value.trim())).data || [];
@@ -570,7 +573,7 @@ function executeBatch() {
         } finally {
             showBatch.value = false;
             await refreshAll();
-            if (selected.value) {
+            if (detailVisible.value && selected.value) {
                 const id = selected.value.id;
                 selected.value = (await fleetNodeDetail(id)).data;
                 clearDetailData();
@@ -862,8 +865,9 @@ async function refreshAutomatically() {
     busy.value = true;
     try {
         await Promise.all([loadNodes(), loadSummary(), loadGroups()]);
+        if (error.value === '自动刷新失败，可手动刷新节点数据。') error.value = '';
     } catch {
-        error.value = '自动刷新失败，可手动刷新节点数据。';
+        if (!error.value) error.value = '自动刷新失败，可手动刷新节点数据。';
     } finally {
         busy.value = false;
     }
