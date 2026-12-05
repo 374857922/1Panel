@@ -49,7 +49,7 @@
                         <el-button size="small" :disabled="busy || selectedRows.length === 0" @click="probeSelected">
                             探测所选（{{ selectedRows.length }}）
                         </el-button>
-                        <el-button size="small" :disabled="busy" @click="showInvitations = !showInvitations">
+                        <el-button size="small" :disabled="busy" @click="toggleInvitations">
                             {{ showInvitations ? '收起邀请记录' : '邀请记录' }}
                         </el-button>
                     </div>
@@ -256,8 +256,9 @@
                 <div class="detail-actions">
                     <el-button v-if="selected.state === 'pending'" type="primary" @click="showApprove = true">核验并审批</el-button>
                     <template v-if="selected.state === 'approved'">
+                        <el-button v-if="!certificate" type="primary" :disabled="busy" @click="issueCertificate">签发 Agent 证书</el-button>
+                        <el-button v-if="certificate" :disabled="busy" @click="exportPairing">导出配对文件</el-button>
                         <el-button :disabled="busy" @click="probeCurrent">立即探测</el-button>
-                        <el-button :disabled="busy" @click="exportPairing">导出配对文件</el-button>
                         <el-button :disabled="busy" @click="changeNodeState('disable')">禁用节点</el-button>
                     </template>
                     <el-button v-if="selected.state === 'disabled'" type="success" :disabled="busy" @click="changeNodeState('enable')">重新启用</el-button>
@@ -271,6 +272,15 @@
                     <el-input :model-value="selected.csrFingerprint" readonly />
                     <el-button class="copy-button" @click="copyText(selected.csrFingerprint)">复制指纹</el-button>
                 </div>
+
+                <template v-if="certificate">
+                    <h3>Agent 证书</h3>
+                    <el-descriptions :column="2" border>
+                        <el-descriptions-item label="SHA-256 指纹" :span="2"><span class="break-text">{{ certificate.fingerprint }}</span></el-descriptions-item>
+                        <el-descriptions-item label="有效期至">{{ formatTime(certificate.notAfter) }}</el-descriptions-item>
+                        <el-descriptions-item label="控制平面 ID">{{ certificate.controlPlaneId }}</el-descriptions-item>
+                    </el-descriptions>
+                </template>
 
                 <template v-if="health?.health">
                     <h3>主机运行状态</h3>
@@ -353,9 +363,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import {
-    fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetInvitations, fleetRevokeInvitation,
+    fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation,
     fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch,
-    type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation,
+    type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
     type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction,
 } from '@/api/modules/fleet';
 
@@ -374,6 +384,7 @@ const summary = ref<FleetNodeSummary>({
 const filters = ref({ q: '', state: '', connectivity: '', group: '' });
 const selected = ref<FleetNode>();
 const health = ref<FleetHealth>();
+const certificate = ref<FleetCertificate>();
 const containers = ref<FleetContainer[]>([]);
 const operations = ref<FleetOperation[]>([]);
 const busy = ref(false);
@@ -503,6 +514,7 @@ function probeSelected() {
 }
 function clearDetailData() {
     health.value = undefined;
+    certificate.value = undefined;
     containers.value = [];
     operations.value = [];
     approvalFingerprint.value = '';
@@ -516,6 +528,8 @@ function openDetail(node: FleetNode) {
         selected.value = detail.data;
         health.value = status.data;
         if (node.state === 'approved') {
+            try { certificate.value = (await fleetCertificate(node.id)).data; }
+            catch { certificate.value = undefined; }
             operations.value = (await fleetOperations(node.id)).data || [];
         }
     });
@@ -588,6 +602,15 @@ function approveNode() {
         await Promise.all([loadNodes(), loadSummary()]);
         selected.value = (await fleetNodeDetail(node.id)).data;
         notice.value = '节点已审批。下一步请签发证书并导入配对文件。';
+    });
+}
+function issueCertificate() {
+    return run(async () => {
+        const node = selected.value;
+        if (!node || node.state !== 'approved' || certificate.value) return;
+        await fleetPost(node.id, 'certificate');
+        certificate.value = (await fleetCertificate(node.id)).data;
+        notice.value = 'Agent 证书已签发。下一步导出配对文件，并在目标服务器导入。';
     });
 }
 function probeCurrent() {
@@ -670,6 +693,10 @@ function invitationTagType(invitation: FleetInvitation): 'success' | 'warning' |
 }
 function invitationCanRevoke(invitation: FleetInvitation) {
     return invitationStatus(invitation) === 'pending';
+}
+function toggleInvitations() {
+    showInvitations.value = !showInvitations.value;
+    if (showInvitations.value) return run(loadInvitations);
 }
 function refreshContainers() {
     return run(async () => {
