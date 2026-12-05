@@ -25,6 +25,7 @@ func positiveID(m map[string]json.RawMessage,key string)bool{
 func prepareNativeBody(action string,raw json.RawMessage,confirm bool)(json.RawMessage,error){
 	bad:=errors.New("invalid native payload")
 	if len(raw)==0||len(raw)>80<<10{return nil,bad}
+	if action=="backup.schedule"{return prepareBackupSchedule(raw,confirm)}
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw,&m)!=nil||m==nil{return nil,bad}
 	// Compatibility with the old two-phase payload: only submit create.

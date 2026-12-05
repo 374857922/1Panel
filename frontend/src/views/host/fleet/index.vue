@@ -494,6 +494,7 @@
                         <el-option label="应用安装" value="app.install" />
                         <el-option label="已安装应用操作（更新/卸载/启停）" value="app.operate" />
                         <el-option label="创建备份" value="backup.create" />
+                        <el-option label="创建定时备份策略" value="backup.schedule" />
                         <el-option label="恢复备份（危险操作）" value="backup.restore" />
                     </el-select>
                 </el-form-item>
@@ -536,6 +537,7 @@
                     <el-checkbox v-model="nativeBatchConfirm">我已核对各节点资源 ID、路径及参数，允许执行操作</el-checkbox>
                 </el-form-item>
             </el-form>
+            <el-alert v-if="nativeBatchAction === 'backup.schedule'" type="info" :closable="false" title="每个节点使用自己的原生计划任务和备份账号。支持目录、应用、网站、数据库；五字段 Cron 表达式按节点时区执行。请填写各节点实际资源和账号 ID，预检查仅验证时间表达式。" />
             <el-alert v-if="nativeBatchAction === 'backup.restore'" type="warning" :closable="false" title="恢复操作可能覆盖目标服务器现有数据。请先执行预检查，并确保有可用的独立备份。" />
             <el-table v-if="nativeBatchResults.length" :data="nativeBatchResults" row-key="nodeId">
                 <el-table-column prop="nodeId" label="节点 ID" min-width="180" />

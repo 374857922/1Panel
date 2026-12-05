@@ -112,5 +112,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Persist acknowledged transfer bytes in paired operation records; live task-center polling and separate checksum confirmation.
 - [ ] Restart-safe transfer session metadata, explicit resume and Agent staging lifecycle.
 - [x] Automatic read-only reconciliation of persisted native task IDs when Fleet monitoring is enabled; resumes after Core restart without replay.
-- [ ] Durable mutation dispatcher, scheduled multi-node backup policies, and coordinated native Agent/Core upgrades.
+- [x] Batch provisioning of native node-local recurring backup jobs (directory/app/website/database); explicit account IDs and cron preflight.
+- [ ] Central backup policy inventory, updates/deletion, account/resource preflight and run history aggregation.
+- [ ] Durable mutation dispatcher and coordinated native Agent/Core upgrades.
 - [ ] Real-host end-to-end acceptance of the complete Fleet workflow.

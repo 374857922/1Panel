@@ -271,3 +271,13 @@ GET /api/v2/core/fleet/inventory/metrics?nodes=uuid1,uuid2&hours=6 compares up t
 ### Node availability alerts
 
 Health probes now persist availability transitions to the existing audit table atomically with the accepted observation. Repeated identical states do not generate duplicate events; an initial successful probe is not a recovery. GET /api/v2/core/fleet/health/alerts?before=&limit=50 and the audit dialog's health filter expose these events. The scheduled monitor and manual probe both reuse the configured HTTPS circuit-alert webhook queue (1PANEL_FLEET_ALERT_WEBHOOK_URL). Scheduled probes require 1PANEL_FLEET_MONITOR=true. The webhook is best-effort with a bounded in-memory queue; audit entries persist, but webhook delivery is not a durable retry system. Flapping nodes can generate repeated transition events. Threshold alerts for resource utilization are not implemented by this transition mechanism.
+
+### Batch recurring backup provisioning
+
+Use `POST /batch/native` with `action: "backup.schedule"`, per-node targets, and `dryRun: true` first. Execution requires `confirm: true`. Example target body:
+
+```json
+{"name":"fleet-daily","type":"directory","spec":"0 3 * * *","sourceDir":"/opt/data","sourceAccountIDs":"1,2","downloadAccountID":1,"retainCopies":7,"retryTimes":2,"timeout":3600}
+```
+
+Supported types: directory (one absolute directory), app (appID), website (website), database (dbType and dbName). Account IDs are node-local. Schedule uses the target node time zone, not Core time. Dry run verifies the native schedule expression, not backup credentials, resource existence or available disk space. The native plan persists on the node and can be managed from its original Cronjob page. A confirmed operation means the schedule was created, not that a backup has run. Use unique names per node; unknown responses must be checked in the native Cronjob page, not blindly replayed. Central policy inventory and run aggregation are not implemented yet.

@@ -128,6 +128,7 @@ func nativeActionSpec(action string)(nativeSpec,bool){
 	case "compose.update":return nativeSpec{"compose","update",http.MethodPost,"/api/v2/containers/compose/update",20*time.Minute},true
 	case "app.install":return nativeSpec{"app","install",http.MethodPost,"/api/v2/apps/install",20*time.Minute},true
 	case "app.operate":return nativeSpec{"app","operate",http.MethodPost,"/api/v2/apps/installed/op",20*time.Minute},true
+	case "backup.schedule":return nativeSpec{"backup","schedule",http.MethodPost,"/api/v2/cronjobs",30*time.Second},true
 	case "backup.create":return nativeSpec{"backup","create",http.MethodPost,"/api/v2/backups/backup",30*time.Minute},true
 	case "backup.restore":return nativeSpec{"backup","restore",http.MethodPost,"/api/v2/backups/recover",30*time.Minute},true
 	default:return nativeSpec{},false
@@ -151,7 +152,7 @@ func(a API)batchNative(c *gin.Context){
 		n,_,err:=a.eligibleNode(c.Request.Context(),t.NodeID,"panel-proxy");if err!=nil{res.Code="NODE_OR_PANEL_PROXY_UNAVAILABLE";out[i]=res;return}
 		composeCreate:=req.Action=="compose.create"||req.Action=="compose.deploy"
 		appAction:=req.Action=="app.install"||req.Action=="app.operate"
-		if req.DryRun&&!composeCreate&&!appAction{res.State="ready";out[i]=res;return}
+		if req.DryRun&&!composeCreate&&!appAction&&req.Action!="backup.schedule"{res.State="ready";out[i]=res;return}
 		select{case sem<-struct{}{}:case <-c.Request.Context().Done():res.State="not_attempted";res.Code="REQUEST_CANCELLED";out[i]=res;return};defer func(){<-sem}()
 		client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{res.Code="FLEET_CLIENT_UNAVAILABLE";out[i]=res;return};defer client.CloseIdleConnections()
 		if composeCreate{
@@ -173,11 +174,19 @@ func(a API)batchNative(c *gin.Context){
 			err:=resolveAppPayload(check,client.Client,endpoint,actor(c),req.Action,payload);cancel();stop()
 			if err!=nil{res.Code="APP_PREFLIGHT_FAILED";out[i]=res;return}
 		}
+		if req.Action=="backup.schedule"{
+			watch,stop:=client.watch(c.Request.Context());check,cancel:=context.WithTimeout(watch,15*time.Second)
+			specBody,_:=json.Marshal(map[string]string{"spec":stringField(payload,"spec")})
+			status,response,e:=fleet.RemotePanelRequest(check,client.Client,endpoint,actor(c),http.MethodPost,"/api/v2/cronjobs/next",specBody)
+			cancel();stop()
+			var v struct{Code int `json:"code"`;Data []string `json:"data"`}
+			if e!=nil||status!=200||json.Unmarshal(response,&v)!=nil||v.Code!=200||len(v.Data)==0{res.Code="BACKUP_SCHEDULE_PREFLIGHT_FAILED";out[i]=res;return}
+		}
 		if req.DryRun{res.State="ready";out[i]=res;return}
 		// Each dispatch has its own Core-generated native task ID. Never
 		// replay a browser-supplied task ID on multiple nodes.
 		taskID:=uuid.NewString()
-		payload["taskID"],_=json.Marshal(taskID)
+		if req.Action!="backup.schedule"{payload["taskID"],_=json.Marshal(taskID)}
 		body,_:=json.Marshal(payload)
 		tracked:=nativeTaskExpected(req.Action,payload)
 		resourceID:=""
