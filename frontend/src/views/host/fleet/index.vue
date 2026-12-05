@@ -6,6 +6,7 @@
         <el-card>
             <template #header>节点列表 / Nodes</template>
             <el-button :disabled="busy" @click="refreshNodes">刷新节点</el-button>
+            <el-button :disabled="busy || !nodes.some(n => n.state === 'approved')" @click="probeAll">批量探测</el-button>
             <el-button :disabled="busy" @click="showEnrollment = !showEnrollment">注册节点</el-button>
             <el-table :data="nodes" row-key="id" highlight-current-row>
                 <el-table-column prop="name" label="节点" />
@@ -136,6 +137,40 @@ function clearNode() {
     fingerprint.value = '';
 }
 function refreshNodes() { return run(loadNodes); }
+function probeAll() {
+    return run(async () => {
+        const targets = nodes.value.filter(n => n.state === 'approved');
+        if (targets.length === 0) {
+            notice.value = '没有可探测的已审批节点。';
+            return;
+        }
+        let cursor = 0;
+        let succeeded = 0;
+        let failed = 0;
+        const worker = async () => {
+            while (true) {
+                const index = cursor++;
+                if (index >= targets.length) return;
+                const node = targets[index];
+                try {
+                    await fleetPost(node.id, 'probe');
+                    succeeded++;
+                } catch {
+                    failed++;
+                }
+            }
+        };
+        const workers = Array.from({ length: Math.min(4, targets.length) }, () => worker());
+        await Promise.all(workers);
+        await loadNodes();
+        if (selected.value) {
+            try { health.value = (await fleetHealth(selected.value.id)).data; }
+            catch { health.value = undefined; }
+        }
+        notice.value = '批量探测完成：' + succeeded + ' 台成功，' + failed + ' 台失败。';
+    });
+}
+
 function selectNode(n: FleetNode) {
     return run(async () => {
         selected.value = n;
