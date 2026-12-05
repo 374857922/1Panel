@@ -32,7 +32,9 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Optional periodic monitor.
 - [ ] Alert routing and notification policies.
 - [ ] Historical metrics and fleet-wide charts.
-- [ ] Large fleet pagination/search UX validation.
+- [x] Database-side search/filter, group discovery and fleet summary counts.
+- [x] Cursor-based frontend pagination to avoid loading the entire fleet.
+- [ ] Large fleet pagination/search UX validation with 1,000+ real nodes.
 
 ## Stage 3 — Secure native Agent bridge **Implemented, limited scope**
 
@@ -56,7 +58,9 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Fallback to local when selected node is no longer eligible.
 - [x] Fleet administration page for enrollment, approval, probe and Docker operations.
 - [x] Node display-name/group/remark editing, batch health probe and revoked-node cleanup.
-- [ ] Better group/filter/search UI and per-node capability display.
+- [x] Fleet overview counters, server-side search, lifecycle/connectivity/group filters, invitation history and revoke.
+- [x] Node detail drawer with host resource snapshot, approval metadata and lifecycle actions.
+- [ ] Real-world UX validation and per-node capability display.
 - [ ] Localized UI and accessible keyboard interaction.
 - [ ] Real multi-node user acceptance testing.
 
