@@ -2,7 +2,7 @@
 
 1Panel Fleet is a community-oriented multi-server management extension built on top of the 1Panel `dev-v2` codebase. It aims to let one control plane manage multiple 1Panel Agents while retaining the existing 1Panel operations UI and agent capabilities.
 
-> Status: certificate primitives and persistent enrollment registry implemented. No network enrollment endpoints, authenticated transport, certificate delivery or remote operation UI are enabled yet.
+> Status: certificate primitives, persistent enrollment registry, Linux CA storage and isolated mTLS transport implemented. Transport is not wired into Core/Agent startup or management routes; no network enrollment or remote operation UI is enabled.
 
 ## Product goals
 
@@ -51,3 +51,7 @@
 - `VerifyAgentCertificate` / `VerifyControlPlaneClientCertificate`: verify the CA chain, EKU, node/control-plane URI identity, certificate lifetime, and registered IP SAN.
 
 The internal `core/utils/fleet/registry` package adds SQLite/GORM migrations, name/endpoint-bound invitations, one-time consumption with rollback, CSR validation, pending approval, bounded node listing, and terminal registry revocation. Approval must match a CSR fingerprint verified out-of-band by the administrator. Approval does not issue a certificate or authorize remote access. Revocation does not yet terminate any network connections. Network admission, request limits, audit integration, certificate storage/delivery, and authorization remain required before enabling any endpoints.
+
+## Transport foundation
+
+The Core-side Fleet package includes TLS 1.3 configuration for both peers, per-node certificate identity, mandatory fingerprint authorization callbacks, a destination-pinned HTTP client without environment proxy/redirect/reuse, and per-request Agent authorization. Linux CA storage uses a trusted 0700 directory and atomic no-overwrite 0600 bundle publication. The private key is not encrypted at rest; protect the host and backups. Current transport tests use an isolated HTTPS server and do not activate 1Panel APIs. Existing in-flight requests are not cancelled on revocation. Persistent certificate authorization, issuance/delivery, rotation, Agent packaging and integration remain pending.
