@@ -10,6 +10,7 @@
                 <el-switch v-model="autoRefresh" active-text="自动刷新（30秒）" />
                 <el-button :disabled="busy" @click="refreshAllAction">刷新数据</el-button>
                 <el-button :disabled="busy" @click="showCertificateInventory = true">{{ t('fleetDialogs.certificateInventory') }}</el-button>
+                <el-button :disabled="busy" @click="showOperationCenter = true">运维任务中心</el-button>
                 <el-button :disabled="busy" @click="showAudit = true">{{ t('fleetDialogs.audit') }}</el-button>
                 <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openNativeBatch">多节点批量运维</el-button>
                 <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openAgentUpgrade">Agent 滚动升级</el-button>
@@ -472,7 +473,7 @@
                         <el-table-column prop="action" label="操作" width="90" />
                         <el-table-column prop="state" label="结果" width="100" />
                         <el-table-column label="任务" width="120">
-                            <template #default="{ row }"><el-button v-if="row.resourceId && ['compose','app','backup'].includes(row.resourceType) && ['submitted','started'].includes(row.state)" link type="primary" :disabled="busy" @click="reconcileHistory(row)">核对任务</el-button></template>
+                            <template #default="{ row }"><el-button v-if="row.resourceId && ['compose','app','backup'].includes(row.resourceType) && ['submitted','started','unknown'].includes(row.state)" link type="primary" :disabled="busy" @click="reconcileHistory(row)">核对任务</el-button></template>
                         </el-table-column>
                     </el-table>
                 </template>
@@ -606,6 +607,7 @@
         />
         <FleetCertificateInventoryDialog v-model="showCertificateInventory" @select="openNodeDetail" />
         <FleetAuditDialog v-model="showAudit" />
+        <FleetOperationCenter v-model="showOperationCenter" />
         <FleetCertificateRotationDialog
             v-if="rotationTarget"
             v-model="showRotation"
@@ -623,6 +625,7 @@
 import { isAxiosError } from 'axios';
 import { useI18n } from 'vue-i18n';
 import FleetAuditDialog from './FleetAuditDialog.vue';
+import FleetOperationCenter from './FleetOperationCenter.vue';
 import FleetCertificateInventoryDialog from './FleetCertificateInventoryDialog.vue';
 import FleetCertificateRotationDialog from './FleetCertificateRotationDialog.vue';
 import { downloadFleetPairing } from './pairing-download';
@@ -718,6 +721,7 @@ const health = ref<FleetHealth>();
 const certificate = ref<FleetCertificate>();
 const certificateState = ref<'idle' | 'missing' | 'ready' | 'unavailable'>('idle');
 const showAudit = ref(false);
+const showOperationCenter = ref(false);
 const showCertificateInventory = ref(false);
 const showRotation = ref(false);
 const rotationTarget = ref<{ node: FleetNode; fingerprint: string }>();
@@ -1369,7 +1373,7 @@ async function copyText(value: string) {
 }
 async function refreshAutomatically() {
     if (!autoRefresh.value || busy.value || document.hidden || selectedRows.value.length ||
-        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showRotation.value || showCertificateInventory.value || showNativeBatch.value || showAgentUpgrade.value || showFileTransfer.value || chosenContainers.value.length) return;
+        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showOperationCenter.value || showRotation.value || showCertificateInventory.value || showNativeBatch.value || showAgentUpgrade.value || showFileTransfer.value || chosenContainers.value.length) return;
     busy.value = true;
     try {
         await Promise.all([loadNodes(), loadSummary(), loadGroups(), loadResources()]);

@@ -51,6 +51,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/nodes/:id/certificate/rotate",a.rotateCert)
 	g.GET("/nodes/:id/certificate",a.certificate)
 	g.GET("/audit",a.audit)
+	g.GET("/operations",a.operationPage)
 	g.POST("/nodes/:id/pairing",a.pairing)
 	g.POST("/nodes/:id/probe",a.probe)
 	g.GET("/nodes/:id/health",a.healthStatus)
@@ -260,4 +261,10 @@ func (a API) batchNodes(c *gin.Context) {
 	if !read(c, &v) { return }
 	items, err := a.Store.BatchNodes(c.Request.Context(), actor(c), v)
 	result(c, items, err)
+}
+
+func(a API)operationPage(c *gin.Context){
+	n,yes:=limit(c);if !yes{return}
+	page,err:=a.Store.SearchOperations(c.Request.Context(),registry.OperationSearch{NodeID:c.Query("nodeId"),State:c.Query("state"),ResourceType:c.Query("resourceType"),Before:c.Query("before"),Limit:n})
+	result(c,page,err)
 }

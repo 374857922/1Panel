@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -102,7 +103,7 @@ func(a API)reconcileNativeTask(c *gin.Context){
 	if op.ResourceType!="compose"&&op.ResourceType!="app"&&op.ResourceType!="backup"{fail(c,400,"FLEET_INVALID_INPUT");return}
 	if _,err:=uuid.Parse(op.ResourceID);err!=nil{fail(c,400,"FLEET_NO_NATIVE_TASK");return}
 	res.TaskID=op.ResourceID
-	if op.State!="submitted"&&op.State!="started"{ok(c,res);return}
+	if op.State!="submitted"&&op.State!="started"&&op.State!="unknown"{ok(c,res);return}
 	n,_,err:=a.eligibleNode(ctx,op.NodeID,"panel-proxy");if err!=nil{result(c,nil,err);return}
 	client,endpoint,err:=a.clientForNode(ctx,n);if err!=nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return};defer client.CloseIdleConnections()
 	watch,stop:=client.watch(ctx);defer stop()
@@ -113,6 +114,12 @@ func(a API)reconcileNativeTask(c *gin.Context){
 	case "Failed":res.State="rejected";res.Code="NATIVE_TASK_FAILED"
 	default:res.Code="NATIVE_TASK_PENDING_OR_MISSING";ok(c,res);return
 	}
-	if err:=a.Store.FinishOperation(ctx,op.ID,res.State);err!=nil{result(c,nil,err);return}
+	if err:=a.Store.ReconcileNativeOperation(ctx,op.ID,res.State);err!=nil{
+		if errors.Is(err,registry.ErrStateConflict){
+			latest,e:=a.Store.Operation(ctx,op.NodeID,op.ID)
+			if e==nil&&(latest.State=="confirmed"||latest.State=="rejected"){res.State=latest.State;res.Code="";ok(c,res);return}
+		}
+		result(c,nil,err);return
+	}
 	ok(c,res)
 }

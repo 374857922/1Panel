@@ -26,7 +26,7 @@ func TestAdminRegistration(t *testing.T){
 	db,err:=gorm.Open(sqlite.Open(filepath.Join(t.TempDir(),"test.db")),&gorm.Config{Logger:logger.Default.LogMode(logger.Silent)})
 	if err!=nil{t.Fatal(err)}
 	raw,err:=db.DB();if err!=nil{t.Fatal(err)};raw.SetMaxOpenConns(1);defer raw.Close()
-	for _,migrate:=range []func(*gorm.DB)error{registry.Migrate,registry.MigrateCredentials,registry.MigrateManagement}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
+	for _,migrate:=range []func(*gorm.DB)error{registry.Migrate,registry.MigrateCredentials,registry.MigrateManagement,registry.MigrateOperations}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
 	r:=gin.New()
 	cp:="a1b2c3d4-e5f6-4789-8abc-0123456789ab"
 	ca,err:=fleet.NewCertificateAuthority(cp,time.Now().UTC().Truncate(time.Second).Add(-7*24*time.Hour),5*365*24*time.Hour)
@@ -171,4 +171,9 @@ func TestAdminRegistration(t *testing.T){
 	}
 	call("GET", "/audit?order=desc&after=1", "", true, true, 400)
 	call("GET", "/audit?order=asc&before=1", "", true, true, 400)
+	call("GET","/operations","",false,true,403)
+	call("GET","/operations","",true,false,403)
+	call("GET","/operations?state=invalid","",true,true,400)
+	call("GET","/operations?before=invalid","",true,true,400)
+	call("GET","/operations","",true,true,200)
 }

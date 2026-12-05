@@ -122,6 +122,7 @@ export interface FleetOperation {
     action: string;
     state: string;
     createdAt: string;
+    finishedAt?: string;
 }
 export interface FleetHealth {
     nodeId: string;
@@ -298,3 +299,10 @@ export interface FleetResourceNode {
 }
 export interface FleetResourceInventory { nodes: FleetResourceNode[]; nextAfter?: string }
 export const fleetResourceInventory = (after = '', group = '') => http.get<FleetResourceInventory>(prefix + '/inventory/resources', { after, group, limit: 50 }, cfg);
+
+export interface FleetOperationRow extends FleetOperation {
+    nodeName: string;
+    nodeDisplayName: string;
+}
+export const fleetOperationPage = (params: { nodeId?: string; state?: string; resourceType?: string; before?: string; limit?: number } = {}) =>
+    http.get<{ items: FleetOperationRow[]; nextBefore?: string }>(prefix + '/operations', { limit: 50, ...params }, cfg);

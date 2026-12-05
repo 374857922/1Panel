@@ -51,12 +51,27 @@ func(m *Management)BeginOperation(ctx context.Context,actor string,node Node,a f
 	return op,nil
 }
 func(m *Management)FinishOperation(ctx context.Context,id,state string)error{
+	return m.finishOperation(ctx,id,state,false)
+}
+
+// ReconcileNativeOperation records an outcome verified by the native task API.
+// It never dispatches or retries the original mutation.
+func(m *Management) ReconcileNativeOperation(ctx context.Context,id,state string)error{
+	if state!="confirmed"&&state!="rejected"{return ErrInvalidInput}
+	return m.finishOperation(ctx,id,state,true)
+}
+func(m *Management)finishOperation(ctx context.Context,id,state string,verified bool)error{
 	if !validID(id)||(state!="confirmed"&&state!="unknown"&&state!="rejected"&&state!="submitted"){return ErrInvalidInput}
 	return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
 		var op Operation
-		if err:=tx.Where("id = ? AND state IN ?",id,[]string{"started","submitted"}).Take(&op).Error;err!=nil{
+		states:=[]string{"started","submitted"}
+		if verified{states=append(states,"unknown")}
+		if err:=tx.Where("id = ? AND state IN ?",id,states).Take(&op).Error;err!=nil{
 			if err==gorm.ErrRecordNotFound{return ErrStateConflict}
 			return err
+		}
+		if verified{
+			if op.ResourceType!="compose"&&op.ResourceType!="app"&&op.ResourceType!="backup"||!validID(op.ResourceID){return ErrInvalidInput}
 		}
 		if op.State=="submitted"&&state=="submitted"{return nil}
 		now:=m.store.now().UTC()
@@ -104,4 +119,42 @@ func(m *Management) Operation(ctx context.Context,node,id string)(Operation,erro
 	err:=m.store.db.WithContext(ctx).Where("id = ? AND node_id = ?",id,node).Take(&op).Error
 	if err==gorm.ErrRecordNotFound{return Operation{},ErrNotFound}
 	return op,err
+}
+
+type OperationSearch struct {
+	NodeID, State, ResourceType, Before string
+	Limit int
+}
+type OperationRow struct {
+	Operation
+	NodeName string `json:"nodeName"`
+	NodeDisplayName string `json:"nodeDisplayName"`
+}
+type OperationPage struct {
+	Items []OperationRow `json:"items"`
+	NextBefore string `json:"nextBefore,omitempty"`
+}
+
+// SearchOperations provides stable keyset pagination over persisted intent
+// and outcomes, including records of deleted nodes. Payloads are not retained.
+func(m *Management) SearchOperations(ctx context.Context,s OperationSearch)(OperationPage,error){
+	out:=OperationPage{Items:make([]OperationRow,0)}
+	if s.Limit<1||s.Limit>100||(s.NodeID!=""&&!validID(s.NodeID))||(s.Before!=""&&!validID(s.Before)){return out,ErrInvalidInput}
+	switch s.State{case "","started","submitted","confirmed","rejected","unknown":default:return out,ErrInvalidInput}
+	switch s.ResourceType{case "","container","compose","app","backup","file","agent":default:return out,ErrInvalidInput}
+	db:=m.store.db.WithContext(ctx)
+	q:=db.Table("fleet_operations AS o").Select("o.*, COALESCE(n.name, '') AS node_name, COALESCE(n.display_name, '') AS node_display_name").Joins("LEFT JOIN fleet_nodes AS n ON n.id = o.node_id")
+	if s.NodeID!=""{q=q.Where("o.node_id = ?",s.NodeID)}
+	if s.State!=""{q=q.Where("o.state = ?",s.State)}
+	if s.ResourceType!=""{q=q.Where("o.resource_type = ?",s.ResourceType)}
+	if s.Before!=""{
+		var anchor Operation
+		if err:=db.Where("id = ?",s.Before).Take(&anchor).Error;err!=nil{
+			if err==gorm.ErrRecordNotFound{return out,ErrInvalidInput};return out,err
+		}
+		q=q.Where("(o.created_at < ? OR (o.created_at = ? AND o.id < ?))",anchor.CreatedAt,anchor.CreatedAt,anchor.ID)
+	}
+	if err:=q.Order("o.created_at DESC, o.id DESC").Limit(s.Limit+1).Scan(&out.Items).Error;err!=nil{return out,err}
+	if len(out.Items)>s.Limit{out.Items=out.Items[:s.Limit];out.NextBefore=out.Items[len(out.Items)-1].ID}
+	return out,nil
 }

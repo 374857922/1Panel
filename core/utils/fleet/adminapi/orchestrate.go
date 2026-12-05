@@ -175,7 +175,11 @@ func(a API)batchNative(c *gin.Context){
 		}
 		cancel()
 		finish,cancelFinish:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second)
-		if err:=a.Store.FinishOperation(finish,op.ID,state);err!=nil{state,code="unknown","OPERATION_AUDIT_UNCONFIRMED"}
+		if err:=a.Store.FinishOperation(finish,op.ID,state);err!=nil{
+			// A concurrent task reconciliation may already have recorded proof.
+			latest,e:=a.Store.Operation(finish,n.ID,op.ID)
+			if e==nil&&(latest.State=="confirmed"||latest.State=="rejected"){state,code=latest.State,""}else{state,code="unknown","OPERATION_AUDIT_UNCONFIRMED"}
+		}
 		cancelFinish();res.State=state;res.Code=code;out[i]=res
 
 	}(i,target)}

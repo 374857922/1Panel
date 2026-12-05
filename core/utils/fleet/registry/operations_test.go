@@ -49,3 +49,40 @@ func TestNativeSubmittedOperationLifecycle(t *testing.T){
 	if err!=nil||op.State!="confirmed"||op.FinishedAt==nil{t.Fatalf("confirmed %+v %v",op,err)}
 	if err=m.FinishOperation(ctx,op.ID,"rejected");!errors.Is(err,ErrStateConflict){t.Fatalf("rewrote terminal result %v",err)}
 }
+
+func TestOperationCenterPaginationAndVerifiedResolution(t *testing.T){
+	s,db,csr:=setup(t)
+	if err:=MigrateManagement(db);err!=nil{t.Fatal(err)}
+	if err:=MigrateOperations(db);err!=nil{t.Fatal(err)}
+	m:=&Management{store:s};ctx:=context.Background()
+	i:=issue(t,s,"operation-center","https://10.0.0.9:9443")
+	n,err:=s.Consume(ctx,i.Token,csr);if err!=nil{t.Fatal(err)}
+	if err=m.Approve(ctx,"admin",n.ID,n.CSRFingerprint);err!=nil{t.Fatal(err)}
+	n,err=m.Get(ctx,n.ID);if err!=nil{t.Fatal(err)}
+	taskID:="a1b2c3d4-e5f6-4789-8abc-0123456789ab"
+	op,err:=m.BeginNativeOperation(ctx,"admin",n,"compose","deploy",taskID);if err!=nil{t.Fatal(err)}
+	if err=m.FinishOperation(ctx,op.ID,"unknown");err!=nil{t.Fatal(err)}
+	for k:=0;k<4;k++{
+		if _,err=m.BeginNativeOperation(ctx,"admin",n,"app","install",taskID);err!=nil{t.Fatal(err)}
+	}
+	page,err:=m.SearchOperations(ctx,OperationSearch{Limit:2})
+	if err!=nil||len(page.Items)!=2||page.NextBefore==""||page.Items[0].NodeName!=n.Name{t.Fatalf("first page %+v %v",page,err)}
+	seen:=map[string]bool{}
+	for {
+		for _,row:=range page.Items{if seen[row.ID]{t.Fatal("duplicate operation")};seen[row.ID]=true}
+		if page.NextBefore==""{break}
+		page,err=m.SearchOperations(ctx,OperationSearch{Limit:2,Before:page.NextBefore});if err!=nil{t.Fatal(err)}
+	}
+	if len(seen)!=5{t.Fatalf("missing records %v",seen)}
+	page,err=m.SearchOperations(ctx,OperationSearch{Limit:10,NodeID:n.ID,State:"unknown",ResourceType:"compose"})
+	if err!=nil||len(page.Items)!=1||page.Items[0].ID!=op.ID{t.Fatalf("filtered page %+v %v",page,err)}
+	if err=m.ReconcileNativeOperation(ctx,op.ID,"confirmed");err!=nil{t.Fatal(err)}
+	updated,err:=m.Operation(ctx,n.ID,op.ID)
+	if err!=nil||updated.State!="confirmed"||updated.FinishedAt==nil{t.Fatalf("verified result %+v %v",updated,err)}
+	if err=m.ReconcileNativeOperation(ctx,op.ID,"rejected");!errors.Is(err,ErrStateConflict){t.Fatalf("terminal rewrite %v",err)}
+	if err=m.Revoke(ctx,"admin",n.ID);err!=nil{t.Fatal(err)}
+	// Existing historical operations must not depend on live node status.
+	page,err=m.SearchOperations(ctx,OperationSearch{Limit:10,NodeID:n.ID})
+	if err!=nil||len(page.Items)!=5{t.Fatalf("historical records %+v %v",page,err)}
+	if _,err=m.SearchOperations(ctx,OperationSearch{Limit:10,State:"invalid"});!errors.Is(err,ErrInvalidInput){t.Fatalf("invalid state %v",err)}
+}
