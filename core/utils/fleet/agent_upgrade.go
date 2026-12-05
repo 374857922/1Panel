@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -83,10 +82,6 @@ func validateFleetELF(file string)error{
 	case "amd64":if f.Machine!=elf.EM_X86_64{return errors.New("wrong ELF machine")}
 	case "arm64":if f.Machine!=elf.EM_AARCH64{return errors.New("wrong ELF machine")}
 	default:return fmt.Errorf("unsupported update architecture: %s",runtime.GOARCH)
-	}
-	if info,err:=debug.ReadBuildInfo();err==nil&&info.Main.Path!=""&&info.Main.Path!="github.com/1Panel-dev/1Panel/core/cmd/fleet-agent"{
-		// The executable must be the Fleet Agent build, not an arbitrary ELF.
-		return errors.New("unexpected Fleet Agent build metadata")
 	}
 	return nil
 }

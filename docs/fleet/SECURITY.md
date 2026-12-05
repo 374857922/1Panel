@@ -96,7 +96,7 @@ openssl pkey -in fleet-update-private.pem -pubout -out fleet-update-public.pem
 openssl pkey -pubin -in fleet-update-public.pem -outform DER | tail -c 32 | base64 -w0
 ```
 
-Install the PEM public key as root-owned mode 0600 at
+Install the base64 raw 32-byte public key (the command output above) as root-owned mode 0600 at
 `/etc/1panel/fleet-agent/update.pub` on each target. Configure the Core
 environment variable `1PANEL_FLEET_UPDATE_PUBKEY` with the base64 raw 32-byte
 public key. Store the private key only in a protected CI secret; never commit it.
