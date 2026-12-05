@@ -84,7 +84,7 @@ func (m *Management) SetEnabled(ctx context.Context,actor,id string,enabled bool
 	if enabled{from,to,action=Disabled,Approved,"node.enable"}
 	_,err:=mutate(m,ctx,actor,action,func(s *Store)(bool,string,error){
 		e:=transition(s.db.WithContext(ctx).Model(&Node{}).Where("id = ? AND state = ?",id,from).
-			Updates(map[string]any{"state":to,"updated_at":s.now().UTC()}))
+			Updates(map[string]any{"state":to,"updated_at":s.now().UTC(),"probe_generation":gorm.Expr("probe_generation + 1"),"last_probe_at":nil,"probe_state":"","health_json":"","probe_latency_ms":0}))
 		return true,id,e
 	})
 	return err
@@ -123,7 +123,7 @@ func (m *Management) DeleteRevoked(ctx context.Context,actor,id string)error{
 	return err
 }
 
-func (m *Management) Get(ctx context.Context,id string)(Node,error){return m.store.Get(ctx,id)}
+func (m *Management) Get(ctx context.Context,id string)(Node,error){n,e:=m.store.Get(ctx,id);n.Connectivity=Connectivity(n,m.store.now());return n,e}
 
 type Search struct {
 	After string
@@ -141,6 +141,7 @@ func (m *Management) List(ctx context.Context,v Search)([]Node,error){
 	if v.Group!=""{q=q.Where("node_group = ?",v.Group)}
 	nodes:=make([]Node,0)
 	err:=q.Find(&nodes).Error
+	for i:=range nodes{nodes[i].Connectivity=Connectivity(nodes[i],m.store.now())}
 	return nodes,err
 }
 

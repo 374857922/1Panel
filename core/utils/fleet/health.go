@@ -23,6 +23,7 @@ type Health struct{
 	Arch string `json:"arch"`
 	CPUs int `json:"cpus"`
 	UptimeSeconds int64 `json:"uptimeSeconds"`
+	Resources *Resources `json:"resources,omitempty"`
 }
 
 func PinnedCoreAuthorizer(p Pairing)(PeerAuthorizer,error){
@@ -45,7 +46,7 @@ func HealthHandler(p Pairing,check PeerAuthorizer)http.Handler{
 		}
 		host,_:=os.Hostname()
 		w.Header().Set("Content-Type","application/json")
-		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:runtime.GOOS,Arch:runtime.GOARCH,CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second)})
+		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:runtime.GOOS,Arch:runtime.GOARCH,CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second),Resources:collectResources(r.Context())})
 	}),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
 }
 
@@ -62,5 +63,6 @@ func ProbeHealth(ctx context.Context,client *http.Client,endpoint AgentEndpoint,
 	data,err:=io.ReadAll(io.LimitReader(resp.Body,16385))
 	if err!=nil||len(data)>16384{return result,bad}
 	if json.Unmarshal(data,&result)!=nil||result.NodeID!=nodeID||result.Protocol!=ProtocolVersion||result.CPUs<1||result.CPUs>65536||result.UptimeSeconds<0||len(result.Hostname)>255||len(result.OS)>32||len(result.Arch)>32{return Health{},bad}
+	if result.Resources!=nil&&!result.Resources.Valid(){return Health{},bad}
 	return result,nil
 }

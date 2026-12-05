@@ -59,6 +59,9 @@ func Start() {
 	service.CloseTerminalSessions("all", "", "")
 
 	rootRouter := router.Routers()
+	fleetCtx,stopFleet:=context.WithCancel(context.Background())
+	defer stopFleet()
+	startFleetMonitor(fleetCtx)
 
 	if global.CONF.Base.Mode != "stable" {
 		gin.SetMode(gin.DebugMode)

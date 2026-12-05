@@ -115,7 +115,7 @@ func (s *Store) Revoke(ctx context.Context, id, actor string) error {
 	now := s.now().UTC()
 	return transition(s.db.WithContext(ctx).Model(&Node{}).
 		Where("id = ? AND state IN ?", id, []string{Pending, Approved, Disabled}).
-		Updates(map[string]any{"state": Revoked, "revoked_by": actor, "revoked_at": now, "updated_at": now}))
+		Updates(map[string]any{"state": Revoked, "revoked_by": actor, "revoked_at": now, "updated_at": now, "probe_generation":gorm.Expr("probe_generation + 1"),"last_probe_at":nil,"probe_state":"","health_json":"","probe_latency_ms":0}))
 }
 
 func (s *Store) RevokeInvitation(ctx context.Context, id string) error {

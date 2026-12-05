@@ -2,6 +2,8 @@ package adminapi
 
 import (
 	"net/http"
+	"errors"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet/monitor"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
@@ -52,15 +54,17 @@ func (a API) pairing(c *gin.Context){
 
 func (a API) probe(c *gin.Context){
 	if a.LoadClient==nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return}
-	cp,ca,node,_,endpoint,yes:=a.loadNode(c)
+	_,_,node,_,_,yes:=a.loadNode(c)
 	if !yes{return}
-	roots:=ca.CertificatePEM()
-	cert,key,err:=a.LoadClient(cp,node.ID,roots)
-	if err!=nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return}
-	client,err:=fleet.NewCoreHTTPClient(roots,cert,key,cp,node.ID,endpoint,a.Store.AuthorizeAgentPeer)
-	if err!=nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return}
-	start:=time.Now()
-	health,err:=fleet.ProbeHealth(c.Request.Context(),client,endpoint,node.ID)
+	m:=monitor.Monitor{Store:a.Store,LoadCA:a.LoadCA,LoadClient:a.LoadClient}
+	v,err:=m.Probe(c.Request.Context(),node)
+	if errors.Is(err,monitor.ErrUnconfigured){fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return}
+	if errors.Is(err,registry.ErrStateConflict){result(c,nil,err);return}
 	if err!=nil{fail(c,http.StatusBadGateway,"FLEET_PROBE_FAILED");return}
-	ok(c,gin.H{"health":health,"latencyMs":time.Since(start).Milliseconds(),"checkedAt":time.Now().UTC()})
+	ok(c,gin.H{"health":v.Health,"latencyMs":v.LatencyMs,"checkedAt":v.LastProbeAt})
+}
+
+func (a API) healthStatus(c *gin.Context){
+	v,err:=a.Store.Health(c.Request.Context(),c.Param("id"))
+	result(c,v,err)
 }

@@ -37,6 +37,13 @@ type Node struct {
 	DisplayName    string     `gorm:"size:128" json:"displayName"`
 	Group          string     `gorm:"column:node_group;size:64;index" json:"group"`
 	Remark         string     `gorm:"size:512" json:"remark"`
+	ProbeGeneration uint64 `gorm:"not null;default:0" json:"-"`
+	LastProbeAt *time.Time `json:"lastProbeAt"`
+	LastSeenAt *time.Time `json:"lastSeenAt"`
+	ProbeState string `gorm:"size:24" json:"probeState"`
+	ProbeLatencyMs int64 `json:"probeLatencyMs"`
+	HealthJSON string `json:"-"`
+	Connectivity string `gorm:"-" json:"connectivity"`
 	State          string     `gorm:"not null;index;size:16" json:"state"`
 	CSR            []byte     `gorm:"not null" json:"-"`
 	CSRFingerprint string     `gorm:"not null;size:64" json:"csrFingerprint"`

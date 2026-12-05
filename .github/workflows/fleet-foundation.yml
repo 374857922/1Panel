@@ -8,6 +8,7 @@ on:
       - "core/utils/fleet/**"
       - "core/init/migration/**"
       - "core/router/**"
+      - "core/server/**"
       - "core/cmd/fleet-ca/**"
       - "core/cmd/fleet-agent/**"
       - ".github/workflows/fleet-foundation.yml"
@@ -16,6 +17,7 @@ on:
       - "core/utils/fleet/**"
       - "core/init/migration/**"
       - "core/router/**"
+      - "core/server/**"
       - "core/cmd/fleet-ca/**"
       - "core/cmd/fleet-agent/**"
       - ".github/workflows/fleet-foundation.yml"
@@ -68,4 +70,4 @@ jobs:
 
       - name: Test Core router authorization and compile migrations
         working-directory: core
-        run: go test -run '^TestFleetAdminSessionBoundary$' ./router ./init/migration
+        run: go test -run '^TestFleetAdminSessionBoundary$' ./router ./init/migration ./server

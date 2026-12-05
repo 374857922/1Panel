@@ -48,6 +48,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/audit",a.audit)
 	g.POST("/nodes/:id/pairing",a.pairing)
 	g.POST("/nodes/:id/probe",a.probe)
+	g.GET("/nodes/:id/health",a.healthStatus)
 }
 
 func (a API) guard(c *gin.Context){
