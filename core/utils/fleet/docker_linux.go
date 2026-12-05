@@ -17,7 +17,7 @@ func NewLocalDockerBackend()(DockerBackend,error){
 	st,err:=os.Stat(socket)
 	if err!=nil||st.Mode()&os.ModeSocket==0{return nil,ErrDockerUnavailable}
 	dial:=&net.Dialer{Timeout:2*time.Second}
-	client:=&http.Client{Timeout:8*time.Second,Transport:&http.Transport{
+	client:=&http.Client{Timeout:30*time.Second,Transport:&http.Transport{
 		DisableKeepAlives:true,
 		MaxResponseHeaderBytes:64<<10,
 		DialContext:func(ctx context.Context,network,addr string)(net.Conn,error){

@@ -62,7 +62,7 @@ func run()error{
 			docker,err=fleet.NewLocalDockerBackend()
 			if err!=nil{return err}
 		}
-		server:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandler(p,check,docker),ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:10*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:16<<10}
+		server:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandler(p,check,docker),ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:40*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:16<<10}
 		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 		defer stop()
 		done:=make(chan struct{})

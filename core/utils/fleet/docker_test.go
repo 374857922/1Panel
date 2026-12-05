@@ -18,7 +18,7 @@ func TestDockerTypedEngine(t *testing.T){
 		switch{
 		case r.Method=="GET"&&r.URL.RequestURI()=="/containers/json?all=1":
 			fmt.Fprintf(w,`[{"Id":%q,"Names":["/demo"],"Image":"busybox","State":"running","Status":"Up","Labels":{"secret":"not returned"}}]`,id)
-		case r.Method=="POST"&&r.URL.RequestURI()=="/containers/"+id+"/stop?t=3":w.WriteHeader(204)
+		case r.Method=="POST"&&r.URL.RequestURI()=="/containers/"+id+"/stop":w.WriteHeader(204)
 		default:t.Errorf("unexpected engine call: %s %s",r.Method,r.URL);w.WriteHeader(400)
 		}
 	}))

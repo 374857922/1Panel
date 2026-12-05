@@ -59,7 +59,7 @@ func (d dockerEngine) List(ctx context.Context)([]ContainerSummary,error){
 func (d dockerEngine) Operate(ctx context.Context,a ContainerAction)error{
 	if !a.Valid(){return ErrDockerUnavailable}
 	target:="http://docker/containers/"+a.ID+"/"+a.Action
-	if a.Action!="start"{target+="?t=3"}
+	// Preserve the container configured stop timeout; never force a short grace period.
 	req,err:=http.NewRequestWithContext(ctx,http.MethodPost,target,nil)
 	if err!=nil{return ErrDockerUnavailable}
 	resp,err:=d.client.Do(req)
@@ -85,7 +85,7 @@ func AgentHandler(p Pairing,check PeerAuthorizer,backend DockerBackend)http.Hand
 		w.Header().Set("Content-Type","application/json")
 		if backend==nil||r.URL.RawPath!=""||r.URL.RawQuery!=""||r.Header.Get("Upgrade")!=""{http.NotFound(w,r);return}
 		select{case sem<-struct{}{}:defer func(){<-sem}();default:http.Error(w,"busy",429);return}
-		ctx,cancel:=context.WithTimeout(r.Context(),8*time.Second)
+		ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second)
 		defer cancel()
 		switch {
 		case r.Method==http.MethodGet&&r.URL.Path==DockerListPath&&r.ContentLength==0&&len(r.TransferEncoding)==0:

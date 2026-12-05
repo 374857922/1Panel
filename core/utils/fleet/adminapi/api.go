@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
@@ -67,7 +68,9 @@ func (a API) guard(c *gin.Context){
 	}
 	if c.Request.Method!=http.MethodGet && c.Request.URL.RawQuery!=""{fail(c,400,"FLEET_INVALID_INPUT");return}
 	c.Set("fleet.actor",actor)
-	ctx,cancel:=context.WithTimeout(c.Request.Context(),10*time.Second)
+	budget:=10*time.Second
+	if c.FullPath()=="/api/v2/core/fleet/nodes/:id/docker/action"||c.Request.Method==http.MethodPost&&strings.HasSuffix(c.FullPath(),"/nodes/:id/docker/action"){budget=45*time.Second}
+	ctx,cancel:=context.WithTimeout(c.Request.Context(),budget)
 	defer cancel()
 	c.Request=c.Request.WithContext(ctx)
 	c.Next()

@@ -66,38 +66,7 @@ jobs:
           set -eu
           id=$(docker run -d --label fleet-ci=true busybox:1.37 sleep 300)
           trap 'docker rm -f "$id" >/dev/null 2>&1 || true' EXIT
-          FLEET_TEST_DISPOSABLE_CONTAINER="$id" go test -count=1 -run '^TestDockerEngineLive embeds generated frontend files that
-      # are absent from a fresh checkout. Supply test-only fixtures for
-      # backend compilation; never package or publish these files.
-      - name: Prepare backend-only embed fixtures
-        working-directory: core
-        run: |
-          mkdir -p cmd/server/web/assets
-          test -f cmd/server/web/index.html || printf '<!doctype html><title>CI fixture</title>\n' > cmd/server/web/index.html
-          if ! find cmd/server/web/assets -type f -print -quit | grep -q .; then
-            printf 'CI fixture\n' > cmd/server/web/assets/ci-fixture.txt
-          fi
-
-      - name: Test Core router authorization and compile migrations
-        working-directory: core
-        run: go test -run '^TestFleetAdminSessionBoundary$' ./router ./init/migration ./server
-
-  fleet-frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci
-      - name: Type check and build actual frontend
-        working-directory: frontend
-        run: npm run type-check && npm run build:pro
- ./utils/fleet
+          FLEET_TEST_DISPOSABLE_CONTAINER="$id" go test -count=1 -run '^TestDockerEngineLive$' ./utils/fleet
 
       # The upstream Go web package embeds generated frontend files that
       # are absent from a fresh checkout. Supply test-only fixtures for

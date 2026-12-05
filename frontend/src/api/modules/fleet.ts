@@ -54,7 +54,7 @@ export const fleetHealth = (id: string) => http.get<FleetHealth>(nodePath(id) + 
 export const fleetContainers = (id: string) => http.get<FleetContainer[]>(nodePath(id) + '/docker/containers', {}, cfg);
 export const fleetOperations = (id: string) => http.get<FleetOperation[]>(nodePath(id) + '/operations', {}, cfg);
 export const fleetPost = <T>(id: string, action: string, body: object = {}) =>
-    http.postWithConfig<T>(nodePath(id) + '/' + action, body, cfg);
+    http.postWithConfig<T>(nodePath(id) + '/' + action, body, { ...cfg, timeout: 45000 });
 export const fleetInvite = (name: string, endpoint: string) =>
     http.postWithConfig<{ token: string }>(prefix + '/enrollments', { name, endpoint, expiresInSeconds: 600 }, cfg);
 export const fleetConsume = (token: string, csr: string) =>

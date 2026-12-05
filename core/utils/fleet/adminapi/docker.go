@@ -38,7 +38,8 @@ func(a API)containerAction(c *gin.Context){
 	defer client.CloseIdleConnections()
 	op,err:=a.Store.BeginOperation(c.Request.Context(),actor(c),node,action)
 	if err!=nil{result(c,nil,err);return}
-	ctx,cancel:=context.WithTimeout(c.Request.Context(),8*time.Second)
+	client.Timeout=40*time.Second
+	ctx,cancel:=context.WithTimeout(c.Request.Context(),35*time.Second)
 	err=fleet.RemoteDockerAction(ctx,client,endpoint,action)
 	cancel()
 	state:="confirmed"
