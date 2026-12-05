@@ -27,7 +27,7 @@ import { MsgError } from '@/utils/message';
 import { checkStreamAuth } from '@/utils/stream-auth';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 import i18n from '@/lang';
-const { currentNode } = useGlobalStore();
+const { currentNode, currentFleetNodeID, isXpackOrEE } = useGlobalStore();
 
 // session: agent side session id known (fresh or reattached)
 // expired: the agent no longer has the session; a reconnect must open a new one
@@ -53,6 +53,7 @@ const sessionId = ref('');
 let wsEndpoint = '';
 let wsArgs = '';
 let pinnedTerminalNode = '';
+let pinnedFleetNodeID = '';
 let closing = false;
 let reconnecting = false;
 let reconnectNoticeShown = false;
@@ -153,6 +154,8 @@ interface TerminalBufferLine {
 const acceptParams = (props: WsProps) => {
     const params = new URLSearchParams(props.args || '');
     const targetNode = params.get('operateNode') || (params.has('id') ? 'local' : currentNode.value) || 'local';
+    const targetID = !isXpackOrEE.value && targetNode !== 'local'
+        ? params.get('fleetNodeId') || (targetNode === currentNode.value ? currentFleetNodeID.value : '') : '';
     nextTick(() => {
         if (props.error.length !== 0) {
             initError(props.error);
@@ -162,6 +165,7 @@ const acceptParams = (props: WsProps) => {
             waitForPromptBuffer.value = '';
             sessionId.value = props.sessionId || '';
             pinnedTerminalNode = targetNode;
+            pinnedFleetNodeID = targetID;
             init(props.endpoint, props.args);
         }
     });
@@ -322,6 +326,8 @@ const initWebSocket = async (endpoint_: string, args: string = '') => {
     params.set('cols', String(term.value.cols));
     params.set('rows', String(term.value.rows));
     params.set('operateNode', pinnedTerminalNode || 'local');
+    params.delete('fleetNodeId');
+    if (pinnedFleetNodeID) params.set('fleetNodeId', pinnedFleetNodeID);
     if (sessionId.value) params.set('session', sessionId.value);
     if (revalidating) params.set('terminalRevalidate', '1');
     const conn = `${protocol}://${host}/${endpoint}?${params.toString()}`;

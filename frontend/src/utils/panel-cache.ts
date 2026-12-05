@@ -46,8 +46,8 @@ export const applyPanelCacheSettings = (raw: string) => {
 };
 
 export const panelCacheKey = (key: string): string => {
-    const { cacheUserID, currentNode } = GlobalStore();
-    return JSON.stringify([cacheUserID, currentNode, key]);
+    const { cacheUserID, currentNode, currentFleetNodeID, isXpackOrEE } = GlobalStore();
+    return JSON.stringify([cacheUserID, currentNode, !isXpackOrEE && currentNode !== 'local' ? currentFleetNodeID : '', key]);
 };
 const storageKey = (category: CacheCategory, key: string) => prefix + JSON.stringify([category, key]);
 const validEntry = (entry: CacheEntry, settings: PanelCacheSettings, now: number) => {

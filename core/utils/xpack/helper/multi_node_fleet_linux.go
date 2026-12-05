@@ -40,6 +40,11 @@ func (m *multiNodeHelper) proxyFleetNode(c *gin.Context, nodeName string) {
 		return
 	}
 	store := registry.NewManagement(entry.key.db)
+	expectedID, valid := fleet.NativeRequestIdentity(c.Request)
+	if !valid || store.CheckNativeProxyIdentity(c.Request.Context(), nodeName, entry.key.target, expectedID) != nil {
+		deny(http.StatusConflict, "Fleet node identity changed; reselect the target node")
+		return
+	}
 	watch, stop := fleet.WatchAuthorization(c.Request.Context(), 5*time.Second, func(ctx context.Context) error {
 		current, err := store.GetNativeProxyTarget(ctx, nodeName)
 		if err != nil || current != entry.key.target {

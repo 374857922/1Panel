@@ -75,6 +75,7 @@ const GlobalStore = defineStore('GlobalState', {
         // multi-node
         masterAlias: '',
         currentNode: 'local',
+        currentFleetNodeID: '',
         currentNodeAddr: '',
     }),
     getters: {

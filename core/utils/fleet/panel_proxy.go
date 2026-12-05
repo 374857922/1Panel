@@ -112,6 +112,22 @@ func PanelAgentRequestAllowed(method string,u *url.URL,headers http.Header)bool{
 	return true
 }
 
+// NativeRequestIdentity accepts either the HTTP header or a browser
+// WebSocket/query binding, never conflicting or repeated values.
+func NativeRequestIdentity(r *http.Request)(string,bool){
+	if r==nil||r.URL==nil{return "",false}
+	query,err:=url.ParseQuery(r.URL.RawQuery)
+	if err!=nil{return "",false}
+	headers,params:=r.Header.Values("X-Fleet-Node-ID"),query["fleetNodeId"]
+	if len(headers)>1||len(params)>1{return "",false}
+	var h,q string
+	if len(headers)==1{h=headers[0];if h==""{return "",false}}
+	if len(params)==1{q=params[0];if q==""{return "",false}}
+	if h!=""&&q!=""&&h!=q{return "",false}
+	if h!=""{return h,true}
+	return q,true
+}
+
 var panelRequestHeaders=[]string{"Accept","Accept-Encoding","Content-Type","Content-Encoding","Range","If-Range","If-Modified-Since","If-None-Match","If-Match","If-Unmodified-Since","X-Panel-User","X-Need-Op-Resolve","X-Forwarded-For","X-Forwarded-Host","X-Forwarded-Proto"}
 var panelResponseHeaders=[]string{"Accept-Ranges","Cache-Control","Content-Disposition","Content-Encoding","Content-Length","Content-Range","Content-Type","ETag","Last-Modified","X-Op-Resolved"}
 
@@ -124,7 +140,7 @@ func ProxyPanelRequest(w http.ResponseWriter,r *http.Request,client *http.Client
 	if r.ContentLength>maxPanelProxyBody{http.Error(w,"request body too large",http.StatusRequestEntityTooLarge);return ErrPanelProxyUnavailable}
 	query,err:=url.ParseQuery(r.URL.RawQuery)
 	if err!=nil{http.Error(w,"invalid query",http.StatusBadRequest);return err}
-	query.Del("operateNode")
+	query.Del("operateNode");query.Del("fleetNodeId")
 	target:=endpoint.URL()+r.URL.EscapedPath()
 	if encoded:=query.Encode();encoded!=""{target+="?"+encoded}
 	var body io.Reader
@@ -184,7 +200,7 @@ func NewLocalPanelProxy(socketPath string)http.Handler{
 			return
 		}
 		if !PanelAgentRequestAllowed(r.Method,r.URL,r.Header){http.NotFound(w,r);return}
-		query,_:=url.ParseQuery(r.URL.RawQuery);query.Del("operateNode")
+		query,_:=url.ParseQuery(r.URL.RawQuery);query.Del("operateNode");query.Del("fleetNodeId")
 		u:=&url.URL{Scheme:"http",Host:"unix",Path:r.URL.Path,RawQuery:query.Encode()}
 		var body io.Reader
 		if r.Body!=nil&&r.Body!=http.NoBody&&r.ContentLength!=0{body=http.MaxBytesReader(w,r.Body,maxPanelProxyBody)}

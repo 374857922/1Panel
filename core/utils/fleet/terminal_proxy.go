@@ -91,7 +91,7 @@ func proxyTerminal(w http.ResponseWriter,r *http.Request,transport http.RoundTri
 		Transport:transport,
 		Rewrite:func(pr *httputil.ProxyRequest){
 			pr.SetURL(target)
-			q:=pr.In.URL.Query();q.Del("operateNode")
+			q:=pr.In.URL.Query();q.Del("operateNode");q.Del("fleetNodeId")
 			pr.Out.URL.RawQuery=q.Encode()
 			// Keep only the native handshake and trusted identity fields.
 			pr.Out.Header=make(http.Header)

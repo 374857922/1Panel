@@ -76,6 +76,7 @@ export interface GlobalState {
     // multi-node
     masterAlias: string;
     currentNode: string;
+    currentFleetNodeID: string;
     currentNodeAddr: string;
 }
 

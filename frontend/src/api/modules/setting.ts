@@ -86,12 +86,12 @@ export const loadDaemonJsonPath = () => {
 export const updateAgentSetting = (param: Setting.SettingUpdate) => {
     return http.post(`/settings/update`, param);
 };
-export const getAgentSettingInfo = (currentNode?: string) => {
+export const getAgentSettingInfo = (currentNode?: string, fleetNodeId?: string) => {
     return http.post<Setting.AgentSettingInfo>(
         `/settings/search`,
         {},
         undefined,
-        currentNode ? { CurrentNode: currentNode } : undefined,
+        currentNode ? { CurrentNode: currentNode, ...(fleetNodeId ? { 'X-Fleet-Node-ID': fleetNodeId } : {}) } : undefined,
     );
 };
 export const getAgentTerminalAIInfo = () => {

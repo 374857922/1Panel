@@ -153,6 +153,12 @@ jobs:
           go-version-file: agent/go.mod
           cache: true
           cache-dependency-path: agent/go.sum
+      # Compile-only fixture for upstream go:embed; never ship this binary.
+      - name: Prepare Agent compile-only KVM fixture
+        working-directory: agent
+        run: |
+          mkdir -p utils/vm/helper/bin
+          test -f utils/vm/helper/bin/1panel-kvm-amd64 || touch utils/vm/helper/bin/1panel-kvm-amd64
       - name: Compile native process collector and API
         working-directory: agent
         run: go test -run '^TestFleetProcessSnapshotRejectsUnsupported$' ./utils/websocket ./app/api/v2 ./router

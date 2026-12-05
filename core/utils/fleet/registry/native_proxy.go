@@ -25,3 +25,25 @@ func (m *Management) GetNativeProxyTarget(ctx context.Context, name string) (Nat
 		Take(&target).Error
 	return target, err
 }
+
+
+// CheckNativeProxyIdentity binds a browser request to the exact enrollment.
+// Legacy name-only callers are safe only while the name has never been reused.
+// Consumed invitations survive DeleteRevoked, unlike the current node record.
+func (m *Management) CheckNativeProxyIdentity(ctx context.Context, name string, target NativeProxyTarget, expectedID string) error {
+	if !validID(target.ID) || !namePattern.MatchString(name) || name == "local" {
+		return ErrInvalidInput
+	}
+	if expectedID != "" {
+		if !validID(expectedID) || expectedID != target.ID {
+			return ErrStateConflict
+		}
+		return nil
+	}
+	var count int64
+	err := m.store.db.WithContext(ctx).Model(&Invitation{}).
+		Where("name = ? AND consumed_at IS NOT NULL", name).Count(&count).Error
+	if err != nil { return err }
+	if count != 1 { return ErrStateConflict }
+	return nil
+}

@@ -46,6 +46,16 @@ class RequestHttp {
                 } else {
                     config.headers.CurrentNode = encodeURIComponent(String(config.headers.CurrentNode));
                 }
+                if (!globalStore.isXpackOrEE && globalStore.currentFleetNodeID && !config.headers['X-Fleet-Node-ID']) {
+                    // An explicit operateNode query wins at the Core router.
+                    // Match it before adding the selected node's UUID.
+                    const query = new URLSearchParams((config.url || '').split('?')[1] || '');
+                    const queryNode = query.get('operateNode');
+                    const target = queryNode && queryNode !== 'undefined' ? queryNode : decodeURIComponent(String(config.headers.CurrentNode));
+                    if (target === globalStore.currentNode && target !== 'local') {
+                        config.headers['X-Fleet-Node-ID'] = globalStore.currentFleetNodeID;
+                    }
+                }
                 if (
                     config.url === '/core/auth/login' ||
                     config.url === '/core/auth/mfalogin' ||

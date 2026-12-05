@@ -119,3 +119,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [ ] Central backup policy inventory, updates/deletion, account/resource preflight and run history aggregation.
 - [ ] Durable mutation dispatcher and coordinated native Agent/Core upgrades.
 - [ ] Real-host end-to-end acceptance of the complete Fleet workflow.
+
+- [x] Native proxy enrollment UUID verification for selected-node Axios requests and terminal reconnects; deny legacy name-only routing after name reuse; scope persisted page cache by enrollment ID. Remaining explicit cross-node/native stream callers must be migrated for re-enrolled nodes.

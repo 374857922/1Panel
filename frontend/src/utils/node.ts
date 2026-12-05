@@ -12,12 +12,14 @@ export const changeToLocal = async () => {
     if (globalStore.isAdmin) {
         for (const item of nodes) {
             if (item.name === 'local') {
+                globalStore.currentFleetNodeID = '';
                 globalStore.currentNode = 'local';
                 globalStore.currentNodeAddr = item.addr;
                 return;
             }
         }
     }
+    globalStore.currentFleetNodeID = '';
     globalStore.currentNode = nodes[0].name;
     globalStore.currentNodeAddr = nodes[0].addr;
 };
@@ -33,6 +35,7 @@ export async function listNodes(type: string): Promise<Array<Setting.NodeItem>> 
 
 export const setDefaultNodeInfo = () => {
     const globalStore = GlobalStore();
+    globalStore.currentFleetNodeID = '';
     globalStore.currentNode = 'local';
     globalStore.currentNodeAddr = '127.0.0.1';
 };

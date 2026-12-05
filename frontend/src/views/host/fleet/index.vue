@@ -699,11 +699,13 @@ const { currentNode } = useGlobalStore();
 const { t } = useI18n();
 const terminalVisible = ref(false);
 const terminalNode = ref('');
+const terminalFleetNodeID = ref('');
 const terminalNodeLabel = ref('');
 const fleetTerminalRef = ref<InstanceType<typeof Terminal>>();
 function openFleetTerminal(node: FleetNode) {
     if (busy.value || terminalVisible.value || node.state !== 'approved' || node.connectivity !== 'online') return;
     terminalNode.value = node.name;
+    terminalFleetNodeID.value = node.id;
     terminalNodeLabel.value = node.displayName || node.name;
     terminalVisible.value = true;
 }
@@ -711,13 +713,14 @@ function connectFleetTerminal() {
     if (!terminalVisible.value || !terminalNode.value) return;
     fleetTerminalRef.value?.acceptParams({
         endpoint: '/api/v2/hosts/terminal/local',
-        args: new URLSearchParams({ operateNode: terminalNode.value }).toString(),
+        args: new URLSearchParams({ operateNode: terminalNode.value, fleetNodeId: terminalFleetNodeID.value }).toString(),
         error: '', initCmd: '',
     });
 }
 function closeFleetTerminal() {
     fleetTerminalRef.value?.onClose();
     terminalNode.value = '';
+    terminalFleetNodeID.value = '';
 }
 function openNative(node: FleetNode, route: string) {
     if (busy.value || node.state !== 'approved' || node.connectivity !== 'online' || !isFleetDestination(route, node.name)) return;

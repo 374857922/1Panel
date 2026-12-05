@@ -226,16 +226,19 @@ const switchCommunityNode = async (command: string, destination: string, nodeId?
                 return;
             }
             address = item.addr;
+            nodeId = String(item.id);
         }
     }
-    const target = await getAgentSettingInfo(command);
+    if (command !== 'local' && !nodeId) return;
+    const target = await getAgentSettingInfo(command, command === 'local' ? undefined : nodeId);
     const expected = command === 'local' ? target : await getAgentSettingInfo('local');
     if (!target?.data?.systemVersion || target.data.systemVersion !== expected?.data?.systemVersion) {
         MsgError(i18n.global.t('setting.versionNotSame'));
         return;
     }
-    const previous = { node: currentNode.value, address: currentNodeAddr.value, network: defaultNetwork.value };
-    const changed = previous.node !== command;
+    const previous = { node: currentNode.value, id: globalStore.currentFleetNodeID, address: currentNodeAddr.value, network: defaultNetwork.value };
+    const nextID = command === 'local' ? '' : nodeId;
+    const changed = previous.node !== command || previous.id !== nextID;
     fleetPageSwitching.value = true;
     try {
         // Wait for old route and kept-alive instances to unmount while the
@@ -248,6 +251,7 @@ const switchCommunityNode = async (command: string, destination: string, nodeId?
             localStorage.removeItem('upgradeChecked');
         }
         currentNode.value = command;
+        globalStore.currentFleetNodeID = nextID || '';
         currentNodeAddr.value = address;
         defaultNetwork.value = target.data.defaultNetwork;
         const failure = await router.push({ name: destination, query: { t: Date.now() } });
@@ -265,6 +269,7 @@ const switchCommunityNode = async (command: string, destination: string, nodeId?
         loadProductProFromDB();
     } catch (error) {
         currentNode.value = previous.node;
+        globalStore.currentFleetNodeID = previous.id;
         currentNodeAddr.value = previous.address;
         defaultNetwork.value = previous.network;
         throw error;
@@ -274,7 +279,7 @@ const switchCommunityNode = async (command: string, destination: string, nodeId?
 };
 
 const changeNode = async (command: string, destination = 'home', forceNavigate = false, nodeId?: string) => {
-    if (switchingNode.value || (currentNode.value === command && !forceNavigate)) return;
+    if (switchingNode.value || (isXpackOrEE.value && currentNode.value === command && !forceNavigate)) return;
     if (!isFleetDestination(destination, command) || !router.hasRoute(destination)) return;
     switchingNode.value = true;
     emit('nodeSwitching', true);
