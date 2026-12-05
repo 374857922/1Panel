@@ -96,6 +96,10 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: npm ci
-      - name: Type check and build actual frontend
+      # Vite generates the upstream auto-import declaration files.
+      - name: Build actual frontend and generate declarations
         working-directory: frontend
-        run: npm run type-check && npm run build:pro
+        run: npm run build:pro
+      - name: Type check generated frontend
+        working-directory: frontend
+        run: npm run type-check

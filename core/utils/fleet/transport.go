@@ -168,7 +168,7 @@ func NewCoreHTTPClient(roots,cert,key []byte,controlPlaneID,nodeID string,endpoi
 		},
 		DisableKeepAlives:true,
 		TLSHandshakeTimeout:8*time.Second,
-		ResponseHeaderTimeout:10*time.Second,
+		ResponseHeaderTimeout:35*time.Second,
 		MaxConnsPerHost:8,
 		MaxResponseHeaderBytes:64<<10,
 	}
