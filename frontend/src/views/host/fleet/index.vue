@@ -6,6 +6,7 @@
                 <p>统一注册、分组、监控和管理已接入的 1Panel 服务器</p>
             </div>
             <div class="header-actions">
+                <el-button v-if="currentNode !== 'local'" :disabled="busy" @click="returnToCore">返回主控</el-button>
                 <el-switch v-model="autoRefresh" active-text="自动刷新（30秒）" />
                 <el-button :disabled="busy" @click="refreshAllAction">刷新数据</el-button>
                 <el-button type="primary" :disabled="busy" @click="openEnrollment">注册服务器</el-button>
@@ -131,8 +132,9 @@
                 <el-table-column label="最后在线" min-width="165">
                     <template #default="{ row }">{{ formatTime(row.lastSeenAt) }}</template>
                 </el-table-column>
-                <el-table-column label="操作" fixed="right" width="150">
+                <el-table-column label="操作" fixed="right" width="220">
                     <template #default="{ row }">
+                        <el-button link type="primary" :disabled="busy || row.state !== 'approved' || row.connectivity !== 'online'" @click="openNative(row, 'home')">管理</el-button>
                         <el-button link type="primary" :disabled="busy" @click="openDetail(row)">详情</el-button>
                         <el-button link :disabled="busy || row.state === 'revoked'" @click="editNode(row)">编辑</el-button>
                     </template>
@@ -297,6 +299,13 @@
                     <el-descriptions-item label="更新于">{{ formatTime(selected.updatedAt) }}</el-descriptions-item>
                 </el-descriptions>
 
+                <div v-if="selected.state === 'approved' && health?.connectivity === 'online' && health?.health?.capabilities?.includes('panel-proxy')" class="native-entry">
+                    <h3>原生 1Panel 管理</h3>
+                    <p class="helper-text">切换至此服务器，复用原有页面和 API。切换前会重新校验节点状态及版本。</p>
+                    <div class="detail-actions">
+                        <el-button v-for="entry in nativeEntries" :key="entry.route" :disabled="busy" @click="openNative(selected, entry.route)">{{ entry.label }}</el-button>
+                    </div>
+                </div>
                 <div class="detail-actions">
                     <el-button v-if="selected.state === 'pending'" type="primary" @click="showApprove = true">核验并审批</el-button>
                     <template v-if="selected.state === 'approved'">
@@ -406,6 +415,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import bus from '@/global/bus';
+import { useGlobalStore } from '@/composables/useGlobalStore';
 import {
     fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation,
     fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch, fleetBatch,
@@ -413,6 +424,25 @@ import {
     type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction, type FleetBatchAction, type FleetBatchResult,
 } from '@/api/modules/fleet';
 
+const { currentNode } = useGlobalStore();
+const nativeEntries = [
+    { label: '服务器首页', route: 'home' },
+    { label: '文件管理', route: 'File' },
+    { label: '容器管理', route: 'ContainerItem' },
+    { label: '网站管理', route: 'Website' },
+    { label: '数据库', route: 'MySQL' },
+    { label: '已安装应用', route: 'AppInstalled' },
+    { label: '防火墙', route: 'FirewallPort' },
+    { label: '计划任务', route: 'CronjobItem' },
+] as const;
+function openNative(node: FleetNode, route: string) {
+    if (busy.value || node.state !== 'approved' || node.connectivity !== 'online') return;
+    bus.emit('fleet:open-node', { name: node.name, route });
+}
+function returnToCore() {
+    if (busy.value) return;
+    bus.emit('fleet:open-node', { name: 'local', route: 'FleetManagement' });
+}
 const pageSize = 50;
 const pageIndex = ref(0);
 const cursors = ref<string[]>(['']);
@@ -906,6 +936,7 @@ onUnmounted(() => { if (refreshTimer !== undefined) window.clearInterval(refresh
 .detail-content { display: flex; flex-direction: column; gap: 16px; }
 .detail-status { justify-content: flex-start; flex-wrap: wrap; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.native-entry { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--el-border-color); border-radius: 6px; }
 .detail-content h3 { margin: 4px 0 0; font-size: 15px; }
 .approve-panel { padding: 14px; border: 1px solid var(--el-border-color); border-radius: 6px; }
 .approve-panel p { color: var(--el-text-color-secondary); font-size: 13px; }
