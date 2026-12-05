@@ -74,8 +74,11 @@ func(h *AgentUpgradeHandler)serve(w http.ResponseWriter,r *http.Request){
 	old,err:=os.Open(h.binaryPath);if err!=nil{http.Error(w,"previous binary unavailable",500);return}
 	backup,err:=os.CreateTemp(parent,".fleet-agent-previous-*");if err!=nil{old.Close();http.Error(w,"rollback staging unavailable",500);return}
 	backupName:=backup.Name();defer os.Remove(backupName)
-	_,copyErr:=io.Copy(backup,old);old.Close()
-	if copyErr!=nil||backup.Chmod(0755)!=nil||backup.Sync()!=nil||backup.Close()!=nil{http.Error(w,"rollback staging failed",500);return}
+	_,copyErr=io.Copy(backup,old);old.Close()
+	if copyErr!=nil{_ = backup.Close();http.Error(w,"rollback staging failed",500);return}
+	if err=backup.Chmod(0755);err!=nil{_ = backup.Close();http.Error(w,"rollback staging failed",500);return}
+	if err=backup.Sync();err!=nil{_ = backup.Close();http.Error(w,"rollback staging failed",500);return}
+	if err=backup.Close();err!=nil{http.Error(w,"rollback staging failed",500);return}
 	if err=os.Rename(backupName,backupPath);err!=nil{http.Error(w,"rollback backup failed",500);return}
 	if err=os.Rename(tmpName,h.binaryPath);err!=nil{http.Error(w,"atomic update failed; previous binary preserved",500);return}
 	if d,e:=os.Open(parent);e==nil{_ = d.Sync();_ = d.Close()}
