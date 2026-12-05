@@ -100,3 +100,11 @@ Install the base64 raw 32-byte public key (the command output above) as root-own
 `/etc/1panel/fleet-agent/update.pub` on each target. Configure the Core
 environment variable `1PANEL_FLEET_UPDATE_PUBKEY` with the base64 raw 32-byte
 public key. Store the private key only in a protected CI secret; never commit it.
+
+
+After an update, the previous executable is retained as
+`/usr/local/sbin/fleet-agent.previous`. If the new binary cannot start or
+fails health verification, the rolling operation stops; an operator can
+restore the previous binary with the root-only rollback script before retrying.
+The system does not automatically overwrite a failed rollout with another
+artifact.

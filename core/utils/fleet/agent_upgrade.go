@@ -68,7 +68,16 @@ func(h *AgentUpgradeHandler)serve(w http.ResponseWriter,r *http.Request){
 	if err=tmp.Sync();err!=nil{tmp.Close();http.Error(w,"update staging sync failed",500);return}
 	if err=tmp.Close();err!=nil{http.Error(w,"update staging close failed",500);return}
 	if err=validateFleetELF(tmpName);err!=nil{http.Error(w,"update binary architecture rejected",400);return}
-	if err=os.Rename(tmpName,h.binaryPath);err!=nil{http.Error(w,"atomic update failed",500);return}
+	// Preserve the last known executable for an explicit operator rollback.
+	backupPath:=h.binaryPath+".previous"
+	if previous,statErr:=os.Lstat(backupPath);statErr==nil&&(!previous.Mode().IsRegular()||previous.Mode()&os.ModeSymlink!=0){http.Error(w,"previous binary path denied",403);return}
+	old,err:=os.Open(h.binaryPath);if err!=nil{http.Error(w,"previous binary unavailable",500);return}
+	backup,err:=os.CreateTemp(parent,".fleet-agent-previous-*");if err!=nil{old.Close();http.Error(w,"rollback staging unavailable",500);return}
+	backupName:=backup.Name();defer os.Remove(backupName)
+	_,copyErr:=io.Copy(backup,old);old.Close()
+	if copyErr!=nil||backup.Chmod(0755)!=nil||backup.Sync()!=nil||backup.Close()!=nil{http.Error(w,"rollback staging failed",500);return}
+	if err=os.Rename(backupName,backupPath);err!=nil{http.Error(w,"rollback backup failed",500);return}
+	if err=os.Rename(tmpName,h.binaryPath);err!=nil{http.Error(w,"atomic update failed; previous binary preserved",500);return}
 	if d,e:=os.Open(parent);e==nil{_ = d.Sync();_ = d.Close()}
 	w.Header().Set("Content-Type","application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"code":200,"data":map[string]string{"version":version}})
