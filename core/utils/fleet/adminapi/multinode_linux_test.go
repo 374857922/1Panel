@@ -136,4 +136,19 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 	var confirmed,unknown int
 	for _,o:=range ops{if o.State=="confirmed"{confirmed++};if o.State=="unknown"{unknown++}}
 	if confirmed!=1||unknown!=1{t.Fatal("wrong operation outcomes")}
+	// Every attempted Docker side effect must have a matching lifecycle audit:
+	// intent is recorded before dispatch, then confirmed/unknown is committed
+	// with the terminal operation state.
+	events,e:=m.Audit(ctx,0,100)
+	if e!=nil{t.Fatal(e)}
+	states:=map[string]int{}
+	for _,event:=range events{
+		if event.TargetID==a.ID&&strings.HasPrefix(event.Action,"docker.") {
+			states[event.Action]++
+		}
+	}
+	if states["docker.stop.started"]!=1||states["docker.stop.confirmed"]!=1||
+		states["docker.start.started"]!=1||states["docker.start.unknown"]!=1{
+		t.Fatalf("Docker audit lifecycle incomplete: %#v",states)
+	}
 }
