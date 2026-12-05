@@ -74,3 +74,5 @@ go build -o fleet-ca ./cmd/fleet-ca
 ```
 
 Set `1PANEL_FLEET_CA_DIR` and `1PANEL_FLEET_CONTROL_PLANE_ID` in the Core service environment. Never regenerate a missing CA automatically. Back up the bundle securely. Agent listener, automatic enrollment, client credential provisioning, online health checks and proxying remain unimplemented; lifecycle states are not connectivity states.
+
+The backend CI router test uses temporary embed fixtures for upstream generated Web assets. It does not build or distribute the frontend or a production binary. Full build verification with actual frontend assets remains a release gate.

@@ -52,7 +52,18 @@ jobs:
         working-directory: core
         run: go test ./cmd/fleet-ca
 
-      - name: Compile Core router and migrations
+      # The upstream Go web package embeds generated frontend files that
+      # are absent from a fresh checkout. Supply test-only fixtures for
+      # backend compilation; never package or publish these files.
+      - name: Prepare backend-only embed fixtures
         working-directory: core
-        run: go test -run '^TestFleetAdminSessionBoundary
- ./router ./init/migration
+        run: |
+          mkdir -p cmd/server/web/assets
+          test -f cmd/server/web/index.html || printf '<!doctype html><title>CI fixture</title>\n' > cmd/server/web/index.html
+          if ! find cmd/server/web/assets -type f -print -quit | grep -q .; then
+            printf 'CI fixture\n' > cmd/server/web/assets/ci-fixture.txt
+          fi
+
+      - name: Test Core router authorization and compile migrations
+        working-directory: core
+        run: go test -run '^TestFleetAdminSessionBoundary$' ./router ./init/migration
