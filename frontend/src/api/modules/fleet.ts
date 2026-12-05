@@ -266,6 +266,7 @@ export const fleetTransferFile = (request: {
     fileName?: string;
     size?: number;
     sha256?: string;
+    destinationExists?: boolean;
 }>(prefix + '/transfer/file', request, { ...cfg, timeout: 1800000 });
 
 export const fleetBatchAgentUpgrade = (

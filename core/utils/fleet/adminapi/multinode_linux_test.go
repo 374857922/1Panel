@@ -109,6 +109,9 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 				if json.NewDecoder(r.Body).Decode(&req)!=nil{http.Error(w,"bad task request",400);return}
 				w.Header().Set("Content-Type","application/json")
 				switch r.URL.Path{
+				case "/api/v2/containers/compose/test":
+					if req.Name!=name||req.TaskID!=""{http.Error(w,"wrong preflight target",400);return}
+					_,_=io.WriteString(w,`{"code":200,"data":true}`);return
 				case "/api/v2/containers/compose":
 					if _,e:=uuid.Parse(req.TaskID);e!=nil||req.Name!=name||req.TaskID=="a1b2c3d4-e5f6-4789-8abc-0123456789ab"{http.Error(w,"wrong native target",400);return}
 					if _,exists:=tasks[req.TaskID];exists{http.Error(w,"duplicate native task",409);return}
@@ -370,6 +373,10 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 			body,_:=json.Marshal(map[string]any{"create":map[string]any{"name":n.Name,"from":"edit","file":"services: {}","taskID":cp},"operate":map[string]any{"operation":"start"}})
 			targets=append(targets,nativeBatchTarget{NodeID:n.ID,Body:body})
 		}
+		preview,_:=json.Marshal(nativeBatchRequest{Action:"compose.deploy",Targets:targets,DryRun:true})
+		var checked struct{Data []batchActionResult}
+		if err:=json.Unmarshal(call("POST","/batch/native",string(preview),200),&checked);err!=nil||len(checked.Data)!=2{t.Fatalf("native preflight %+v %v",checked,err)}
+		for _,item:=range checked.Data{if item.State!="ready"||item.OperationID!=""{t.Fatalf("preflight side effect %+v",item)}}
 		req,_:=json.Marshal(nativeBatchRequest{Action:"compose.deploy",Targets:targets,Confirm:true})
 		var results struct{Data []batchActionResult}
 		if err:=json.Unmarshal(call("POST","/batch/native",string(req),200),&results);err!=nil||len(results.Data)!=2{t.Fatalf("native batch %+v %v",results,err)}

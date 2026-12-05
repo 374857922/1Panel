@@ -156,3 +156,49 @@ func RemoteFileCopy(ctx context.Context,srcClient *http.Client,srcEndpoint Agent
 	complete=true
 	return FileCopyResult{FileName:name,Size:size,SHA256:sourceDigest},nil
 }
+
+type FileCopyPreflight struct {
+	FileName string `json:"fileName"`
+	Size int64 `json:"size"`
+	DestinationExists bool `json:"destinationExists"`
+}
+var (
+	ErrFileCopySource=errors.New("source file missing or invalid")
+	ErrFileCopyDestination=errors.New("destination directory missing or invalid")
+	ErrFileCopyConflict=errors.New("destination already exists")
+	ErrFileCopySize=errors.New("source size exceeds transfer limit")
+)
+type nativeFileInfo struct{
+	Path string `json:"path"`
+	Size int64 `json:"size"`
+	IsDir bool `json:"isDir"`
+}
+func remoteFileStat(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor string,paths []string)(map[string]nativeFileInfo,error){
+	raw,_:=json.Marshal(map[string]any{"paths":paths})
+	status,body,err:=RemotePanelRequest(ctx,client,endpoint,actor,http.MethodPost,"/api/v2/files/batch/check",raw)
+	if err!=nil||status!=200{return nil,errors.New("native file check unavailable")}
+	var envelope struct{Code int `json:"code"`;Data []nativeFileInfo `json:"data"`}
+	if json.Unmarshal(body,&envelope)!=nil||envelope.Code!=200{return nil,errors.New("native file check rejected")}
+	out:=make(map[string]nativeFileInfo)
+	for _,info:=range envelope.Data{out[info.Path]=info}
+	return out,nil
+}
+// CheckRemoteFileCopy verifies native source metadata and destination
+// directory/conflict status. It never writes a file; execution repeats it.
+func CheckRemoteFileCopy(ctx context.Context,srcClient *http.Client,srcEndpoint AgentEndpoint,dstClient *http.Client,dstEndpoint AgentEndpoint,actor,sourcePath,destinationDir string,overwrite bool)(FileCopyPreflight,error){
+	var out FileCopyPreflight
+	if !strings.HasPrefix(sourcePath,"/")||path.Clean(sourcePath)!=sourcePath||sourcePath=="/"||!strings.HasPrefix(destinationDir,"/")||path.Clean(destinationDir)!=destinationDir||destinationDir=="/"{return out,ErrPeerDenied}
+	name:=path.Base(sourcePath)
+	if name=="."||name=="/"||strings.ContainsAny(name,"/\\"){return out,ErrPeerDenied}
+	source,err:=remoteFileStat(ctx,srcClient,srcEndpoint,actor,[]string{sourcePath})
+	if err!=nil{return out,err}
+	info,exists:=source[sourcePath];if !exists||info.IsDir||info.Size<0{return out,ErrFileCopySource}
+	if info.Size>maxFleetFileCopySize{return out,ErrFileCopySize}
+	target:=path.Join(destinationDir,name)
+	dest,err:=remoteFileStat(ctx,dstClient,dstEndpoint,actor,[]string{destinationDir,target})
+	if err!=nil{return out,err}
+	dir,exists:=dest[destinationDir];if !exists||!dir.IsDir{return out,ErrFileCopyDestination}
+	existing,exists:=dest[target]
+	if exists&&(existing.IsDir||!overwrite){return out,ErrFileCopyConflict}
+	return FileCopyPreflight{FileName:name,Size:info.Size,DestinationExists:exists},nil
+}

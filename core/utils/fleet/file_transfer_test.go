@@ -3,6 +3,7 @@ package fleet
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -55,4 +56,24 @@ func TestRemoteFileCopyResumableChunksAndChecksum(t *testing.T){
 	got,err:=RemoteFileCopy(context.Background(),src,srcEndpoint,dst,dstEndpoint,"admin","/opt/archive.tar.zst","/var/backups",false)
 	if err!=nil{t.Fatal(err)}
 	if !bytes.Equal(stored,payload)||got.Size!=int64(len(payload))||got.FileName!="archive.tar.zst"||len(got.SHA256)!=64||uploadCalls<2{t.Fatalf("copy result %+v calls=%d",got,uploadCalls)}
+}
+
+func TestFileCopyPreflight(t *testing.T){
+	srcEndpoint,_:=ParseAgentEndpoint("https://10.0.0.2:9443")
+	dstEndpoint,_:=ParseAgentEndpoint("https://10.0.0.3:9443")
+	source:=`{"code":200,"data":[{"path":"/opt/test.bin","size":123,"isDir":false}]}`
+	dest:=`{"code":200,"data":[{"path":"/backup","isDir":true}]}`
+	mock:=func(response *string)*http.Client{return &http.Client{Transport:fileTransferRoundTripper(func(r *http.Request)(*http.Response,error){
+		if r.Method!=http.MethodPost||r.URL.Path!="/api/v2/files/batch/check"{t.Fatalf("unexpected preflight side effect %s %s",r.Method,r.URL)}
+		return &http.Response{StatusCode:200,Header:make(http.Header),Body:io.NopCloser(strings.NewReader(*response))},nil
+	})}}
+	check:=func(overwrite bool)(FileCopyPreflight,error){return CheckRemoteFileCopy(context.Background(),mock(&source),srcEndpoint,mock(&dest),dstEndpoint,"admin","/opt/test.bin","/backup",overwrite)}
+	got,err:=check(false);if err!=nil||got.Size!=123||got.FileName!="test.bin"||got.DestinationExists{t.Fatalf("ready %+v %v",got,err)}
+	dest=`{"code":200,"data":[{"path":"/backup","isDir":true},{"path":"/backup/test.bin","size":123,"isDir":false}]}`
+	if _,err=check(false);!errors.Is(err,ErrFileCopyConflict){t.Fatalf("conflict %v",err)}
+	got,err=check(true);if err!=nil||!got.DestinationExists{t.Fatalf("overwrite %+v %v",got,err)}
+	dest=`{"code":200,"data":[]}`
+	if _,err=check(true);!errors.Is(err,ErrFileCopyDestination){t.Fatalf("missing dir %v",err)}
+	source=`{"code":200,"data":[]}`
+	if _,err=check(true);!errors.Is(err,ErrFileCopySource){t.Fatalf("missing source %v",err)}
 }

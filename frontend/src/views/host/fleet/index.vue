@@ -495,13 +495,34 @@
                         <el-option label="恢复备份（危险操作）" value="backup.restore" />
                     </el-select>
                 </el-form-item>
-                <el-form-item label="逐节点参数" >
+                <el-form-item v-if="composeCreateAction" label="配置方式">
+                    <el-switch v-model="composeFormMode" active-text="Compose 表单" inactive-text="原生 JSON" :disabled="busy" />
+                </el-form-item>
+                <template v-if="!showRawNativeParams">
+                    <el-form-item label="项目名称">
+                        <el-input v-model="composeForm.name" :disabled="busy" placeholder="例如 my-service（小写字母、数字、连字符）" />
+                    </el-form-item>
+                    <el-form-item label="Compose YAML">
+                        <el-input v-model="composeForm.file" type="textarea" :rows="9" :disabled="busy" placeholder="粘贴 docker-compose.yml 原文" />
+                    </el-form-item>
+                    <el-form-item label="公共 .env">
+                        <el-input v-model="composeForm.env" type="textarea" :rows="4" :disabled="busy" placeholder="公共环境变量；各节点有独立配置时请填写下方完整 .env" />
+                    </el-form-item>
+                    <el-form-item v-for="node in nativeTargetNodes" :key="node.id" :label="node.displayName || node.name">
+                        <el-input v-model="composeNodeEnv[node.id]" type="textarea" :rows="2" :disabled="busy" placeholder="本节点完整 .env；留空使用公共 .env" />
+                    </el-form-item>
+                    <el-form-item label="镜像拉取">
+                        <el-switch v-model="composeForm.forcePull" active-text="强制拉取" :disabled="busy" />
+                    </el-form-item>
+                    <p class="helper-text">预检查调用目标 Agent 原生 Compose test，检查配置及项目名冲突。不会启动容器，正式部署时会重新检查。</p>
+                </template>
+                <el-form-item v-if="showRawNativeParams" label="逐节点参数" >
                     <el-switch v-model="nativePerNode" active-text="每台服务器独立参数" :disabled="busy" />
                 </el-form-item>
-                <el-form-item v-if="!nativePerNode" label="原生 API 参数">
+                <el-form-item v-if="showRawNativeParams && !nativePerNode" label="原生 API 参数">
                     <el-input v-model="nativeBatchBody" type="textarea" :rows="10" :placeholder="'原生 API JSON；Compose 创建使用 name/from/file/env 参数，Agent 自动启动'" />
                 </el-form-item>
-                <template v-if="nativePerNode">
+                <template v-if="showRawNativeParams && nativePerNode">
                     <el-form-item v-for="node in nativeTargetNodes" :key="node.id" :label="node.displayName || node.name">
                         <el-input v-model="nativeBodies[node.id]" type="textarea" :rows="4" :disabled="busy" placeholder="本节点原生 API JSON" />
                     </el-form-item>
@@ -590,7 +611,7 @@
                     <el-checkbox v-model="fileTransfer.confirm">我已核对源路径、目标服务器及目标目录</el-checkbox>
                 </el-form-item>
             </el-form>
-            <el-alert v-if="fileTransferResult" :type="fileTransferResult.state === 'confirmed' ? 'success' : 'info'" :closable="false" :title="fileTransferResult.state === 'confirmed' ? ('传输校验成功：' + fileTransferResult.fileName + ' · SHA-256 ' + fileTransferResult.sha256) : '预检查完成：节点和路径参数通过基础校验'" />
+            <el-alert v-if="fileTransferResult" :type="fileTransferResult.state === 'confirmed' ? 'success' : 'info'" :closable="false" :title="fileTransferResult.state === 'confirmed' ? ('传输校验成功：' + fileTransferResult.fileName + ' · SHA-256 ' + fileTransferResult.sha256) : ('源文件：' + fileTransferResult.fileName + ' · ' + formatBytes(fileTransferResult.size) + (fileTransferResult.destinationExists ? ' · 目标同名文件已存在，将覆盖' : ' · 目标目录可访问，未发现同名文件'))" />
             <template #footer>
                 <el-button :disabled="busy" @click="preflightFileTransfer">预检查</el-button>
                 <el-button :disabled="busy" @click="showFileTransfer = false">关闭</el-button>
@@ -772,7 +793,12 @@ function batchSelectedContainers(action: FleetAction) {
 }
 const containerInventoryNextAfter = ref('');
 const showNativeBatch = ref(false);
-const nativeBatchAction = ref<FleetNativeAction>('compose.operate');
+const nativeBatchAction = ref<FleetNativeAction>('compose.deploy');
+const composeFormMode = ref(true);
+const composeForm = ref({ name: '', file: '', env: '', forcePull: false });
+const composeNodeEnv = ref<Record<string,string>>({});
+const composeCreateAction = computed(() => ['compose.create', 'compose.deploy'].includes(nativeBatchAction.value));
+const showRawNativeParams = computed(() => !composeCreateAction.value || !composeFormMode.value);
 const nativeBatchBody = ref('{}');
 const nativeTargetNodes = ref<FleetNode[]>([]);
 const nativePerNode = ref(true);
@@ -789,7 +815,7 @@ const agentUpgradeDryRun = ref(true);
 const agentUpgradeConfirm = ref(false);
 const agentUpgradeResults = ref<FleetBatchOperationResult[]>([]);
 const fileTransfer = ref({ sourceNodeId: '', destinationNodeId: '', sourcePath: '', destinationDir: '', overwrite: false, confirm: false });
-const fileTransferResult = ref<{ state: string; fileName?: string; sha256?: string }>();
+const fileTransferResult = ref<{ state: string; fileName?: string; sha256?: string; size?: number; destinationExists?: boolean }>();
 const transferNodes = computed(() => nodes.value.filter(node => node.state === 'approved' && node.connectivity === 'online'));
 const operations = ref<FleetOperation[]>([]);
 const busy = ref(false);
@@ -1223,10 +1249,13 @@ function operateFleetContainer(row: { nodeId: string; nodeName: string; containe
 function openNativeBatch() {
     if (busy.value || !selectedRows.value.some(row => row.state === 'approved')) return;
     nativeBatchResults.value = [];
-    nativeBatchAction.value = 'compose.operate';
+    nativeBatchAction.value = 'compose.deploy';
+    composeFormMode.value = true;
+    composeForm.value = { name: '', file: '', env: '', forcePull: false };
     nativeBatchBody.value = '{}';
     nativeTargetNodes.value = selectedRows.value.filter(row => row.state === 'approved');
     nativeBodies.value = Object.fromEntries(nativeTargetNodes.value.map(n => [n.id, '{}']));
+    composeNodeEnv.value = Object.fromEntries(nativeTargetNodes.value.map(n => [n.id, '']));
     nativePerNode.value = true;
     nativeBatchDryRun.value = true;
     nativeBatchConfirm.value = false;
@@ -1235,7 +1264,11 @@ function openNativeBatch() {
 function submitNativeBatch() {
     return run(async () => {
         const targets = nativeTargetNodes.value.map(node => {
-            const body = JSON.parse(nativePerNode.value ? nativeBodies.value[node.id] : nativeBatchBody.value);
+            const body = !showRawNativeParams.value ? {
+                name: composeForm.value.name.trim(), dirName: composeForm.value.name.trim(), from: 'edit',
+                file: composeForm.value.file, env: composeNodeEnv.value[node.id] || composeForm.value.env,
+                forcePull: composeForm.value.forcePull,
+            } : JSON.parse(nativePerNode.value ? nativeBodies.value[node.id] : nativeBatchBody.value);
             if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('原生参数必须为 JSON 对象');
             return { nodeId: node.id, body };
         });
@@ -1300,11 +1333,13 @@ function openFileTransfer() {
 }
 function preflightFileTransfer() {
     return run(async () => {
+        fileTransferResult.value = undefined;
         fileTransferResult.value = (await fleetTransferFile({ ...fileTransfer.value, confirm: false, dryRun: true })).data;
     });
 }
 function executeFileTransfer() {
     return run(async () => {
+        fileTransferResult.value = undefined;
         fileTransferResult.value = (await fleetTransferFile({ ...fileTransfer.value, confirm: true, dryRun: false })).data;
         notice.value = '跨节点文件传输完成，SHA-256 校验通过。';
     });

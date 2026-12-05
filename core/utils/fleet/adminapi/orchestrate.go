@@ -149,9 +149,23 @@ func(a API)batchNative(c *gin.Context){
 	out:=make([]batchActionResult,len(req.Targets));var wg sync.WaitGroup;sem:=make(chan struct{},4)
 	for i,target:=range req.Targets{wg.Add(1);go func(i int,t nativeBatchTarget){defer wg.Done();res:=batchActionResult{NodeID:t.NodeID,State:"rejected"}
 		n,_,err:=a.eligibleNode(c.Request.Context(),t.NodeID,"panel-proxy");if err!=nil{res.Code="NODE_OR_PANEL_PROXY_UNAVAILABLE";out[i]=res;return}
-		if req.DryRun{res.State="ready";out[i]=res;return}
+		composeCreate:=req.Action=="compose.create"||req.Action=="compose.deploy"
+		if req.DryRun&&!composeCreate{res.State="ready";out[i]=res;return}
 		select{case sem<-struct{}{}:case <-c.Request.Context().Done():res.State="not_attempted";res.Code="REQUEST_CANCELLED";out[i]=res;return};defer func(){<-sem}()
 		client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{res.Code="FLEET_CLIENT_UNAVAILABLE";out[i]=res;return};defer client.CloseIdleConnections()
+		if composeCreate{
+			// Reuse native Compose config and duplicate-project validation.
+			// The test route does not deploy or start containers.
+			watch,stop:=client.watch(c.Request.Context())
+			check,cancel:=context.WithTimeout(watch,25*time.Second)
+			status,body,e:=fleet.RemotePanelRequest(check,client.Client,endpoint,actor(c),http.MethodPost,"/api/v2/containers/compose/test",t.Body)
+			cancel();stop()
+			var validation struct{Code int `json:"code"`;Data bool `json:"data"`}
+			if e!=nil||status!=200||json.Unmarshal(body,&validation)!=nil||validation.Code!=200||!validation.Data{
+				res.Code="COMPOSE_PREFLIGHT_FAILED";out[i]=res;return
+			}
+		}
+		if req.DryRun{res.State="ready";out[i]=res;return}
 		var payload map[string]json.RawMessage
 		_ = json.Unmarshal(t.Body,&payload)
 		// Each dispatch has its own Core-generated native task ID. Never

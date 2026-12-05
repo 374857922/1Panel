@@ -251,3 +251,9 @@ Docker batches accept multiple distinct containers on a node, verify the origina
 GET /api/v2/core/fleet/operations accepts optional nodeId, state, resourceType, before (operation UUID), limit (1–100). It returns items ordered by creation time and UUID descending and nextBefore when more items exist. It reads existing persisted operation records; request bodies and credentials are not stored. Revoked or removed nodes remain visible as historical records where available.
 
 The Fleet operation center uses this endpoint for filtering and cursor paging. Native task reconciliation may resolve a previously unknown outcome only after querying the exact native task ID and observing a terminal status, without replaying a mutation. Generic Docker/file/Agent unknown outcomes remain unchanged. Opening logs uses the original native task log component after checking the node identity and current availability. This is not a durable dispatch queue: the original requests still execute through their existing request lifetime.
+
+### Native Compose and file preflight
+
+For compose.create / compose.deploy, dry-run now calls the native /containers/compose/test endpoint on each eligible node, including configuration/project-name and duplicate validation. The same check runs immediately before real dispatch; creation still occurs exactly once via the native create API. The dedicated Compose form generates the existing DTO from YAML, shared or per-node complete environment files and force-pull settings. Other operations retain native JSON mode.
+
+File transfer dry-run now uses /files/batch/check on source and destination to verify source metadata, destination directory and same-name conflicts, including the current transfer size limit. Execution repeats these checks before recording intent and transferring. This is a point-in-time metadata check, not proof of free space, write permissions or immutable source contents; final byte verification remains mandatory.

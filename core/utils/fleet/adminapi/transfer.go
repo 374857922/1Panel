@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path"
 	"strings"
@@ -27,13 +28,26 @@ func(a API)transferFile(c *gin.Context){
 	if req.SourceNodeID==req.DestinationNodeID||!validTransferPath(req.SourcePath)||!validTransferPath(req.DestinationDir)||!req.DryRun&&!req.Confirm{fail(c,400,"FLEET_INVALID_INPUT");return}
 	src,_,err:=a.eligibleNode(c.Request.Context(),req.SourceNodeID,"panel-proxy");if err!=nil{fail(c,409,"FLEET_SOURCE_NODE_UNAVAILABLE");return}
 	dst,_,err:=a.eligibleNode(c.Request.Context(),req.DestinationNodeID,"panel-proxy");if err!=nil{fail(c,409,"FLEET_DESTINATION_NODE_UNAVAILABLE");return}
-	if req.DryRun{ok(c,gin.H{"state":"ready","sourceNodeId":src.ID,"destinationNodeId":dst.ID});return}
 	srcClient,srcEndpoint,err:=a.clientForNode(c.Request.Context(),src);if err!=nil{fail(c,503,"FLEET_SOURCE_UNAVAILABLE");return};defer srcClient.CloseIdleConnections()
 	dstClient,dstEndpoint,err:=a.clientForNode(c.Request.Context(),dst);if err!=nil{fail(c,503,"FLEET_DESTINATION_UNAVAILABLE");return};defer dstClient.CloseIdleConnections()
-	outOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),src,"file","copy-out","");if err!=nil{result(c,nil,err);return}
-	inOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),dst,"file","copy-in","");if err!=nil{finishOperation(a.Store,c,outOp.ID,"rejected");result(c,nil,err);return}
 	watch,stop:=srcClient.watch(c.Request.Context(),dstClient)
 	defer stop()
+	check,cancelCheck:=context.WithTimeout(watch,20*time.Second)
+	preview,err:=fleet.CheckRemoteFileCopy(check,srcClient.Client,srcEndpoint,dstClient.Client,dstEndpoint,actor(c),req.SourcePath,req.DestinationDir,req.Overwrite)
+	cancelCheck()
+	if err!=nil{
+		switch{
+		case errors.Is(err,fleet.ErrFileCopySource):fail(c,409,"FLEET_FILE_SOURCE_INVALID")
+		case errors.Is(err,fleet.ErrFileCopyDestination):fail(c,409,"FLEET_FILE_DESTINATION_INVALID")
+		case errors.Is(err,fleet.ErrFileCopyConflict):fail(c,409,"FLEET_FILE_DESTINATION_EXISTS")
+		case errors.Is(err,fleet.ErrFileCopySize):fail(c,413,"FLEET_FILE_TOO_LARGE")
+		default:fail(c,502,"FLEET_FILE_PREFLIGHT_FAILED")
+		}
+		return
+	}
+	if req.DryRun{ok(c,gin.H{"state":"ready","sourceNodeId":src.ID,"destinationNodeId":dst.ID,"fileName":preview.FileName,"size":preview.Size,"destinationExists":preview.DestinationExists});return}
+	outOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),src,"file","copy-out","");if err!=nil{result(c,nil,err);return}
+	inOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),dst,"file","copy-in","");if err!=nil{finishOperation(a.Store,c,outOp.ID,"rejected");result(c,nil,err);return}
 	ctx,cancel:=context.WithTimeout(watch,30*time.Minute)
 	copied,copyErr:=fleet.RemoteFileCopy(ctx,srcClient.Client,srcEndpoint,dstClient.Client,dstEndpoint,actor(c),req.SourcePath,req.DestinationDir,req.Overwrite)
 	cancel()
