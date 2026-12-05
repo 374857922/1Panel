@@ -166,7 +166,7 @@ const loadNodes = async () => {
         return;
     }
     await listNodes('all')
-        .then((res) => {
+        .then(async (res) => {
             nodes.value = res || [];
             if (nodes.value.length === 0) {
                 setDefaultNodeInfo();
