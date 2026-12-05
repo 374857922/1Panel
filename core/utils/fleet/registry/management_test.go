@@ -26,9 +26,19 @@ func TestManagementLifecycle(t *testing.T){
 	if err:=m.UpdateMetadata(ctx,actor,n.ID,Metadata{DisplayName:"US A",Group:"America",Remark:"test"});err!=nil{t.Fatal(err)}
 	list,err:=m.List(ctx,Search{Group:"America",State:Pending,Limit:10})
 	if err!=nil||len(list)!=1||list[0].DisplayName!="US A"||len(list[0].CSR)!=0{t.Fatalf("list: %v %v",list,err)}
+	searched,err:=m.List(ctx,Search{Query:"us a",Limit:10})
+	if err!=nil||len(searched)!=1||searched[0].ID!=n.ID{t.Fatalf("search by display name: %v %v",searched,err)}
+	groups,err:=m.Groups(ctx)
+	if err!=nil||len(groups)!=1||groups[0]!="America"{t.Fatalf("groups: %v %v",groups,err)}
+	if _,err:=m.List(ctx,Search{Query:strings.Repeat("x",129),Limit:10});!errors.Is(err,ErrInvalidInput){t.Fatalf("oversized query accepted: %v",err)}
+	if _,err:=m.List(ctx,Search{Connectivity:"bogus",Limit:10});!errors.Is(err,ErrInvalidInput){t.Fatalf("invalid connectivity accepted: %v",err)}
 	if err:=m.SetEnabled(ctx,actor,n.ID,true);!errors.Is(err,ErrStateConflict){t.Fatalf("pending enabled: %v",err)}
 	if _,err:=m.GetApprovedByName(ctx,"edge");!errors.Is(err,ErrNotFound){t.Fatalf("pending node resolved: %v",err)}
 	if err:=m.Approve(ctx,actor,n.ID,n.CSRFingerprint);err!=nil{t.Fatal(err)}
+	unknown,err:=m.List(ctx,Search{Connectivity:"unknown",Limit:10})
+	if err!=nil||len(unknown)!=1||unknown[0].Connectivity!="unknown"{t.Fatalf("unknown connectivity filter: %v %v",unknown,err)}
+	summary,err:=m.Summary(ctx)
+	if err!=nil||summary.Total!=1||summary.Approved!=1||summary.Unknown!=1{t.Fatalf("summary: %+v %v",summary,err)}
 	resolved,err:=m.GetApprovedByName(ctx,"edge");if err!=nil||resolved.ID!=n.ID{t.Fatalf("approved node resolve: %v %v",resolved,err)}
 	if _,err:=m.GetApprovedByName(ctx,"../edge");!errors.Is(err,ErrInvalidInput){t.Fatalf("invalid name accepted: %v",err)}
 	cp:="a1b2c3d4-e5f6-4789-8abc-0123456789ab"
