@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
@@ -25,7 +25,14 @@ func TestAdminRegistration(t *testing.T){
 	raw,err:=db.DB();if err!=nil{t.Fatal(err)};raw.SetMaxOpenConns(1);defer raw.Close()
 	for _,migrate:=range []func(*gorm.DB)error{registry.Migrate,registry.MigrateCredentials,registry.MigrateManagement}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
 	r:=gin.New()
-	API{Store:registry.NewManagement(db),Authorize:func(c *gin.Context)(string,error){if c.GetHeader("Test-Admin")!="yes"{return "",errors.New("denied")};return "admin",nil}}.Register(r.Group("/fleet"))
+	cp:="a1b2c3d4-e5f6-4789-8abc-0123456789ab"
+	ca,err:=fleet.NewCertificateAuthority(cp,time.Now().UTC().Truncate(time.Second),5*365*24*time.Hour)
+	if err!=nil{t.Fatal(err)}
+	caReady:=false
+	API{LoadCA:func()(string,*fleet.CertificateAuthority,error){
+		if !caReady{return "",nil,errors.New("not configured")}
+		return cp,ca,nil
+	},Store:registry.NewManagement(db),Authorize:func(c *gin.Context)(string,error){if c.GetHeader("Test-Admin")!="yes"{return "",errors.New("denied")};return "admin",nil}}.Register(r.Group("/fleet"))
 	call:=func(method,path,body string,admin,secure bool,status int)[]byte{
 		t.Helper()
 		scheme:="http://";if secure{scheme="https://"}
@@ -53,11 +60,19 @@ func TestAdminRegistration(t *testing.T){
 	call("POST","/enrollments/consume",string(body),true,true,409)
 	call("POST","/nodes/"+id+"/approve",`{"fingerprint":"`+strings.Repeat("0",64)+`"}`,true,true,409)
 	call("POST","/nodes/"+id+"/approve",`{"fingerprint":"`+node.Data.CSRFingerprint+`"}`,true,true,200)
+	call("PATCH","/nodes/"+id,"null",true,true,400)
+	call("PATCH","/nodes/"+id,`{"group":"US"}`,true,true,400)
 	call("PATCH","/nodes/"+id,`{"displayName":"US A","group":"US","remark":""}`,true,true,200)
 	list:=call("GET","/nodes?group=US&state=approved","",true,true,200)
 	if !bytes.Contains(list,[]byte("US A"))||bytes.Contains(list,csr){t.Fatal("list metadata or redaction")}
 	call("POST","/nodes/"+id+"/certificate","",true,true,503)
+	caReady=true
+	signed:=call("POST","/nodes/"+id+"/certificate","",true,true,200)
+	if !bytes.Contains(signed,[]byte("BEGIN CERTIFICATE"))||bytes.Contains(signed,[]byte("PRIVATE KEY")){t.Fatal("invalid certificate response")}
+	call("POST","/nodes/"+id+"/certificate","",true,true,409)
+	call("GET","/nodes/"+id+"/certificate","",true,true,200)
 	call("POST","/nodes/"+id+"/disable","",true,true,200)
+	call("GET","/nodes/"+id+"/certificate","",true,true,404)
 	call("POST","/nodes/"+id+"/enable","",true,true,200)
 	call("DELETE","/nodes/"+id,"",true,true,409)
 	call("POST","/nodes/"+id+"/revoke","",true,true,200)
@@ -65,5 +80,4 @@ func TestAdminRegistration(t *testing.T){
 	call("GET","/nodes/"+id,"",true,true,404)
 	audit:=call("GET","/audit","",true,true,200)
 	if bytes.Contains(audit,[]byte(i.Data.Token)){t.Fatal("token leaked")}
-	_ = http.MethodGet
 }

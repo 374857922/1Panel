@@ -54,4 +54,5 @@ jobs:
 
       - name: Compile Core router and migrations
         working-directory: core
-        run: go test -run '^$' ./router ./init/migration
+        run: go test -run '^TestFleetAdminSessionBoundary
+ ./router ./init/migration

@@ -3,6 +3,7 @@
 package adminapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -82,7 +83,11 @@ func read(c *gin.Context,dst any)bool{
 	mt,_,err:=mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if err!=nil||mt!="application/json"{fail(c,415,"FLEET_JSON_REQUIRED");return false}
 	c.Request.Body=http.MaxBytesReader(c.Writer,c.Request.Body,96<<10)
-	dec:=json.NewDecoder(c.Request.Body)
+	data,err:=io.ReadAll(c.Request.Body)
+	if err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return false}
+	data=bytes.TrimSpace(data)
+	if len(data)==0||data[0]!='{'{fail(c,400,"FLEET_INVALID_INPUT");return false}
+	dec:=json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err:=dec.Decode(dst);err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return false}
 	var extra any
@@ -127,9 +132,14 @@ func (a API) approve(c *gin.Context){
 	result(c,nil,a.Store.Approve(c.Request.Context(),actor(c),c.Param("id"),v.Fingerprint))
 }
 func (a API) metadata(c *gin.Context){
-	var v registry.Metadata
+	var v struct{
+		DisplayName *string `json:"displayName"`
+		Group *string `json:"group"`
+		Remark *string `json:"remark"`
+	}
 	if !read(c,&v){return}
-	result(c,nil,a.Store.UpdateMetadata(c.Request.Context(),actor(c),c.Param("id"),v))
+	if v.DisplayName==nil||v.Group==nil||v.Remark==nil{fail(c,400,"FLEET_INVALID_INPUT");return}
+	result(c,nil,a.Store.UpdateMetadata(c.Request.Context(),actor(c),c.Param("id"),registry.Metadata{DisplayName:*v.DisplayName,Group:*v.Group,Remark:*v.Remark}))
 }
 func (a API) disable(c *gin.Context){result(c,nil,a.Store.SetEnabled(c.Request.Context(),actor(c),c.Param("id"),false))}
 func (a API) enable(c *gin.Context){result(c,nil,a.Store.SetEnabled(c.Request.Context(),actor(c),c.Param("id"),true))}
