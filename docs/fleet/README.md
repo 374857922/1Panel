@@ -55,3 +55,7 @@ The internal `core/utils/fleet/registry` package adds SQLite/GORM migrations, na
 ## Transport foundation
 
 The Core-side Fleet package includes TLS 1.3 configuration for both peers, per-node certificate identity, mandatory fingerprint authorization callbacks, a destination-pinned HTTP client without environment proxy/redirect/reuse, and per-request Agent authorization. Linux CA storage uses a trusted 0700 directory and atomic no-overwrite 0600 bundle publication. The private key is not encrypted at rest; protect the host and backups. Current transport tests use an isolated HTTPS server and do not activate 1Panel APIs. Existing in-flight requests are not cancelled on revocation. The registry now issues and pins an initial Agent server certificate only after approval, verifies the approved CSR fingerprint again, and denies revoked or expired nodes through a Core-side authorization callback. Agent-side client fingerprint provisioning, certificate delivery, client key persistence, rotation, Agent packaging and integration remain pending.
+
+## Node management
+
+The internal management service adds invitation history, audited administrator-assisted registration, node metadata/grouping, reversible disable/enable, terminal revocation and removal of revoked records. Successful mutations and redacted audit events share a transaction. Removal retains consumed invitations and audit history. Connectivity and lifecycle state are distinct; approved is not online. No remote management port is opened by this service.

@@ -82,5 +82,6 @@ func coreMigrations() []*gormigrate.Migration {
 		migrations.AddDnsRecordMenu,
 		migrations.AddFleetRegistry,
 		migrations.AddFleetCredentials,
+		migrations.AddFleetManagement,
 	}
 }

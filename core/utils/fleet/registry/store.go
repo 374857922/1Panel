@@ -114,7 +114,7 @@ func (s *Store) Revoke(ctx context.Context, id, actor string) error {
 	if !validID(id) || !validActor(actor) { return ErrInvalidInput }
 	now := s.now().UTC()
 	return transition(s.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND state IN ?", id, []string{Pending, Approved}).
+		Where("id = ? AND state IN ?", id, []string{Pending, Approved, Disabled}).
 		Updates(map[string]any{"state": Revoked, "revoked_by": actor, "revoked_at": now, "updated_at": now}))
 }
 

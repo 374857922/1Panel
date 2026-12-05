@@ -11,6 +11,7 @@ import (
 const (
 	Pending  = "pending"
 	Approved = "approved"
+	Disabled = "disabled"
 	Revoked  = "revoked"
 )
 
@@ -33,6 +34,9 @@ type Node struct {
 	InvitationID   string     `gorm:"not null;uniqueIndex;size:36" json:"invitationId"`
 	Name           string     `gorm:"not null;uniqueIndex;size:64" json:"name"`
 	Endpoint       string     `gorm:"not null;uniqueIndex;size:256" json:"endpoint"`
+	DisplayName    string     `gorm:"size:128" json:"displayName"`
+	Group          string     `gorm:"column:node_group;size:64;index" json:"group"`
+	Remark         string     `gorm:"size:512" json:"remark"`
 	State          string     `gorm:"not null;index;size:16" json:"state"`
 	CSR            []byte     `gorm:"not null" json:"-"`
 	CSRFingerprint string     `gorm:"not null;size:64" json:"csrFingerprint"`
