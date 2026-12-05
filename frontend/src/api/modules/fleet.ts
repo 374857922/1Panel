@@ -142,6 +142,11 @@ export interface FleetHealth {
         distribution?: string;
         distributionVersion?: string;
         distributionName?: string;
+        environment?: {
+            packageManagers: string[]; firewallTools: string[]; networkTools: string[];
+            systemd: boolean; selinux: 'unknown' | 'enforcing' | 'permissive';
+            dockerSocket: boolean; nativeAgentSocket: boolean;
+        };
         capabilities?: string[];
         resources?: {
             cpuPercent?: number;

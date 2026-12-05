@@ -121,7 +121,12 @@ jobs:
                 chmod 700 "$dir"
                 /fleet/fleet-agent -dir "$dir" init > "$dir/csr.json"
                 /fleet/fleet-agent -dir "$dir" csr > "$dir/csr2.json"
-                cmp "$dir/csr.json" "$dir/csr2.json"
+                fleet_same_binary "$dir/csr.json" "$dir/csr2.json"
+                /fleet/fleet-agent environment
+                # The installer must refuse a container without systemd.
+                if sh /scripts/preflight.sh /fleet/fleet-agent; then
+                  echo "Unexpected install-ready result in a non-systemd container" >&2; exit 1
+                fi
                 rm -rf "$dir"
               ' sh "$TARGET" "$distro"
             echo "::endgroup::"
@@ -134,6 +139,8 @@ jobs:
           almalinux:9 almalinux
           oraclelinux:9 ol
           opensuse/leap:15.6 opensuse-leap
+          quay.io/centos/centos:stream9 centos
+          openeuler/openeuler:24.03-lts-sp4 openeuler
           IMAGES
       # Only standalone binaries are published. Core/Agent compile fixtures
       # are never uploaded or used as production packages.

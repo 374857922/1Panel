@@ -45,7 +45,7 @@ func parseOSRelease(r io.Reader)(id,version,name string){
 		if len(value)>=2&&(value[0]=='"'&&value[len(value)-1]=='"'||value[0]=='\''&&value[len(value)-1]=='\''){value=value[1:len(value)-1]}
 		if !validPlatformText(value,128){continue}
 		switch key{
-		case "ID":if validDistroID(value){id=value}
+		case "ID":value=strings.ToLower(value);if validDistroID(value){id=value}
 		case "VERSION_ID":if len(value)<=64{version=value}
 		case "PRETTY_NAME":name=value
 		}

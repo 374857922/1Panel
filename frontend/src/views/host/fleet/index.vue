@@ -444,7 +444,17 @@
                         <el-descriptions-item label="根分区总量">{{ formatBytes(health.health.resources?.rootDiskTotal) }}</el-descriptions-item>
                         <el-descriptions-item label="根分区可用">{{ formatBytes(health.health.resources?.rootDiskFree) }}</el-descriptions-item>
                         <el-descriptions-item label="Agent 能力" :span="2">{{ health.health.capabilities?.join('、') || '未上报' }}</el-descriptions-item>
+                        <template v-if="health.health.environment">
+                            <el-descriptions-item label="软件包管理工具">{{ health.health.environment.packageManagers?.join('、') || '未检测到' }}</el-descriptions-item>
+                            <el-descriptions-item label="systemd 环境">{{ health.health.environment.systemd ? '已检测到' : '未检测到' }}</el-descriptions-item>
+                            <el-descriptions-item label="防火墙工具">{{ health.health.environment.firewallTools?.join('、') || '未检测到' }}</el-descriptions-item>
+                            <el-descriptions-item label="SELinux">{{ health.health.environment.selinux === 'unknown' ? '未知 / 不可见' : health.health.environment.selinux }}</el-descriptions-item>
+                            <el-descriptions-item label="网络工具" :span="2">{{ health.health.environment.networkTools?.join('、') || '未检测到' }}</el-descriptions-item>
+                            <el-descriptions-item label="Docker Socket">{{ health.health.environment.dockerSocket ? '存在' : '未检测到' }}</el-descriptions-item>
+                            <el-descriptions-item label="原生 Agent Socket">{{ health.health.environment.nativeAgentSocket ? '存在' : '未检测到' }}</el-descriptions-item>
+                        </template>
                     </el-descriptions>
+                    <p v-if="health.health.environment" class="helper-text">环境探测只反映 Agent 可见的工具与 Socket，不代表服务运行正常或具备修改权限；原生页面仍负责选择实际网络与防火墙后端。</p>
                 </template>
                 <el-empty v-else description="暂无主机快照，请对节点执行探测" />
 

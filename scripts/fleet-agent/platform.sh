@@ -26,3 +26,27 @@ fleet_check_binary() {
         *) echo "Binary architecture mismatch: host=$expected ELF=$machine" >&2; return 1 ;;
     esac
 }
+
+# No package installation or host changes are performed by this check.
+fleet_require_tools() {
+    missing=""
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+    done
+    [ -z "$missing" ] && return 0
+    printf 'Missing required tools:%s\n' "$missing" >&2
+    if command -v apt-get >/dev/null 2>&1; then
+        echo "Install missing utilities with APT (normally coreutils)." >&2
+    elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+        echo "Install missing utilities with DNF/YUM (normally coreutils or coreutils-single)." >&2
+    elif command -v zypper >/dev/null 2>&1; then
+        echo "Install missing utilities with Zypper (normally coreutils)." >&2
+    fi
+    return 1
+}
+fleet_same_binary() {
+    # cmp is absent in some minimal RPM images. SHA-256 uses coreutils.
+    first=$(sha256sum < "$1") || return 1
+    second=$(sha256sum < "$2") || return 1
+    [ "$first" = "$second" ]
+}

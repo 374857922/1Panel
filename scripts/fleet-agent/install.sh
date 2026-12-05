@@ -33,6 +33,7 @@ if [ "$(wc -c < "$PAIRING")" -gt 262144 ]; then
 fi
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/platform.sh"
+fleet_require_tools uname id od tr install chmod mktemp rm wc
 fleet_require_systemd
 
 INSTALL_BIN=/usr/local/sbin/fleet-agent

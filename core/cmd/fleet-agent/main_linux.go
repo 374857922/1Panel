@@ -30,10 +30,12 @@ func run()error{
 	updateKeyFile:=flag.String("update-pubkey-file","/etc/1panel/fleet-agent/update.pub","optional Ed25519 public key for signed Fleet Agent self-updates")
 	updateBinary:=flag.String("update-binary","/usr/local/sbin/fleet-agent","Fleet Agent executable path for atomic signed updates")
 	flag.Parse()
-	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] [-docker] [-panel-proxy] init|csr|install|rotate|serve|platform")}
+	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] [-docker] [-panel-proxy] init|csr|install|rotate|serve|platform|environment")}
 	switch flag.Arg(0){
 	case "platform":
 		return json.NewEncoder(os.Stdout).Encode(fleet.CurrentPlatform())
+	case "environment":
+		return json.NewEncoder(os.Stdout).Encode(fleet.CurrentEnvironment())
 	case "init","csr":
 		var csr []byte
 		var err error

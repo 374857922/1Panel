@@ -13,6 +13,7 @@ fi
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/platform.sh"
+fleet_require_tools uname id od tr install chmod mkdir mktemp mv rm sha256sum
 fleet_require_systemd
 SOURCE=$1
 case "$SOURCE" in
@@ -36,9 +37,9 @@ chmod 0700 "$CONFIG_DIR"
 # executable with different bytes; use the signed upgrade/rollback workflow.
 if [ -e "$INSTALL_BIN" ] || [ -L "$INSTALL_BIN" ]; then
     fleet_check_binary "$INSTALL_BIN"
-    cmp -s "$SOURCE" "$INSTALL_BIN" || { echo "Fleet Agent already installed; use signed upgrade." >&2; exit 1; }
+    fleet_same_binary "$SOURCE" "$INSTALL_BIN" || { echo "Fleet Agent already installed; use signed upgrade." >&2; exit 1; }
 else
-TMP_BIN="$INSTALL_BIN.tmp.$$"
+TMP_BIN=$(mktemp "$INSTALL_DIR/.fleet-agent.XXXXXX")
 trap 'rm -f "$TMP_BIN"' EXIT HUP INT TERM
 install -o root -g root -m 0755 "$SOURCE" "$TMP_BIN"
 mv -f "$TMP_BIN" "$INSTALL_BIN"
