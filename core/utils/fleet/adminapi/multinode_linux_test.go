@@ -1,0 +1,115 @@
+//go:build linux
+
+package adminapi
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type testDocker struct{id string;calls atomic.Int32}
+func(d *testDocker)List(context.Context)([]fleet.ContainerSummary,error){
+	return []fleet.ContainerSummary{{ID:d.id,Names:[]string{"/test"},Image:"test",State:"running"}},nil
+}
+func(d *testDocker)Operate(_ context.Context,a fleet.ContainerAction)error{
+	if a.ID!=d.id{return fleet.ErrDockerUnavailable}
+	d.calls.Add(1)
+	return nil
+}
+
+// Two independent mTLS listeners and client keypairs, with distinct Docker
+// backends. The request starts at the Core management HTTP API and traverses
+// the actual registry, certificate pin and private TCP transport.
+func TestTwoNodeDockerIsolation(t *testing.T){
+	gin.SetMode(gin.TestMode)
+	db,err:=gorm.Open(sqlite.Open(filepath.Join(t.TempDir(),"fleet.db")),&gorm.Config{Logger:logger.Default.LogMode(logger.Silent)})
+	if err!=nil{t.Fatal(err)}
+	raw,err:=db.DB();if err!=nil{t.Fatal(err)};raw.SetMaxOpenConns(1);defer raw.Close()
+	for _,migrate:=range []func(*gorm.DB)error{registry.Migrate,registry.MigrateCredentials,registry.MigrateManagement,registry.MigrateHealth,registry.MigrateOperations}{
+		if err=migrate(db);err!=nil{t.Fatal(err)}
+	}
+	m:=registry.NewManagement(db)
+	cp:="a1b2c3d4-e5f6-4789-8abc-0123456789ab"
+	now:=time.Now().UTC().Truncate(time.Second)
+	ca,err:=fleet.NewCertificateAuthority(cp,now,5*365*24*time.Hour);if err!=nil{t.Fatal(err)}
+	var ip string
+	addrs,_:=net.InterfaceAddrs()
+	for _,addr:=range addrs{
+		p,e:=netip.ParsePrefix(addr.String())
+		if e==nil&&p.Addr().Is4()&&p.Addr().IsPrivate(){ip=p.Addr().String();break}
+	}
+	if ip==""{t.Fatal("private IPv4 required for two-node integration test")}
+	type credentials struct{cert,key []byte}
+	keys:=map[string]credentials{}
+	ctx:=context.Background()
+	makeNode:=func(name,id string)(registry.Node,*testDocker){
+		t.Helper()
+		ln,e:=net.Listen("tcp",net.JoinHostPort(ip,"0"));if e!=nil{t.Fatal(e)}
+		t.Cleanup(func(){ln.Close()})
+		endpoint,e:=fleet.ParseAgentEndpoint("https://"+ln.Addr().String());if e!=nil{t.Fatal(e)}
+		inv,e:=m.Issue(ctx,"admin",name,endpoint.URL(),time.Minute);if e!=nil{t.Fatal(e)}
+		ak,csr,e:=fleet.GenerateAgentKeyAndCSR();if e!=nil{t.Fatal(e)}
+		n,e:=m.Consume(ctx,"admin",inv.Token,csr);if e!=nil{t.Fatal(e)}
+		if e=m.Approve(ctx,"admin",n.ID,n.CSRFingerprint);e!=nil{t.Fatal(e)}
+		ac,e:=m.IssueCertificate(ctx,"admin",n.ID,cp,ca,24*time.Hour);if e!=nil{t.Fatal(e)}
+		cc,ck,e:=ca.IssueControlPlaneClientCertificate(cp,n.ID,now,24*time.Hour);if e!=nil{t.Fatal(e)}
+		keys[n.ID]=credentials{cc,ck}
+		p:=fleet.Pairing{ControlPlaneID:cp,NodeID:n.ID,Endpoint:endpoint.URL(),CA:string(ca.CertificatePEM()),AgentCertificate:string(ac),CoreCertificate:string(cc)}
+		check,e:=fleet.PinnedCoreAuthorizer(p);if e!=nil{t.Fatal(e)}
+		cfg,e:=fleet.NewAgentTLSConfig([]byte(p.CA),ac,ak,cp,n.ID,endpoint,check);if e!=nil{t.Fatal(e)}
+		d:=&testDocker{id:id}
+		srv:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandler(p,check,d),ReadHeaderTimeout:3*time.Second}
+		done:=make(chan error,1);go func(){done<-srv.ServeTLS(ln,"","")}()
+		t.Cleanup(func(){_ = srv.Close();<-done})
+		return n,d
+	}
+	a,da:=makeNode("node-a",strings.Repeat("a",64))
+	b,dbk:=makeNode("node-b",strings.Repeat("b",64))
+	router:=gin.New()
+	API{Store:m,Authorize:func(*gin.Context)(string,error){return "admin",nil},LoadCA:func()(string,*fleet.CertificateAuthority,error){return cp,ca,nil},LoadClient:func(_,node string,_ []byte)([]byte,[]byte,error){k:=keys[node];return k.cert,k.key,nil}}.Register(router.Group("/fleet"))
+	call:=func(method,path,body string,want int)[]byte{
+		t.Helper()
+		r:=httptest.NewRequest(method,"https://panel.invalid/fleet"+path,strings.NewReader(body));r.Header.Set("Content-Type","application/json")
+		w:=httptest.NewRecorder();router.ServeHTTP(w,r)
+		if w.Code!=want{t.Fatalf("%s %s: got %d want %d: %s",method,path,w.Code,want,w.Body.String())}
+		return w.Body.Bytes()
+	}
+	for _,n:=range []registry.Node{a,b}{
+		var v struct{Data []fleet.ContainerSummary}
+		if e:=json.Unmarshal(call("GET","/nodes/"+n.ID+"/docker/containers","",200),&v);e!=nil||len(v.Data)!=1{t.Fatalf("list: %v %v",v,e)}
+		want:=da.id;if n.ID==b.ID{want=dbk.id};if v.Data[0].ID!=want{t.Fatal("cross-node list")}
+	}
+	action:=func(n registry.Node,id,op string,want int){
+		v,_:=json.Marshal(fleet.ContainerAction{ID:id,Action:op})
+		call("POST","/nodes/"+n.ID+"/docker/action",string(v),want)
+	}
+	action(a,da.id,"stop",200)
+	action(b,dbk.id,"restart",200)
+	action(a,dbk.id,"start",502)
+	action(a,da.id,"remove",400)
+	if da.calls.Load()!=1||dbk.calls.Load()!=1{t.Fatal("cross-node or invalid execution")}
+	if e:=m.SetEnabled(ctx,"admin",a.ID,false);e!=nil{t.Fatal(e)}
+	action(a,da.id,"start",409)
+	action(b,dbk.id,"start",200)
+	if da.calls.Load()!=1||dbk.calls.Load()!=2{t.Fatal("disable isolation failed")}
+	ops,e:=m.Operations(ctx,a.ID,10);if e!=nil||len(ops)!=2{t.Fatalf("audit: %v %v",ops,e)}
+	var confirmed,unknown int
+	for _,o:=range ops{if o.State=="confirmed"{confirmed++};if o.State=="unknown"{unknown++}}
+	if confirmed!=1||unknown!=1{t.Fatal("wrong operation outcomes")}
+}
