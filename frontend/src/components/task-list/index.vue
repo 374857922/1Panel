@@ -76,7 +76,7 @@ import { Log } from '@/api/interface/log';
 import bus from '@/global/bus';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 import { translateTaskText } from '@/utils/task';
-const { currentNode } = useGlobalStore();
+const { currentNode, currentFleetNodeID, isXpackOrEE } = useGlobalStore();
 
 const open = ref(false);
 const handleClose = () => {
@@ -106,21 +106,23 @@ const req = reactive({
     pageSize: 10,
 });
 const targeNode = ref('local');
+const targetFleetID = ref('');
 
 let latestSearch = 0;
 const search = async (fallbackToAll = false) => {
     const searchID = ++latestSearch;
     const node = targeNode.value;
+    const fleetID = targetFleetID.value;
     loadFailed.value = false;
     bus.emit('refreshTask', true);
     req.page = paginationConfig.currentPage;
     req.pageSize = paginationConfig.pageSize;
     loading.value = true;
     try {
-        let res = await searchTasks({ ...req }, node);
+        let res = await searchTasks({ ...req }, node, fleetID);
         if (fallbackToAll && res.data.total === 0 && searchID === latestSearch) {
             req.status = '';
-            res = await searchTasks({ ...req }, node);
+            res = await searchTasks({ ...req }, node, fleetID);
         }
         if (searchID !== latestSearch || node !== targeNode.value) return;
         loadedNode.value = node;
@@ -147,19 +149,22 @@ const resetTarget = () => {
     taskLogRef.value?.handleClose();
 };
 
-const changeTarget = () => {
+const changeTarget = (node: string, nodeID?: string) => {
+    targetFleetID.value = !isXpackOrEE.value && node !== 'local' ? nodeID || '' : '';
     resetTarget();
     void search();
 };
 
 const openTaskLog = (row: Log.Task) => {
     if (loading.value || loadedNode.value !== targeNode.value || !data.value.some(item => item.id === row.id)) return;
-    taskLogRef.value.openWithTaskID(row.id, row.status == 'Executing', loadedNode.value);
+    taskLogRef.value.openWithTaskID(row.id, row.status == 'Executing', loadedNode.value, targetFleetID.value);
 };
 
-const acceptParams = (node?: string) => {
+const acceptParams = (node?: string, nodeID?: string) => {
     resetTarget();
     targeNode.value = node || currentNode.value;
+    targetFleetID.value = !isXpackOrEE.value && targeNode.value !== 'local'
+        ? nodeID || (targeNode.value === currentNode.value ? currentFleetNodeID.value : '') : '';
     req.status = 'Executing';
     open.value = true;
     void search(true);

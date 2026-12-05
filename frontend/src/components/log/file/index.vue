@@ -57,7 +57,7 @@ import { useGlobalStore } from '@/composables/useGlobalStore';
 import bus from '@/global/bus';
 import Highlight from '@/components/log/custom-highlight/index.vue';
 import { translateTaskText } from '@/utils/task';
-const { currentNode } = useGlobalStore();
+const { currentNode, currentFleetNodeID, isXpackOrEE } = useGlobalStore();
 
 interface LogProps {
     id?: number;
@@ -71,6 +71,7 @@ interface LogProps {
     resourceID?: number;
 
     operateNode?: string;
+    fleetNodeId?: string;
 }
 
 const props = defineProps({
@@ -116,6 +117,11 @@ const props = defineProps({
         default: true,
     },
 });
+// A log viewer must keep reading the node it opened, even when the
+// outer workspace changes or the registration name is reused.
+const pinnedNode = props.config.operateNode || currentNode.value;
+const pinnedFleetID = !isXpackOrEE.value && pinnedNode !== 'local'
+    ? props.config.fleetNodeId || (pinnedNode === currentNode.value ? currentFleetNodeID.value : '') : '';
 const stopSignals = [
     'docker-compose up failed!',
     'docker-compose up successful!',
@@ -235,7 +241,7 @@ const changeLoading = () => {
 
 const onDownload = async () => {
     changeLoading();
-    downloadFile(logPath.value, props.config.operateNode || currentNode.value);
+    downloadFile(logPath.value, pinnedNode, pinnedFleetID);
     changeLoading();
 };
 
@@ -272,11 +278,10 @@ const getContent = async (pre: boolean) => {
 
     let res;
     try {
-        const operateNode = props.config.operateNode || currentNode.value;
         if (readReq.type === 'task') {
-            res = await readTaskLogByLine(readReq, operateNode);
+            res = await readTaskLogByLine(readReq, pinnedNode, pinnedFleetID);
         } else {
-            res = await readByLine(readReq, operateNode);
+            res = await readByLine(readReq, pinnedNode, pinnedFleetID);
         }
     } catch (error) {
         isLoading.value = false;

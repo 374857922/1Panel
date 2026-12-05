@@ -48,11 +48,12 @@ const config = reactive({
     colorMode: 'task',
 
     operateNode: '',
+    fleetNodeId: '',
 });
 const open = ref(false);
 const showTail = ref(true);
 
-const openWithTaskID = (id: string, tail?: boolean, operateNode?: string) => {
+const openWithTaskID = (id: string, tail?: boolean, operateNode?: string, fleetNodeId?: string) => {
     config.taskID = id;
     config.type = 'task';
     config.taskType = '';
@@ -64,17 +65,19 @@ const openWithTaskID = (id: string, tail?: boolean, operateNode?: string) => {
         config.tail = tail;
     }
     config.operateNode = operateNode || '';
+    config.fleetNodeId = fleetNodeId || '';
     open.value = true;
     bus.emit('refreshTask', true);
 };
 
-const openWithResourceID = (taskType: string, taskOperate: string, resourceID: number, operateNode?: string) => {
+const openWithResourceID = (taskType: string, taskOperate: string, resourceID: number, operateNode?: string, fleetNodeId?: string) => {
     config.taskID = '';
     config.type = 'task';
     config.taskType = taskType;
     config.resourceID = resourceID;
     config.taskOperate = taskOperate;
     config.operateNode = operateNode || '';
+    config.fleetNodeId = fleetNodeId || '';
     open.value = true;
 };
 

@@ -66,7 +66,7 @@
 <script setup lang="ts">
 import { prunePanelCache } from '@/utils/panel-cache';
 import { fleetPageSwitching } from '@/utils/fleet-switch-state';
-import { onMounted, computed, ref, watch, onBeforeUnmount } from 'vue';
+import { onMounted, computed, ref, watch, onBeforeUnmount, nextTick } from 'vue';
 import { Sidebar, Footer, AppMain, MobileHeader, Tabs } from './components';
 import TerminalHost from '@/components/terminal/host.vue';
 import TerminalDock from '@/components/terminal/dock/index.vue';
@@ -108,12 +108,17 @@ const openTask = () => {
     }
 };
 const openFleetOverview = () => { void routerToName('FleetManagement'); };
-const returnFleetCore = () => {
+const returnFleetCore = async () => {
+    // Fullscreen unmounts the node selector. Restore it before dispatch.
+    if (isFullScreen.value) {
+        isFullScreen.value = false;
+        await nextTick();
+    }
     bus.emit('fleet:open-node', { name: 'local', route: 'FleetManagement' });
 };
-const openFleetTasks = (node: string) => {
-    if (isXpackOrEE.value || !globalStore.isAdmin || typeof node !== 'string' || !node) return;
-    taskListRef.value?.acceptParams(node);
+const openFleetTasks = (target: { name: string; id: string }) => {
+    if (isXpackOrEE.value || !globalStore.isAdmin || !target?.name || !target?.id) return;
+    taskListRef.value?.acceptParams(target.name, target.id);
 };
 const menuStore = MenuStore();
 

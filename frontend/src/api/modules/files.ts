@@ -267,9 +267,10 @@ export const addFavorite = (path: string) => {
     return http.post<any>('files/favorite', { path: path });
 };
 
-export const readByLine = (req: File.FileReadByLine, operateNode?: string) => {
-    const params = operateNode ? `?operateNode=${operateNode}` : '';
-    return http.post<any>(`files/read/${encodeURIComponent(req.type)}${params}`, req, TimeoutEnum.T_40S);
+export const readByLine = (req: File.FileReadByLine, operateNode?: string, fleetNodeId?: string) => {
+    const params = operateNode ? `?operateNode=${encodeURIComponent(operateNode)}` : '';
+    return http.post<any>(`files/read/${encodeURIComponent(req.type)}${params}`, req, TimeoutEnum.T_40S,
+        fleetNodeId ? { 'X-Fleet-Node-ID': fleetNodeId } : undefined);
 };
 
 export const removeFavorite = (id: number) => {

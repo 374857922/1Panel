@@ -33,7 +33,8 @@ const emit = defineEmits(['update:modelValue', 'change']);
 
 const handleChange = (value) => {
     emit('update:modelValue', value);
-    emit('change', value);
+    const selected = nodes.value.find(item => item.name === value);
+    emit('change', value, selected ? String(selected.id) : '');
 };
 
 const search = async () => {

@@ -1,4 +1,5 @@
 import { Languages } from '@/global/mimetype';
+import { GlobalStore } from '@/store';
 
 const icons = new Map([
     ['.zip', 'p-file-zip'],
@@ -105,9 +106,12 @@ export const isSensitiveLinuxPath = (path: string) => {
     return sensitivePath.indexOf(path) !== -1;
 };
 
-function buildFileDownloadUrl(filePath: string, currentNode: string): string {
-    const base = `${import.meta.env.VITE_API_URL as string}/files/download?operateNode=${currentNode}&`;
-    return base + 'path=' + encodeURIComponent(filePath);
+function buildFileDownloadUrl(filePath: string, currentNode: string, fleetNodeId?: string): string {
+    const store = GlobalStore();
+    const query = new URLSearchParams({ operateNode: currentNode, path: filePath });
+    const id = fleetNodeId || (!store.isXpackOrEE && currentNode !== 'local' && currentNode === store.currentNode ? store.currentFleetNodeID : '');
+    if (id) query.set('fleetNodeId', id);
+    return `${import.meta.env.VITE_API_URL as string}/files/download?${query.toString()}`;
 }
 
 export function buildFileSharePageUrl(code: string, currentNode: string): string {
@@ -141,8 +145,8 @@ export function buildFileShareQrCodeUrl(code: string, currentNode: string): stri
     return shareUrl.toString();
 }
 
-export function downloadFile(filePath: string, currentNode: string) {
-    window.open(buildFileDownloadUrl(filePath, currentNode), '_blank');
+export function downloadFile(filePath: string, currentNode: string, fleetNodeId?: string) {
+    window.open(buildFileDownloadUrl(filePath, currentNode, fleetNodeId), '_blank');
 }
 
 export function downloadBlob(content: string | Uint8Array<ArrayBuffer> | Blob, fileName: string, type?: string) {

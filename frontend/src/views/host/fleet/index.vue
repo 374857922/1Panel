@@ -728,7 +728,7 @@ function openNative(node: FleetNode, route: string) {
 }
 function openNativeTasks(node: FleetNode) {
     if (busy.value || node.state !== 'approved' || node.connectivity !== 'online') return;
-    bus.emit('fleet:open-tasks', node.name);
+    bus.emit('fleet:open-tasks', { name: node.name, id: node.id });
 }
 function returnToCore() {
     if (busy.value) return;

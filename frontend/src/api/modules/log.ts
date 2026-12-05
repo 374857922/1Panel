@@ -40,14 +40,16 @@ export const cleanLogs = (param: Log.CleanLog) => {
     return http.post(`/core/logs/clean`, param);
 };
 
-export const searchTasks = (req: Log.SearchTaskReq, node?: string) => {
+export const searchTasks = (req: Log.SearchTaskReq, node?: string, fleetNodeId?: string) => {
     const params = node ? `?operateNode=${encodeURIComponent(node)}` : '';
-    return http.post<ResPage<Log.Task>>(`/logs/tasks/search${params}`, req);
+    return http.post<ResPage<Log.Task>>(`/logs/tasks/search${params}`, req, undefined,
+        fleetNodeId ? { 'X-Fleet-Node-ID': fleetNodeId } : undefined);
 };
 
-export const readTaskLogByLine = (req: Log.TaskLogReadReq, node?: string) => {
+export const readTaskLogByLine = (req: Log.TaskLogReadReq, node?: string, fleetNodeId?: string) => {
     const params = node ? `?operateNode=${encodeURIComponent(node)}` : '';
-    return http.post<any>(`/logs/tasks/read${params}`, req, TimeoutEnum.T_40S);
+    return http.post<any>(`/logs/tasks/read${params}`, req, TimeoutEnum.T_40S,
+        fleetNodeId ? { 'X-Fleet-Node-ID': fleetNodeId } : undefined);
 };
 
 export const countExecutingTask = (node?: string) => {

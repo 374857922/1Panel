@@ -40,13 +40,19 @@ def main():
     origin = args.core.rstrip("/")
     failures = []
 
-    def request(path, node="local", payload=None):
+    node_ids = {}
+
+    def request(path, node="local", payload=None, expected_id=None):
         body = None if payload is None else json.dumps(payload).encode()
-        req = urllib.request.Request(origin + "/api/v2" + path, data=body, headers={
+        headers = {
             "Cookie": cookie, "X-CSRF-Token": csrf,
             "Content-Type": "application/json", "Accept": "application/json",
             "CurrentNode": urllib.parse.quote(node, safe=""),
-        })
+        }
+        binding = expected_id if expected_id is not None else node_ids.get(node)
+        if binding:
+            headers["X-Fleet-Node-ID"] = binding
+        req = urllib.request.Request(origin + "/api/v2" + path, data=body, headers=headers)
         with opener.open(req, timeout=args.timeout) as response:
             data = response.read(4 * 1024 * 1024 + 1)
         if len(data) > 4 * 1024 * 1024:
@@ -90,6 +96,18 @@ def main():
             failures.append(name + ": duplicate identity")
             continue
         identities.add(node_id)
+        node_ids[name] = node_id
+
+        def reject_wrong_identity():
+            try:
+                request("/settings/search", name, {}, expected_id="00000000-0000-4000-8000-000000000001")
+            except urllib.error.HTTPError as exc:
+                if exc.code == 409:
+                    return True
+                raise
+            raise ValueError("wrong identity accepted")
+
+        check(name + " wrong identity rejected", reject_wrong_identity)
 
         def health():
             result = request("/core/fleet/nodes/" + node_id + "/health")
@@ -108,6 +126,9 @@ def main():
         check(name + " file existence", lambda: request("/files/batch/check", name, {"paths": ["/etc/os-release"]}))
         check(name + " tasks", lambda: request("/logs/tasks/search", name, {"page": 1, "pageSize": 5, "type": "", "status": ""}))
         check(name + " backup options", lambda: request("/backups/options", name))
+        check(name + " process snapshot", lambda: request("/process/snapshot", name, {"type": "ps", "pid": 1}))
+        check(name + " network snapshot", lambda: request("/process/snapshot", name, {"type": "net", "port": 65535}))
+        check(name + " SSH snapshot", lambda: request("/process/snapshot", name, {"type": "ssh", "loginUser": ""}))
     print("RESULT", "FAIL" if failures else "PASS", "checks_failed=" + str(len(failures)))
     return 1 if failures else 0
 
