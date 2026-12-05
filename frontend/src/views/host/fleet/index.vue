@@ -653,6 +653,10 @@ function changeNodeState(action: 'disable' | 'enable' | 'revoke') {
         await Promise.all([loadNodes(), loadSummary()]);
         selected.value = (await fleetNodeDetail(node.id)).data;
         health.value = (await fleetHealth(node.id)).data;
+        if (selected.value.state === 'approved') {
+            try { certificate.value = (await fleetCertificate(node.id)).data; }
+            catch { certificate.value = undefined; }
+        }
         notice.value = '服务器已' + label + '。';
     });
 }
