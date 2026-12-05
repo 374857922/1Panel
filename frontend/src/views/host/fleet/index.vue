@@ -172,12 +172,14 @@ function exportPairing() {
     return run(async () => {
         const n = selected.value;
         if (!n) return;
-        const { data } = await fleetPost<object>(n.id, 'pairing');
+        const { data } = await fleetPost<{ caFingerprint?: string }>(n.id, 'pairing');
         const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
         const a = document.createElement('a');
         a.href = url; a.download = 'fleet-pairing-' + n.id + '.json'; a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        notice.value = '导入时必须在可信渠道独立核对 CA 指纹。';
+        notice.value = data.caFingerprint
+            ? 'CA SHA-256 指纹：' + data.caFingerprint + '。请将此值通过独立可信渠道核对后再导入。'
+            : '导入时必须在可信渠道独立核对 CA 指纹。';
     });
 }
 function probe() {

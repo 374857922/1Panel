@@ -1,0 +1,42 @@
+[Unit]
+Description=1Panel Fleet Agent
+Documentation=https://github.com/374857922/1Panel/tree/feat/fleet-multi-node/docs/fleet
+Wants=network-online.target
+After=network-online.target 1panel-agent.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStartPre=/usr/bin/test -S /etc/1panel/agent.sock
+ExecStart=/usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent -panel-proxy serve
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=15s
+KillSignal=SIGTERM
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+ReadOnlyPaths=/etc/1panel/fleet-agent
+ReadWritePaths=/etc/1panel/agent.sock
+
+[Install]
+WantedBy=multi-user.target

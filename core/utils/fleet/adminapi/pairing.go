@@ -42,8 +42,8 @@ func (a API) pairing(c *gin.Context){
 	if !yes{return}
 	client,err:=a.PrepareClient(cp,node.ID,ca)
 	if err!=nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return}
-	p:=fleet.Pairing{ControlPlaneID:cp,NodeID:node.ID,Endpoint:endpoint.URL(),CA:string(ca.CertificatePEM()),AgentCertificate:string(cred.Certificate),CoreCertificate:string(client)}
 	fp,err:=fleet.CertificateFingerprint(ca.CertificatePEM())
+	p:=fleet.Pairing{ControlPlaneID:cp,NodeID:node.ID,Endpoint:endpoint.URL(),CA:string(ca.CertificatePEM()),AgentCertificate:string(cred.Certificate),CoreCertificate:string(client),CAFingerprint:fp}
 	if err!=nil{fail(c,503,"FLEET_CA_UNAVAILABLE");return}
 	if _,err=p.Validate(fp,time.Now());err!=nil{fail(c,409,"FLEET_CERTIFICATE_INVALID");return}
 	// Refuse export after concurrent disable or revocation. Exported data

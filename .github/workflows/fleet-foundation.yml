@@ -60,6 +60,9 @@ jobs:
         working-directory: core
         run: go test ./cmd/fleet-ca ./cmd/fleet-agent
 
+      - name: Validate Fleet Agent deployment scripts
+        run: sh -n scripts/fleet-agent/bootstrap.sh scripts/fleet-agent/install.sh scripts/fleet-agent/enable-docker.sh
+
       - name: Verify Docker lifecycle on a disposable container
         working-directory: core
         run: |
