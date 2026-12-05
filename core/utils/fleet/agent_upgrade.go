@@ -21,7 +21,8 @@ import (
 
 const MaxAgentUpdateSize int64 = 200 << 20
 
-func UpdateManifest(version,digest string)[]byte{return []byte("1panel-fleet-agent\n"+version+"\n"+digest+"\n"+runtime.GOOS+"/"+runtime.GOARCH+"\n")}
+func UpdateManifest(version,digest string)[]byte{return UpdateManifestForPlatform(version,digest,runtime.GOOS,runtime.GOARCH)}
+func UpdateManifestForPlatform(version,digest,goos,arch string)[]byte{return []byte("1panel-fleet-agent\n"+version+"\n"+digest+"\n"+goos+"/"+arch+"\n")}
 func ParseUpdatePublicKey(encoded string)(ed25519.PublicKey,error){
 	b,err:=base64.StdEncoding.DecodeString(strings.TrimSpace(encoded));if err!=nil{b,err=base64.RawStdEncoding.DecodeString(strings.TrimSpace(encoded))}
 	if err!=nil||len(b)!=ed25519.PublicKeySize{return nil,ErrPeerDenied};return ed25519.PublicKey(b),nil
@@ -33,11 +34,12 @@ func LoadUpdatePublicKey(file string)(ed25519.PublicKey,error){
 	if len(b)==ed25519.PublicKeySize{return ed25519.PublicKey(b),nil}
 	return ParseUpdatePublicKey(string(b))
 }
-func VerifyUpdateSignature(pub ed25519.PublicKey,version,digest,signature string)bool{
-	if len(pub)!=ed25519.PublicKeySize||!validUpdateVersion(version)||len(digest)!=64{return false}
+func VerifyUpdateSignature(pub ed25519.PublicKey,version,digest,signature string)bool{return VerifyUpdateSignatureForPlatform(pub,version,digest,signature,runtime.GOOS,runtime.GOARCH)}
+func VerifyUpdateSignatureForPlatform(pub ed25519.PublicKey,version,digest,signature,goos,arch string)bool{
+	if len(pub)!=ed25519.PublicKeySize||!validUpdateVersion(version)||len(digest)!=64||goos!="linux"||(arch!="amd64"&&arch!="arm64"){return false}
 	if _,err:=hex.DecodeString(digest);err!=nil{return false}
 	sig,err:=base64.StdEncoding.DecodeString(signature);if err!=nil{sig,err=base64.RawStdEncoding.DecodeString(signature)}
-	return err==nil&&len(sig)==ed25519.SignatureSize&&ed25519.Verify(pub,UpdateManifest(version,strings.ToLower(digest)),sig)
+	return err==nil&&len(sig)==ed25519.SignatureSize&&ed25519.Verify(pub,UpdateManifestForPlatform(version,strings.ToLower(digest),goos,arch),sig)
 }
 func validUpdateVersion(v string)bool{
 	if len(v)<7||len(v)>64{return false}

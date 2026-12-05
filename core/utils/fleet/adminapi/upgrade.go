@@ -37,8 +37,8 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 	if err=tmp.Sync();err!=nil{tmp.Close();fail(c,500,"FLEET_UPDATE_STAGING_FAILED");return}
 	if err=tmp.Close();err!=nil{fail(c,500,"FLEET_UPDATE_STAGING_FAILED");return}
 	digest:=hex.EncodeToString(hash.Sum(nil))
-	if !fleet.VerifyUpdateSignature(pub,version,digest,signature){fail(c,403,"FLEET_UPDATE_SIGNATURE_INVALID");return}
 	artifactArch,err:=fleet.AgentArtifactArchitecture(tmpName);if err!=nil{fail(c,400,"FLEET_UPDATE_ARTIFACT_INVALID");return}
+	if !fleet.VerifyUpdateSignatureForPlatform(pub,version,digest,signature,"linux",artifactArch){fail(c,403,"FLEET_UPDATE_SIGNATURE_INVALID");return}
 	seen:=map[string]bool{};nodes:=make([]registry.Node,len(targets))
 	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,h,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil||h.Health==nil||h.Health.Arch!=artifactArch{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE_OR_ARCH_MISMATCH");return};nodes[i]=n}
 	if dryRun{ok(c,gin.H{"state":"ready","version":version,"architecture":artifactArch,"sha256":digest,"targets":targets});return}

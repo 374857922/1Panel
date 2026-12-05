@@ -43,3 +43,11 @@ func TestUpdateManifestBindsPlatformAndVersion(t *testing.T){
 	if VerifyUpdateSignature(pub,version+"-other",digest,sig){t.Fatal("version substitution accepted")}
 	if VerifyUpdateSignature(pub,version,digest+"00",sig){t.Fatal("digest substitution accepted")}
 }
+ 
+func TestUpdateSignatureBindsTargetArchitecture(t *testing.T){
+	pub,priv,err:=ed25519.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
+	digest:=hex.EncodeToString(make([]byte,32));version:="abcdef0123456789"
+	sig:=base64.StdEncoding.EncodeToString(ed25519.Sign(priv,UpdateManifestForPlatform(version,digest,"linux","arm64")))
+	if !VerifyUpdateSignatureForPlatform(pub,version,digest,sig,"linux","arm64"){t.Fatal("valid arm64 signature rejected by cross-arch Core")}
+	if VerifyUpdateSignatureForPlatform(pub,version,digest,sig,"linux","amd64"){t.Fatal("arm64 artifact signature accepted for amd64")}
+}
