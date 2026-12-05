@@ -108,10 +108,10 @@ const initTerm = (formEl: FormInstance | undefined) => {
         if (!valid) return;
         terminalOpen.value = true;
         await nextTick();
-        let args = `source=container&containerid=${form.containerID}&user=${form.user}&command=${form.command}`;
-        if (form.node) {
-            args += `&operateNode=${form.node}`;
-        }
+        const args = new URLSearchParams({
+            source: 'container', containerid: form.containerID, user: form.user,
+            command: form.command, operateNode: form.node || 'local',
+        }).toString();
         terminalRef.value!.acceptParams({
             endpoint: '/api/v2/hosts/terminal/container',
             args: args,

@@ -10,6 +10,7 @@ import (
 	"github.com/1Panel-dev/1Panel/core/init/session/psession"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
+	terminalsession "github.com/1Panel-dev/1Panel/core/utils/terminal_session"
 
 	"github.com/1Panel-dev/1Panel/core/global"
 	"github.com/1Panel-dev/1Panel/core/init/proxy"
@@ -64,6 +65,19 @@ func (m *multiNodeHelper) proxyFleetNode(c *gin.Context,nodeName string){
 	client,err:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),cert,key,cp,node.ID,endpoint,store.AuthorizeAgentPeer)
 	if err!=nil{deny(http.StatusBadGateway,"Fleet transport unavailable");return}
 	defer client.CloseIdleConnections()
+	if fleet.TerminalRoute(c.Request.Method,c.Request.URL){
+		// Identity comes only from the verified browser session, never from
+		// client-supplied forwarded headers. The native Agent renews its
+		// 90-second lease on the existing 60-second revalidation cycle.
+		identity,ok:=terminalsession.FromContext(c)
+		terminalsession.ClearForwardedHeaders(c)
+		if !ok{deny(http.StatusForbidden,"Fleet terminal session required");return}
+		identity.AuthLeaseUntil=time.Now().Add(90*time.Second)
+		terminalsession.SetForwardedHeaders(c,identity)
+		fleet.ProxyTerminalRequest(c.Writer,c.Request,client,endpoint)
+		c.Abort()
+		return
+	}
 	if err=fleet.ProxyPanelRequest(c.Writer,c.Request,client,endpoint);err!=nil{global.LOG.Warnf("Fleet panel proxy failed for node %s: %v",node.Name,err)}
 	c.Abort()
 }

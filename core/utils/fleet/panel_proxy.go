@@ -142,6 +142,11 @@ func NewLocalPanelProxy(socketPath string)http.Handler{
 	client:=&http.Client{Transport:transport,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		select{case sem<-struct{}{}:defer func(){<-sem}();default:http.Error(w,"panel proxy busy",http.StatusTooManyRequests);return}
+		if TerminalRoute(r.Method,r.URL){
+			if !TerminalRequestAllowed(r)||!validTerminalIdentity(r.Header,time.Now()){http.Error(w,"terminal authorization required",403);return}
+			proxyTerminal(w,r,transport,&url.URL{Scheme:"http",Host:"unix"},true)
+			return
+		}
 		if !PanelAgentRequestAllowed(r.Method,r.URL,r.Header){http.NotFound(w,r);return}
 		query,_:=url.ParseQuery(r.URL.RawQuery);query.Del("operateNode")
 		u:=&url.URL{Scheme:"http",Host:"unix",Path:r.URL.Path,RawQuery:query.Encode()}

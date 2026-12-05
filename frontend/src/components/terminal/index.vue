@@ -52,6 +52,7 @@ const latency = ref(0);
 const sessionId = ref('');
 let wsEndpoint = '';
 let wsArgs = '';
+let pinnedTerminalNode = '';
 let closing = false;
 let reconnecting = false;
 let reconnectNoticeShown = false;
@@ -158,6 +159,8 @@ const acceptParams = (props: WsProps) => {
             waitForPrompt.value = props.waitForPrompt || '';
             waitForPromptBuffer.value = '';
             sessionId.value = props.sessionId || '';
+            const params = new URLSearchParams(props.args || '');
+            pinnedTerminalNode = params.get('operateNode') || (params.has('id') ? 'local' : currentNode.value) || 'local';
             init(props.endpoint, props.args);
         }
     });
@@ -315,17 +318,12 @@ const initWebSocket = async (endpoint_: string, args: string = '') => {
     const host = href.split('//')[1].split('/')[0];
     const endpoint = endpoint_.replace(/^\/+/, '');
     const params = new URLSearchParams(args);
-    const node = params.has('id') ? 'local' : currentNode.value;
-    let conn = `${protocol}://${host}/${endpoint}?cols=${term.value.cols}&rows=${term.value.rows}&${args}&operateNode=${node}`;
-    if (params.has('operateNode')) {
-        conn = `${protocol}://${host}/${endpoint}?cols=${term.value.cols}&rows=${term.value.rows}&${args}`;
-    }
-    if (sessionId.value) {
-        conn += `&session=${encodeURIComponent(sessionId.value)}`;
-    }
-    if (revalidating) {
-        conn += '&terminalRevalidate=1';
-    }
+    params.set('cols', String(term.value.cols));
+    params.set('rows', String(term.value.rows));
+    params.set('operateNode', pinnedTerminalNode || 'local');
+    if (sessionId.value) params.set('session', sessionId.value);
+    if (revalidating) params.set('terminalRevalidate', '1');
+    const conn = `${protocol}://${host}/${endpoint}?${params.toString()}`;
     const authError = await checkStreamAuth(conn);
     if (token !== initWebSocketToken || !termReady.value) {
         return;
