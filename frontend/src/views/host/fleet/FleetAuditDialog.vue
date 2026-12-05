@@ -6,6 +6,7 @@
         append-to-body
         @open="load(true)"
     >
+        <el-switch v-model="healthOnly" active-text="仅节点异常与恢复" :disabled="busy" @change="load(true)" />
         <el-alert v-if="failed" :title="t('fleetDialogs.auditLoadFailed')" type="error" :closable="false" />
         <el-table v-loading="busy" :data="items" row-key="id" max-height="52vh" :empty-text="t('fleetDialogs.auditEmpty')">
             <el-table-column :label="t('fleetDialogs.auditTime')" min-width="160">
@@ -38,7 +39,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { fleetRecentAudit, type FleetAuditEvent } from '@/api/modules/fleet';
+import { fleetRecentAudit, fleetHealthAlerts, type FleetAuditEvent } from '@/api/modules/fleet';
 
 const pageSize = 50;
 const visible = defineModel<boolean>({ required: true });
@@ -47,6 +48,7 @@ const items = ref<FleetAuditEvent[]>([]);
 const busy = ref(false);
 const failed = ref(false);
 const hasMore = ref(false);
+const healthOnly = ref(false);
 
 async function load(reset: boolean) {
     if (busy.value) return;
@@ -55,10 +57,11 @@ async function load(reset: boolean) {
     busy.value = true;
     failed.value = false;
     try {
-        const { data } = await fleetRecentAudit(before, pageSize);
+        const { data } = await (healthOnly.value ? fleetHealthAlerts(before, pageSize) : fleetRecentAudit(before, pageSize));
         items.value = reset ? data : [...items.value, ...data];
         hasMore.value = data.length === pageSize;
     } catch {
+        if (reset) { items.value = []; hasMore.value = false; }
         failed.value = true;
     } finally {
         busy.value = false;

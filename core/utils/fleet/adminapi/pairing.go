@@ -56,7 +56,7 @@ func (a API) probe(c *gin.Context){
 	if a.LoadClient==nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return}
 	_,_,node,_,_,yes:=a.loadNode(c)
 	if !yes{return}
-	m:=monitor.Monitor{Store:a.Store,LoadCA:a.LoadCA,LoadClient:a.LoadClient}
+	m:=monitor.Monitor{Store:a.Store,LoadCA:a.LoadCA,LoadClient:a.LoadClient,OnHealthEvent:a.OnHealthEvent}
 	v,err:=m.Probe(c.Request.Context(),node)
 	if errors.Is(err,monitor.ErrUnconfigured){fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return}
 	if errors.Is(err,registry.ErrStateConflict){result(c,nil,err);return}

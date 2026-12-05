@@ -11,6 +11,7 @@ import (
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/monitor"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
+	"github.com/1Panel-dev/1Panel/core/utils/xpack/helper"
 )
 
 func startFleetMonitor(ctx context.Context){
@@ -20,7 +21,7 @@ func startFleetMonitor(ctx context.Context){
 		global.LOG.Warnf("Fleet monitor not started: CA unavailable")
 		return
 	}
-	m:=monitor.Monitor{Store:registry.NewManagement(global.DB),
+	m:=monitor.Monitor{Store:registry.NewManagement(global.DB),OnHealthEvent:helper.ReportFleetHealth,
 		LoadCA:func()(string,*fleet.CertificateAuthority,error){ca,e:=fleet.LoadStoredCA(dir,cp,time.Now());return cp,ca,e},
 		LoadClient:func(cp,id string,roots []byte)([]byte,[]byte,error){
 			ca,e:=fleet.LoadStoredCA(dir,cp,time.Now())

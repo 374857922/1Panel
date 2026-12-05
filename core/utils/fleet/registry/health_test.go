@@ -32,6 +32,8 @@ func TestProbeLifecycle(t *testing.T){
 	if err=m.RecordProbe(ctx,n,now.Add(time.Second),"unreachable",nil,0);err!=nil{t.Fatal(err)}
 	status,err=m.Health(ctx,n.ID)
 	if err!=nil||status.Connectivity!="unreachable"||!status.LastSeenAt.Equal(now){t.Fatalf("failure: %+v %v",status,err)}
+	alerts,err:=m.RecentHealthAlerts(ctx,0,10)
+	if err!=nil||len(alerts)!=1||alerts[0].Action!="fleet.health.unreachable"{t.Fatalf("alerts %+v %v",alerts,err)}
 	s.now=func()time.Time{return now.Add(4*time.Minute)}
 	status,err=m.Health(ctx,n.ID)
 	if err!=nil||status.Connectivity!="stale"{t.Fatalf("stale: %+v %v",status,err)}
@@ -75,4 +77,28 @@ func TestMetricHistoryAndRetention(t *testing.T){
 	if err=m.RecordProbe(ctx,n,future,"online",&h2,12);err!=nil{t.Fatal(err)}
 	var count int64
 	if err=db.Model(&MetricSample{}).Where("node_id = ?",n.ID).Count(&count).Error;err!=nil||count!=1{t.Fatalf("retention purge count=%d err=%v",count,err)}
+}
+
+func TestHealthAlertsDeduplicateAndRecover(t *testing.T){
+ s,db,csr:=setup(t)
+ for _,migrate:=range []func(*gorm.DB)error{MigrateCredentials,MigrateManagement,MigrateHealth}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
+ m:=&Management{store:s};ctx:=context.Background()
+ i:=issue(t,s,"alerts","https://10.0.0.12:9443")
+ n,err:=s.Consume(ctx,i.Token,csr);if err!=nil{t.Fatal(err)}
+ if err=m.Approve(ctx,"admin",n.ID,n.CSRFingerprint);err!=nil{t.Fatal(err)}
+ n,err=m.Get(ctx,n.ID);if err!=nil{t.Fatal(err)}
+ now:=s.now().UTC()
+ h:=&fleet.Health{NodeID:n.ID,Protocol:fleet.ProtocolVersion,CPUs:2}
+ steps:=[]struct{state string;health *fleet.Health;event string}{
+  {"online",h,""},{"unreachable",nil,"fleet.health.unreachable"},{"unreachable",nil,""},
+  {"online",h,"fleet.health.recovered"},{"online",h,""},
+ }
+ for j,step:=range steps{
+  event,err:=m.RecordProbeTransition(ctx,n,now.Add(time.Duration(j)*time.Second),step.state,step.health,0)
+  if err!=nil||event!=step.event{t.Fatalf("step %d event=%q err=%v",j,event,err)}
+ }
+ alerts,err:=m.RecentHealthAlerts(ctx,0,1)
+ if err!=nil||len(alerts)!=1||alerts[0].Action!="fleet.health.recovered"{t.Fatalf("latest %+v %v",alerts,err)}
+ older,err:=m.RecentHealthAlerts(ctx,alerts[0].ID,10)
+ if err!=nil||len(older)!=1||older[0].Action!="fleet.health.unreachable"{t.Fatalf("older %+v %v",older,err)}
 }

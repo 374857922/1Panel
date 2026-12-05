@@ -316,3 +316,5 @@ export const fleetAppInventory = (params: { after?: string; group?: string; page
 export interface FleetMetricBucket { epoch: number; samples: number; cpuPercent: number | null; memoryPercent: number | null; rootDiskPercent: number | null }
 export interface FleetMetricSeries { from: number; to: number; step: number; nodes: Array<{nodeId:string;name:string;buckets:FleetMetricBucket[]}> }
 export const fleetMetricSeries = (ids: string[], hours: number) => http.get<FleetMetricSeries>(prefix + '/inventory/metrics', { nodes: ids.join(','), hours }, cfg);
+
+export const fleetHealthAlerts = (before?: number, limit = 50) => http.get<FleetAuditEvent[]>(prefix + '/health/alerts', { before, limit }, cfg);

@@ -26,6 +26,7 @@ type API struct {
 	Store *registry.Management
 	Authorize Authorize
 	LoadCA LoadCA
+	OnHealthEvent func(string,string,time.Time)
 	PrepareClient func(string,string,*fleet.CertificateAuthority)([]byte,error)
 	LoadClient func(string,string,[]byte)([]byte,[]byte,error)
 }
@@ -51,6 +52,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/nodes/:id/certificate/rotate",a.rotateCert)
 	g.GET("/nodes/:id/certificate",a.certificate)
 	g.GET("/audit",a.audit)
+	g.GET("/health/alerts",a.healthAlerts)
 	g.GET("/operations",a.operationPage)
 	g.POST("/nodes/:id/pairing",a.pairing)
 	g.POST("/nodes/:id/probe",a.probe)
@@ -270,4 +272,11 @@ func(a API)operationPage(c *gin.Context){
 	n,yes:=limit(c);if !yes{return}
 	page,err:=a.Store.SearchOperations(c.Request.Context(),registry.OperationSearch{NodeID:c.Query("nodeId"),State:c.Query("state"),ResourceType:c.Query("resourceType"),Before:c.Query("before"),Limit:n})
 	result(c,page,err)
+}
+
+func(a API)healthAlerts(c *gin.Context){
+ n,yes:=limit(c);if !yes{return}
+ before,err:=strconv.ParseUint(c.DefaultQuery("before","0"),10,63)
+ if err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return}
+ items,err:=a.Store.RecentHealthAlerts(c.Request.Context(),before,n);result(c,items,err)
 }

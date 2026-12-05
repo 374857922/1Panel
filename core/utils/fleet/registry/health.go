@@ -66,18 +66,30 @@ func (m *Management) Health(ctx context.Context,id string)(HealthStatus,error){
 // lifecycle generation. A delayed probe cannot resurrect a revoked node,
 // overwrite a newer probe, or cross a disable/enable boundary.
 func (m *Management) RecordProbe(ctx context.Context,n Node,started time.Time,state string,h *fleet.Health,latency int64)error{
-	if !validID(n.ID)||started.IsZero()||latency<0||latency>60000{return ErrInvalidInput}
-	if state!="online"&&state!="unreachable"&&state!="unconfigured"{return ErrInvalidInput}
-	if (state=="online")!=(h!=nil){return ErrInvalidInput}
+ _,err:=m.RecordProbeTransition(ctx,n,started,state,h,latency)
+ return err
+}
+
+// RecordProbeTransition persists health and its state-transition audit together.
+// Callers notify only after this transaction has committed.
+func (m *Management) RecordProbeTransition(ctx context.Context,n Node,started time.Time,state string,h *fleet.Health,latency int64)(string,error){
+	if !validID(n.ID)||started.IsZero()||latency<0||latency>60000{return "",ErrInvalidInput}
+	if state!="online"&&state!="unreachable"&&state!="unconfigured"{return "",ErrInvalidInput}
+	if (state=="online")!=(h!=nil){return "",ErrInvalidInput}
 	values:=map[string]any{"last_probe_at":started.UTC(),"probe_state":state,"probe_latency_ms":latency}
 	if h!=nil{
-		if h.NodeID!=n.ID||h.Protocol!=fleet.ProtocolVersion||(h.Resources!=nil&&!h.Resources.Valid()){return ErrInvalidInput}
+		if h.NodeID!=n.ID||h.Protocol!=fleet.ProtocolVersion||(h.Resources!=nil&&!h.Resources.Valid()){return "",ErrInvalidInput}
 		b,err:=json.Marshal(h)
-		if err!=nil||len(b)>16384{return ErrInvalidInput}
+		if err!=nil||len(b)>16384{return "",ErrInvalidInput}
 		values["health_json"]=string(b)
 		values["last_seen_at"]=started.UTC()
 	}
-	return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
+	event:=""
+ err:=m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
+        var previous Node
+        if err:=tx.Select("id","probe_state").Where("id = ? AND state = ? AND probe_generation = ?",n.ID,Approved,n.ProbeGeneration).Take(&previous).Error;err!=nil{
+            if err==gorm.ErrRecordNotFound{return ErrStateConflict};return err
+        }
 		updated:=tx.Model(&Node{}).Where("id = ? AND state = ? AND probe_generation = ? AND (last_probe_at IS NULL OR last_probe_at < ?)",n.ID,Approved,n.ProbeGeneration,started.UTC()).UpdateColumns(values)
 		if err:=transition(updated);err!=nil{return err}
 		if h!=nil&&h.Resources!=nil{
@@ -86,8 +98,21 @@ func (m *Management) RecordProbe(ctx context.Context,n Node,started time.Time,st
 			if err:=tx.Create(&sample).Error;err!=nil{return err}
 			if err:=tx.Where("node_id = ? AND observed_at < ?",n.ID,started.UTC().Add(-MetricRetention)).Delete(&MetricSample{}).Error;err!=nil{return err}
 		}
+        if previous.ProbeState!=state{
+            switch state{
+            case "unreachable":event="fleet.health.unreachable"
+            case "unconfigured":event="fleet.health.unconfigured"
+            case "online":
+                if previous.ProbeState=="unreachable"||previous.ProbeState=="unconfigured"{event="fleet.health.recovered"}
+            }
+        }
+        if event!=""{
+            if err:=tx.Create(&AuditEvent{Actor:"fleet-monitor",Action:event,TargetID:n.ID,ResourceType:"node",ResourceID:n.ID,Outcome:state,CreatedAt:started.UTC()}).Error;err!=nil{return err}
+        }
 		return nil
 	})
+ if err!=nil{return "",err}
+ return event,nil
 }
 
 func(m *Management)Metrics(ctx context.Context,nodeID string,from,to time.Time,limit int)([]MetricSample,error){
@@ -136,4 +161,13 @@ func(m *Management) ResourceInventory(ctx context.Context,after,group string,lim
 	}
 	if len(nodes)==limit{out.NextAfter=nodes[len(nodes)-1].ID}
 	return out,nil
+}
+
+func(m *Management) RecentHealthAlerts(ctx context.Context,before uint64,limit int)([]AuditEvent,error){
+ if limit<1||limit>100||before>1<<63-1{return nil,ErrInvalidInput}
+ items:=make([]AuditEvent,0)
+ q:=m.store.db.WithContext(ctx).Where("action IN ?",[]string{"fleet.health.unreachable","fleet.health.unconfigured","fleet.health.recovered"}).Order("id DESC").Limit(limit)
+ if before!=0{q=q.Where("id < ?",before)}
+ err:=q.Find(&items).Error
+ return items,err
 }

@@ -36,8 +36,20 @@ func reportFleetCircuit(nodeID string, open bool) {
 	if open {
 		event = "fleet.circuit.opened"
 	}
+	reportFleetEvent(nodeID,event,time.Now().UTC(),open)
+}
+
+// ReportFleetHealth reuses the existing bounded circuit-alert webhook queue.
+func ReportFleetHealth(nodeID,event string,occurredAt time.Time){
+	switch event{
+	case "fleet.health.unreachable","fleet.health.unconfigured","fleet.health.recovered":
+		reportFleetEvent(nodeID,event,occurredAt,event!="fleet.health.recovered")
+	}
+}
+
+func reportFleetEvent(nodeID,event string,occurredAt time.Time,warning bool){
 	if global.LOG != nil {
-		if open {
+		if warning {
 			global.LOG.Warnf("%s node=%s", event, nodeID)
 		} else {
 			global.LOG.Infof("%s node=%s", event, nodeID)
@@ -50,7 +62,7 @@ func reportFleetCircuit(nodeID string, open bool) {
 	fleetAlertWorker.Do(func() { go deliverFleetAlerts() })
 	delivery := fleetAlertDelivery{
 		endpoint: endpoint,
-		alert: fleetCircuitAlert{NodeID: nodeID, Event: event, OccurredAt: time.Now().UTC()},
+		alert: fleetCircuitAlert{NodeID: nodeID, Event: event, OccurredAt: occurredAt.UTC()},
 	}
 	select {
 	case fleetAlertQueue <- delivery:

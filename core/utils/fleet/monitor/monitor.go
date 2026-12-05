@@ -16,6 +16,7 @@ type Monitor struct {
 	Store *registry.Management
 	LoadCA func()(string,*fleet.CertificateAuthority,error)
 	LoadClient func(string,string,[]byte)([]byte,[]byte,error)
+	OnHealthEvent func(string,string,time.Time)
 }
 
 // Probe uses only the registered private endpoint, certificate pin and
@@ -37,7 +38,8 @@ func(m Monitor)probe(ctx context.Context,n registry.Node,fetch func(context.Cont
 	state:="online"
 	var sample *fleet.Health
 	if err==nil{sample=&h}else if errors.Is(err,ErrUnconfigured){state="unconfigured"}else{state="unreachable"}
-	if e:=m.Store.RecordProbe(ctx,n,start,state,sample,time.Since(start).Milliseconds());e!=nil{return registry.HealthStatus{},e}
+	event,e:=m.Store.RecordProbeTransition(ctx,n,start,state,sample,time.Since(start).Milliseconds());if e!=nil{return registry.HealthStatus{},e}
+	if event!=""&&m.OnHealthEvent!=nil{m.OnHealthEvent(n.ID,event,start)}
 	v,e:=m.Store.Health(ctx,n.ID)
 	if e!=nil{return v,e}
 	return v,err

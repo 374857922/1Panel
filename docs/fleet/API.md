@@ -267,3 +267,7 @@ Batch app.install supports appKey + version instead of a caller-provided appDeta
 ### Historical multi-node metrics
 
 GET /api/v2/core/fleet/inventory/metrics?nodes=uuid1,uuid2&hours=6 compares up to eight node histories over 1, 6 or 24 hours. The registry computes five-minute sample averages directly from its existing retained observations; no additional monitor or live network requests. The chart preserves nulls for missing samples and reports sample counts. These are individual node utilization averages, not weighted cluster capacity utilization.
+
+### Node availability alerts
+
+Health probes now persist availability transitions to the existing audit table atomically with the accepted observation. Repeated identical states do not generate duplicate events; an initial successful probe is not a recovery. GET /api/v2/core/fleet/health/alerts?before=&limit=50 and the audit dialog's health filter expose these events. The scheduled monitor and manual probe both reuse the configured HTTPS circuit-alert webhook queue (1PANEL_FLEET_ALERT_WEBHOOK_URL). Scheduled probes require 1PANEL_FLEET_MONITOR=true. The webhook is best-effort with a bounded in-memory queue; audit entries persist, but webhook delivery is not a durable retry system. Flapping nodes can generate repeated transition events. Threshold alerts for resource utilization are not implemented by this transition mechanism.

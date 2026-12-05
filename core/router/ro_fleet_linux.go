@@ -16,6 +16,7 @@ import (
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/adminapi"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
+	"github.com/1Panel-dev/1Panel/core/utils/xpack/helper"
 	"github.com/gin-gonic/gin"
 )
 
@@ -25,7 +26,7 @@ func (FleetRouter) InitRouter(group *gin.RouterGroup){
 	if global.DB==nil{return}
 	r:=group.Group("fleet")
 	r.Use(middleware.SessionAuth(),middleware.PasswordExpired())
-	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,
+	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,OnHealthEvent:helper.ReportFleetHealth,
 		PrepareClient:func(cp,node string,ca *fleet.CertificateAuthority)([]byte,error){
 			return fleet.PrepareCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second))
 		},
