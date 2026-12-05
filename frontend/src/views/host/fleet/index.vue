@@ -11,6 +11,7 @@
                 <el-button :disabled="busy" @click="refreshAllAction">刷新数据</el-button>
                 <el-button :disabled="busy" @click="showCertificateInventory = true">{{ t('fleetDialogs.certificateInventory') }}</el-button>
                 <el-button :disabled="busy" @click="showAppCenter = true">统一应用管理</el-button>
+                <el-button :disabled="busy" @click="openBackupCenter()">统一备份管理</el-button>
                 <el-button :disabled="busy" @click="showMetricCenter = true">集群历史监控</el-button>
                 <el-button :disabled="busy" @click="showOperationCenter = true">运维任务中心</el-button>
                 <el-button :disabled="busy" @click="showAudit = true">{{ t('fleetDialogs.audit') }}</el-button>
@@ -333,7 +334,7 @@
 
         <FleetNodeEditDialog v-model="showEdit" v-model:edit-form="editForm" :busy="busy" @save="saveNodeMetadata" />
 
-        <el-drawer v-model="detailVisible" :title="detailTitle" size="680px" destroy-on-close>
+        <el-drawer v-model="detailVisible" :title="detailTitle" size="min(920px, 96vw)" destroy-on-close>
             <div v-if="selected" class="detail-content">
                 <div class="detail-status">
                     <el-tag :type="stateTagType(selected.state)">{{ stateLabel(selected.state) }}</el-tag>
@@ -358,7 +359,10 @@
                 <div v-if="selected.state === 'approved' && health?.connectivity === 'online' && health?.health?.capabilities?.includes('panel-proxy')" class="native-entry">
                     <h3>原生 1Panel 管理</h3>
                     <p class="helper-text">切换至此服务器，复用原有页面和 API。切换前会重新校验节点状态及版本。</p>
-                    <div v-for="group in fleetNavigationGroups" :key="group.label" class="native-group">
+                    <el-alert type="info" :closable="false" title="网络修改采用确认超时回滚；远程防火墙当前仅支持查看，修改请使用节点本机控制台。" />
+                    <el-input v-model="workspaceQuery" clearable placeholder="搜索节点功能（文件、Docker、数据库等）" />
+                    <el-empty v-if="!workspaceGroups.length" description="没有匹配的功能" />
+                    <div v-for="group in workspaceGroups" :key="group.label" class="native-group">
                         <h4>{{ group.label }}</h4>
                         <div class="native-grid">
                             <el-button v-for="entry in group.entries" :key="entry.route" :disabled="busy" @click="openNative(selected, entry.route)">{{ entry.label }}</el-button>
@@ -366,6 +370,7 @@
                     </div>
                     <div class="detail-actions">
                         <el-button :disabled="busy" @click="openNativeTasks(selected)">任务中心</el-button>
+                        <el-button :disabled="busy" @click="openBackupCenter(selected)">备份策略与历史</el-button>
                         <el-button v-if="health?.health?.capabilities?.includes('terminal-proxy')" :disabled="busy" @click="openFleetTerminal(selected)">远程终端</el-button>
                     </div>
                 </div>
@@ -657,6 +662,7 @@
         <FleetAuditDialog v-model="showAudit" />
         <FleetOperationCenter v-model="showOperationCenter" />
         <FleetAppCenter v-model="showAppCenter" :groups="groups" :targets="selectedRows.filter(row => row.state === 'approved')" />
+        <FleetBackupCenter v-model="showBackupCenter" :groups="groups" :target="backupTarget" />
         <FleetMetricCenter v-model="showMetricCenter" :nodes="resourceNodes" />
         <FleetCertificateRotationDialog
             v-if="rotationTarget"
@@ -677,6 +683,7 @@ import { useI18n } from 'vue-i18n';
 import FleetAuditDialog from './FleetAuditDialog.vue';
 import FleetOperationCenter from './FleetOperationCenter.vue';
 import FleetAppCenter from './FleetAppCenter.vue';
+import FleetBackupCenter from './FleetBackupCenter.vue';
 import FleetMetricCenter from './FleetMetricCenter.vue';
 import FleetCertificateInventoryDialog from './FleetCertificateInventoryDialog.vue';
 import FleetCertificateRotationDialog from './FleetCertificateRotationDialog.vue';
@@ -768,6 +775,14 @@ const certificateState = ref<'idle' | 'missing' | 'ready' | 'unavailable'>('idle
 const showAudit = ref(false);
 const showOperationCenter = ref(false);
 const showAppCenter = ref(false);
+const showBackupCenter = ref(false);
+const backupTarget = ref<FleetNode>();
+function openBackupCenter(node?: FleetNode){ backupTarget.value=node;showBackupCenter.value=true; }
+const workspaceQuery = ref('');
+const workspaceGroups = computed(() => {
+    const q=workspaceQuery.value.trim().toLowerCase();
+    return fleetNavigationGroups.map(group=>({label:group.label,entries:group.entries.filter(entry=>!q||group.label.toLowerCase().includes(q)||entry.label.toLowerCase().includes(q)||entry.route.toLowerCase().includes(q))})).filter(group=>group.entries.length);
+});
 const showMetricCenter = ref(false);
 const showCertificateInventory = ref(false);
 const showRotation = ref(false);
@@ -856,7 +871,7 @@ const approvalFingerprint = ref('');
 const editForm = ref({ id: '', displayName: '', group: '', remark: '' });
 const enrollment = ref({ name: '', endpoint: '', token: '', csr: '' });
 
-const detailTitle = computed(() => selected.value ? (selected.value.displayName || selected.value.name) : '服务器详情');
+const detailTitle = computed(() => selected.value ? '节点工作台 · ' + (selected.value.displayName || selected.value.name) : '服务器详情');
 
 async function run(fn: () => Promise<void>) {
     if (busy.value) return;
@@ -1024,6 +1039,7 @@ function openDetail(node: FleetNode) {
 function openNodeDetail(id: string, node?: FleetNode) {
     return run(async () => {
         selected.value = node;
+        workspaceQuery.value = '';
         clearDetailData();
         if (node) detailVisible.value = true;
         const [detail, status] = await Promise.all([fleetNodeDetail(id), fleetHealth(id)]);
@@ -1435,7 +1451,7 @@ async function copyText(value: string) {
 }
 async function refreshAutomatically() {
     if (!autoRefresh.value || busy.value || document.hidden || selectedRows.value.length ||
-        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showOperationCenter.value || showAppCenter.value || showMetricCenter.value || showRotation.value || showCertificateInventory.value || showNativeBatch.value || showAgentUpgrade.value || showFileTransfer.value || chosenContainers.value.length) return;
+        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showOperationCenter.value || showAppCenter.value || showBackupCenter.value || showMetricCenter.value || showRotation.value || showCertificateInventory.value || showNativeBatch.value || showAgentUpgrade.value || showFileTransfer.value || chosenContainers.value.length) return;
     busy.value = true;
     try {
         await Promise.all([loadNodes(), loadSummary(), loadGroups(), loadResources()]);

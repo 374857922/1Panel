@@ -83,6 +83,12 @@ func TestAdminRegistration(t *testing.T){
 	var batch struct{Data []registry.BatchResult `json:"data"`}
 	if err:=json.Unmarshal(call("POST","/batch",batchBody,true,true,200),&batch);err!=nil||len(batch.Data)!=1||batch.Data[0].State!="confirmed"{t.Fatalf("batch result: %+v %v",batch,err)}
 	if data:=call("GET","/nodes/"+id,"",true,true,200);!bytes.Contains(data,[]byte(`"group":"Batch"`))||!bytes.Contains(data,[]byte("US A")){t.Fatal("group mutation lost metadata")}
+	call("GET","/inventory/backups","",false,true,403)
+	call("GET","/inventory/backups?limit=9","",true,true,400)
+	call("GET","/inventory/backups?page=0","",true,true,400)
+	call("GET","/inventory/backups?nodeId="+id+"&group=Batch","",true,true,400)
+	call("GET","/nodes/"+id+"/backups/policies/0/runs","",true,true,400)
+	call("GET","/nodes/"+id+"/backups/policies/1/runs?name=x&type=shell","",true,true,400)
 	call("GET", "/inventory/certificates", "", false, true, 403)
 	call("GET", "/inventory/certificates", "", true, false, 403)
 	call("GET", "/inventory/certificates?status=unknown", "", true, true, 400)

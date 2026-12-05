@@ -66,6 +66,8 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/nodes/:id/network/change",a.guardedNetworkChange)
 	g.GET("/inventory/containers",a.containerInventory)
 	g.GET("/inventory/apps",a.appInventory)
+	g.GET("/inventory/backups",a.backupInventory)
+	g.GET("/nodes/:id/backups/policies/:policy/runs",a.backupRuns)
 	g.GET("/inventory/resources",a.resourceInventory)
 	g.GET("/inventory/metrics",a.metricSeries)
 	g.GET("/inventory/certificates", a.certificateInventory)
@@ -92,7 +94,8 @@ func (a API) guard(c *gin.Context){
 	if c.Request.Method!=http.MethodGet && c.Request.URL.RawQuery!=""{fail(c,400,"FLEET_INVALID_INPUT");return}
 	c.Set("fleet.actor",actor)
 	budget:=10*time.Second
-	if strings.HasSuffix(c.FullPath(),"/inventory/apps"){budget=45*time.Second}
+	if strings.HasSuffix(c.FullPath(),"/inventory/apps")||strings.HasSuffix(c.FullPath(),"/inventory/backups"){budget=45*time.Second}
+	if strings.HasSuffix(c.FullPath(),"/backups/policies/:policy/runs"){budget=25*time.Second}
 	if strings.HasSuffix(c.FullPath(),"/network/change"){budget=3*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/docker/action")||strings.HasSuffix(c.FullPath(),"/batch/docker/action"){budget=90*time.Second}
 	if strings.HasSuffix(c.FullPath(),"/batch/native")||strings.HasSuffix(c.FullPath(),"/transfer/file"){budget=30*time.Minute}

@@ -86,7 +86,7 @@ const states = [
 const resources = [
     {value: 'container', label: '容器'}, {value: 'compose', label: 'Compose'},
     {value: 'app', label: '应用'}, {value: 'backup', label: '备份 / 恢复'},
-    {value: 'file', label: '文件传输'}, {value: 'agent', label: '节点升级'},
+    {value: 'file', label: '文件传输'}, {value: 'agent', label: '节点升级'}, {value: 'network', label: '网络变更'},
 ];
 function stateLabel(value: string) { return states.find(s => s.value === value)?.label || value; }
 function timeLabel(value?: string) { return value ? new Date(value).toLocaleString() : '—'; }

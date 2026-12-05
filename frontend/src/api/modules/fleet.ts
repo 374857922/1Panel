@@ -327,3 +327,17 @@ export const fleetCancelFileJob = (id: string) => http.postWithConfig<void>(pref
 
 export const fleetResumeFileJob = (id: string) => http.postWithConfig<void>(prefix + '/transfer/file/jobs/' + encodeURIComponent(id) + '/resume', {}, cfg);
 export const fleetFileJob = (id: string) => http.get<{ id: string; state: string; overwrite: boolean; size: number; sourcePath: string; destinationDir: string; sha256?: string }>(prefix + '/transfer/file/jobs/' + encodeURIComponent(id), {}, cfg);
+
+export interface FleetBackupPolicy {
+    id: number; name: string; type: string; spec: string; status: string; retainCopies: number;
+    retryTimes: number; timeout: number; sourceAccounts?: string[]; lastRecordStatus: string; lastRecordTime: string;
+}
+export interface FleetBackupNode {
+    nodeId: string; name: string; displayName: string; state: string; code?: string; nativeTotal: number; policies: FleetBackupPolicy[];
+}
+export interface FleetBackupRun { id: number; cronjobID: number; startTime: string; status: string; interval: number }
+export const fleetBackupInventory = (params: { nodeId?: string; group?: string; after?: string; q?: string; page?: number }) =>
+    http.get<{ nodes: FleetBackupNode[]; nextAfter?: string; page: number; pageSize: number }>(prefix + '/inventory/backups', { limit: 8, ...params }, { ...cfg, timeout: 50000 });
+export const fleetBackupRuns = (nodeId: string, policy: FleetBackupPolicy, page: number, days: number) =>
+    http.get<{ items: FleetBackupRun[]; total: number }>(nodePath(nodeId) + '/backups/policies/' + encodeURIComponent(String(policy.id)) + '/runs',
+        { name: policy.name, type: policy.type, page, days }, { ...cfg, timeout: 30000 });
