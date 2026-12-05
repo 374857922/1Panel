@@ -55,6 +55,14 @@ export interface FleetInvitation {
     revokedAt?: string;
 }
 
+export interface FleetCertificate {
+    certificate: string;
+    ca: string;
+    controlPlaneId: string;
+    fingerprint: string;
+    notAfter: string;
+}
+
 export interface FleetContainer {
     id: string;
     names: string[];
@@ -103,6 +111,7 @@ export const fleetNodes = (params: FleetNodeQuery = {}) =>
     http.get<FleetNode[]>(prefix + '/nodes', { limit: 50, ...params }, cfg);
 export const fleetNodeDetail = (id: string) => http.get<FleetNode>(nodePath(id), {}, cfg);
 export const fleetHealth = (id: string) => http.get<FleetHealth>(nodePath(id) + '/health', {}, cfg);
+export const fleetCertificate = (id: string) => http.get<FleetCertificate>(nodePath(id) + '/certificate', {}, cfg);
 export const fleetInvitations = (after = '') =>
     http.get<FleetInvitation[]>(prefix + '/enrollments', { limit: 50, after }, cfg);
 export const fleetRevokeInvitation = (id: string) =>
