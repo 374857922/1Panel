@@ -6,7 +6,8 @@
                 <p>统一注册、分组、监控和管理已接入的 1Panel 服务器</p>
             </div>
             <div class="header-actions">
-                <el-button :disabled="busy" @click="refreshAll">刷新数据</el-button>
+                <el-switch v-model="autoRefresh" active-text="自动刷新（30秒）" />
+                <el-button :disabled="busy" @click="refreshAllAction">刷新数据</el-button>
                 <el-button type="primary" :disabled="busy" @click="openEnrollment">注册服务器</el-button>
             </div>
         </div>
@@ -46,8 +47,8 @@
                 <div class="section-heading">
                     <span>服务器节点</span>
                     <div class="header-actions">
-                        <el-button size="small" :disabled="busy || selectedRows.length === 0" @click="probeSelected">
-                            探测所选（{{ selectedRows.length }}）
+                        <el-button size="small"  :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="probeSelected">
+                            探测已启用节点
                         </el-button>
                         <el-button size="small" :disabled="busy" @click="toggleInvitations">
                             {{ showInvitations ? '收起邀请记录' : '邀请记录' }}
@@ -56,6 +57,13 @@
                 </div>
             </template>
 
+            <div class="filter-bar">
+                <span class="muted">本页已选 {{ selectedRows.length }} 台</span>
+                <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state === 'disabled')" @click="openBatch('enable')">批量启用</el-button>
+                <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openBatch('disable')">批量禁用</el-button>
+                <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state !== 'revoked')" @click="openBatch('group')">批量分组</el-button>
+                <el-button size="small" type="danger" plain :disabled="busy || !selectedRows.some(row => row.state !== 'revoked')" @click="openBatch('revoke')">批量吊销</el-button>
+            </div>
             <div class="filter-bar">
                 <el-input
                     v-model="filters.q"
@@ -86,13 +94,14 @@
             </div>
 
             <el-table
+                ref="nodeTable"
                 :data="nodes"
                 row-key="id"
                 highlight-current-row
                 empty-text="暂无服务器，点击右上角注册服务器"
                 @selection-change="selectionChanged"
             >
-                <el-table-column type="selection" width="44" :selectable="canSelectForProbe" />
+                <el-table-column type="selection" width="44"  />
                 <el-table-column label="服务器" min-width="175">
                     <template #default="{ row }">
                         <div class="node-title">{{ row.displayName || row.name }}</div>
@@ -137,6 +146,40 @@
                 </div>
             </div>
         </el-card>
+
+        <el-card v-if="batchResults.length" class="section-card">
+            <template #header>
+                <div class="section-heading">
+                    <span>最近批量{{ batchLabel(batchAction) }}结果</span>
+                    <el-button link @click="batchResults = []">关闭</el-button>
+                </div>
+            </template>
+            <p class="helper-text">确认 {{ batchResults.filter(r => r.state === 'confirmed').length }} 台；
+                其余请核对状态后再手动操作，不自动重试。</p>
+            <el-table :data="batchResults" row-key="id">
+                <el-table-column label="服务器" min-width="160">
+                    <template #default="{ row }">{{ batchNames[row.id] || row.id }}</template>
+                </el-table-column>
+                <el-table-column label="执行结果" min-width="120">
+                    <template #default="{ row }">
+                        <el-tag :type="row.state === 'confirmed' ? 'success' : 'warning'">{{ batchResultLabel(row.state) }}</el-tag>
+                    </template>
+                </el-table-column>
+                <el-table-column prop="code" label="结果代码" min-width="170" />
+            </el-table>
+        </el-card>
+
+        <el-dialog v-model="showBatch" title="确认批量节点操作" width="min(520px, 95vw)" :close-on-click-modal="false">
+            <p>即将{{ batchLabel(batchAction) }}以下 {{ batchTargets.length }} 台节点：</p>
+            <div class="break-text">{{ batchTargets.map(n => n.displayName || n.name).join('、') }}</div>
+            <p v-if="batchAction === 'revoke'" class="danger-text">吊销后不可重新启用，需要重新注册。不会关闭服务器或卸载 Agent。</p>
+            <p v-else-if="batchAction === 'disable'" class="helper-text">禁用仅阻止主控发起新的管理操作，不会停止服务器。</p>
+            <el-input v-if="batchAction === 'group'" v-model="batchGroup" maxlength="64" placeholder="输入分组名称，留空表示移除分组" />
+            <template #footer>
+                <el-button :disabled="busy" @click="showBatch = false">取消</el-button>
+                <el-button :type="batchAction === 'revoke' ? 'danger' : 'primary'" :disabled="busy || !batchTargets.length" @click="executeBatch">确认执行</el-button>
+            </template>
+        </el-dialog>
 
         <el-card v-if="showInvitations" class="section-card">
             <template #header>
@@ -361,12 +404,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
     fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation,
-    fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch,
+    fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch, fleetBatch,
     type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
-    type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction,
+    type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction, type FleetBatchAction, type FleetBatchResult,
 } from '@/api/modules/fleet';
 
 const pageSize = 50;
@@ -375,6 +418,15 @@ const cursors = ref<string[]>(['']);
 const hasNextPage = ref(false);
 const nodes = ref<FleetNode[]>([]);
 const selectedRows = ref<FleetNode[]>([]);
+const nodeTable = ref<{ clearSelection: () => void }>();
+const autoRefresh = ref(true);
+const showBatch = ref(false);
+const batchAction = ref<FleetBatchAction>('disable');
+const batchGroup = ref('');
+const batchTargets = ref<FleetNode[]>([]);
+const batchResults = ref<FleetBatchResult[]>([]);
+const batchNames = ref<Record<string, string>>({});
+let refreshTimer: number | undefined;
 const groups = ref<string[]>([]);
 const invitations = ref<FleetInvitation[]>([]);
 const summary = ref<FleetNodeSummary>({
@@ -382,6 +434,7 @@ const summary = ref<FleetNodeSummary>({
     online: 0, stale: 0, unreachable: 0, unconfigured: 0, unknown: 0,
 });
 const filters = ref({ q: '', state: '', connectivity: '', group: '' });
+const appliedFilters = ref({ ...filters.value });
 const selected = ref<FleetNode>();
 const health = ref<FleetHealth>();
 const certificate = ref<FleetCertificate>();
@@ -417,10 +470,10 @@ async function run(fn: () => Promise<void>) {
 
 function currentQuery(): FleetNodeQuery {
     const query: FleetNodeQuery = { limit: pageSize, after: cursors.value[pageIndex.value] || '' };
-    if (filters.value.q.trim()) query.q = filters.value.q.trim();
-    if (filters.value.state) query.state = filters.value.state;
-    if (filters.value.connectivity) query.connectivity = filters.value.connectivity;
-    if (filters.value.group) query.group = filters.value.group;
+    if (appliedFilters.value.q.trim()) query.q = appliedFilters.value.q.trim();
+    if (appliedFilters.value.state) query.state = appliedFilters.value.state;
+    if (appliedFilters.value.connectivity) query.connectivity = appliedFilters.value.connectivity;
+    if (appliedFilters.value.group) query.group = appliedFilters.value.group;
     return query;
 }
 
@@ -428,6 +481,7 @@ async function loadNodes() {
     const { data } = await fleetNodes(currentQuery());
     nodes.value = data || [];
     hasNextPage.value = nodes.value.length === pageSize;
+    nodeTable.value?.clearSelection();
     selectedRows.value = [];
     if (pageIndex.value > 0 && nodes.value.length === 0) {
         pageIndex.value--;
@@ -461,12 +515,16 @@ function refreshAllAction() {
     return run(refreshAll);
 }
 function applyFilters() {
+    if (busy.value) return;
+    appliedFilters.value = { ...filters.value };
     pageIndex.value = 0;
     cursors.value = [''];
     return run(loadNodes);
 }
 function resetFilters() {
+    if (busy.value) return;
     filters.value = { q: '', state: '', connectivity: '', group: '' };
+    appliedFilters.value = { ...filters.value };
     pageIndex.value = 0;
     cursors.value = [''];
     return run(loadNodes);
@@ -485,8 +543,41 @@ function previousPage() {
 function selectionChanged(rows: FleetNode[]) {
     selectedRows.value = rows;
 }
-function canSelectForProbe(row: FleetNode) {
-    return row.state === 'approved';
+function batchLabel(action: FleetBatchAction) {
+    return action === 'enable' ? '启用' : action === 'disable' ? '禁用' : action === 'revoke' ? '吊销' : '调整分组';
+}
+function batchResultLabel(state: FleetBatchResult['state']) {
+    return state === 'confirmed' ? '已确认' : state === 'rejected' ? '已拒绝' : state === 'not_attempted' ? '未执行' : '结果未知';
+}
+function openBatch(action: FleetBatchAction) {
+    if (busy.value) return;
+    batchAction.value = action;
+    batchGroup.value = '';
+    batchTargets.value = selectedRows.value.filter(n => action === 'enable' ? n.state === 'disabled' : action === 'disable' ? n.state === 'approved' : n.state !== 'revoked');
+    showBatch.value = batchTargets.value.length > 0;
+}
+function executeBatch() {
+    return run(async () => {
+        const targets = [...batchTargets.value];
+        const action = batchAction.value;
+        if (!targets.length) return;
+        batchNames.value = Object.fromEntries(targets.map(n => [n.id, n.displayName || n.name]));
+        try {
+            batchResults.value = (await fleetBatch(targets.map(n => n.id), action, batchGroup.value.trim())).data || [];
+        } catch {
+            batchResults.value = targets.map(n => ({ id: n.id, state: 'unknown', code: 'REQUEST_UNCONFIRMED' }));
+            error.value = '批量请求结果未确认，请核对各节点实际状态。';
+        } finally {
+            showBatch.value = false;
+            await refreshAll();
+            if (selected.value) {
+                const id = selected.value.id;
+                selected.value = (await fleetNodeDetail(id)).data;
+                clearDetailData();
+                health.value = (await fleetHealth(id)).data;
+            }
+        }
+    });
 }
 function probeSelected() {
     return run(async () => {
@@ -765,7 +856,23 @@ async function copyText(value: string) {
         error.value = '复制失败，请手动选择并复制文本。';
     }
 }
-onMounted(refreshAllAction);
+async function refreshAutomatically() {
+    if (!autoRefresh.value || busy.value || document.hidden || selectedRows.value.length ||
+        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value) return;
+    busy.value = true;
+    try {
+        await Promise.all([loadNodes(), loadSummary(), loadGroups()]);
+    } catch {
+        error.value = '自动刷新失败，可手动刷新节点数据。';
+    } finally {
+        busy.value = false;
+    }
+}
+onMounted(() => {
+    void refreshAllAction();
+    refreshTimer = window.setInterval(() => { void refreshAutomatically(); }, 30000);
+});
+onUnmounted(() => { if (refreshTimer !== undefined) window.clearInterval(refreshTimer); });
 </script>
 
 <style scoped>
