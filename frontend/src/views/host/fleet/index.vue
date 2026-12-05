@@ -1,111 +1,377 @@
 <template>
     <section class="fleet-page" v-loading="busy">
-        <h2>{{ $t('menu.fleet') }}</h2>
-        <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-        <el-alert v-if="notice" :title="notice" type="info" :closable="false" />
-        <el-card>
-            <template #header>节点列表 / Nodes</template>
-            <el-button :disabled="busy" @click="refreshNodes">刷新节点</el-button>
-            <el-button :disabled="busy || !nodes.some(n => n.state === 'approved')" @click="probeAll">批量探测</el-button>
-            <el-button :disabled="busy" @click="showEnrollment = !showEnrollment">注册节点</el-button>
-            <el-table :data="nodes" row-key="id" highlight-current-row>
-                <el-table-column label="节点" min-width="160"><template #default="{ row }">{{ row.displayName || row.name }}<small v-if="row.displayName" class="node-id">{{ row.name }}</small></template></el-table-column>
-                <el-table-column prop="endpoint" label="私网地址" min-width="200" />
-                <el-table-column prop="group" label="分组" />
-                <el-table-column prop="state" label="审批状态" />
-                <el-table-column prop="connectivity" label="连接状态" />
-                <el-table-column label="操作" width="150">
+        <div class="page-header">
+            <div>
+                <h2>多服务器管理</h2>
+                <p>统一注册、分组、监控和管理已接入的 1Panel 服务器</p>
+            </div>
+            <div class="header-actions">
+                <el-button :disabled="busy" @click="refreshAll">刷新数据</el-button>
+                <el-button type="primary" :disabled="busy" @click="openEnrollment">注册服务器</el-button>
+            </div>
+        </div>
+
+        <el-alert v-if="error" :title="error" type="error" :closable="true" show-icon @close="error = ''" />
+        <el-alert v-if="notice" :title="notice" type="success" :closable="true" show-icon @close="notice = ''" />
+
+        <div class="summary-grid">
+            <el-card shadow="hover" class="summary-card">
+                <el-statistic title="服务器总数" :value="summary.total" />
+                <span class="summary-hint">已登记的全部节点</span>
+            </el-card>
+            <el-card shadow="hover" class="summary-card">
+                <el-statistic title="在线" :value="summary.online" />
+                <span class="summary-hint success-text">最近 3 分钟探测正常</span>
+            </el-card>
+            <el-card shadow="hover" class="summary-card">
+                <el-statistic title="待审批" :value="summary.pending" />
+                <span class="summary-hint warning-text">等待管理员核验</span>
+            </el-card>
+            <el-card shadow="hover" class="summary-card">
+                <el-statistic title="连接异常" :value="summary.stale + summary.unreachable + summary.unconfigured + summary.unknown" />
+                <span class="summary-hint">过期、不可达或未配置</span>
+            </el-card>
+            <el-card shadow="hover" class="summary-card">
+                <el-statistic title="已禁用" :value="summary.disabled" />
+                <span class="summary-hint">不会接受新的远程操作</span>
+            </el-card>
+            <el-card shadow="hover" class="summary-card">
+                <el-statistic title="已吊销" :value="summary.revoked" />
+                <span class="summary-hint danger-text">终态节点</span>
+            </el-card>
+        </div>
+
+        <el-card class="section-card">
+            <template #header>
+                <div class="section-heading">
+                    <span>服务器节点</span>
+                    <div class="header-actions">
+                        <el-button size="small" :disabled="busy || selectedRows.length === 0" @click="probeSelected">
+                            探测所选（{{ selectedRows.length }}）
+                        </el-button>
+                        <el-button size="small" :disabled="busy" @click="showInvitations = !showInvitations">
+                            {{ showInvitations ? '收起邀请记录' : '邀请记录' }}
+                        </el-button>
+                    </div>
+                </div>
+            </template>
+
+            <div class="filter-bar">
+                <el-input
+                    v-model="filters.q"
+                    clearable
+                    class="search-input"
+                    placeholder="搜索名称、地址或备注"
+                    @keyup.enter="applyFilters"
+                    @clear="applyFilters"
+                />
+                <el-select v-model="filters.state" clearable placeholder="全部管理状态" class="filter-select" @change="applyFilters">
+                    <el-option label="待审批" value="pending" />
+                    <el-option label="已启用" value="approved" />
+                    <el-option label="已禁用" value="disabled" />
+                    <el-option label="已吊销" value="revoked" />
+                </el-select>
+                <el-select v-model="filters.connectivity" clearable placeholder="全部连接状态" class="filter-select" @change="applyFilters">
+                    <el-option label="在线" value="online" />
+                    <el-option label="连接过期" value="stale" />
+                    <el-option label="不可达" value="unreachable" />
+                    <el-option label="未配置凭据" value="unconfigured" />
+                    <el-option label="未知" value="unknown" />
+                </el-select>
+                <el-select v-model="filters.group" clearable filterable placeholder="全部分组" class="filter-select" @change="applyFilters">
+                    <el-option v-for="group in groups" :key="group" :label="group" :value="group" />
+                </el-select>
+                <el-button type="primary" :disabled="busy" @click="applyFilters">查询</el-button>
+                <el-button :disabled="busy" @click="resetFilters">重置</el-button>
+            </div>
+
+            <el-table
+                :data="nodes"
+                row-key="id"
+                highlight-current-row
+                empty-text="暂无服务器，点击右上角注册服务器"
+                @selection-change="selectionChanged"
+            >
+                <el-table-column type="selection" width="44" :selectable="canSelectForProbe" />
+                <el-table-column label="服务器" min-width="175">
                     <template #default="{ row }">
-                        <el-button link type="primary" :disabled="busy" @click="selectNode(row)">选择</el-button>
-                        <el-button v-if="row.state !== 'revoked'" link :disabled="busy" @click="editNode(row)">编辑</el-button>
+                        <div class="node-title">{{ row.displayName || row.name }}</div>
+                        <small class="muted">{{ row.name }}</small>
+                    </template>
+                </el-table-column>
+                <el-table-column label="内网地址" min-width="210">
+                    <template #default="{ row }"><span class="break-text">{{ row.endpoint }}</span></template>
+                </el-table-column>
+                <el-table-column label="分组" min-width="110">
+                    <template #default="{ row }">{{ row.group || '未分组' }}</template>
+                </el-table-column>
+                <el-table-column label="管理状态" width="105">
+                    <template #default="{ row }">
+                        <el-tag :type="stateTagType(row.state)" effect="light">{{ stateLabel(row.state) }}</el-tag>
+                    </template>
+                </el-table-column>
+                <el-table-column label="连接状态" width="115">
+                    <template #default="{ row }">
+                        <el-tag :type="connectivityTagType(row.connectivity)" effect="light">{{ connectivityLabel(row.connectivity) }}</el-tag>
+                    </template>
+                </el-table-column>
+                <el-table-column label="延迟" width="85">
+                    <template #default="{ row }">{{ row.connectivity === 'online' ? row.probeLatencyMs + ' ms' : '—' }}</template>
+                </el-table-column>
+                <el-table-column label="最后在线" min-width="165">
+                    <template #default="{ row }">{{ formatTime(row.lastSeenAt) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" fixed="right" width="150">
+                    <template #default="{ row }">
+                        <el-button link type="primary" :disabled="busy" @click="openDetail(row)">详情</el-button>
+                        <el-button link :disabled="busy || row.state === 'revoked'" @click="editNode(row)">编辑</el-button>
                     </template>
                 </el-table-column>
             </el-table>
-            <p>本机仍使用原有 1Panel 菜单管理。此页面只操作明确选择的远程节点。</p>
+
+            <div class="table-footer">
+                <span class="muted">每页 {{ pageSize }} 条 · 当前第 {{ pageIndex + 1 }} 页</span>
+                <div class="header-actions">
+                    <el-button size="small" :disabled="busy || pageIndex === 0" @click="previousPage">上一页</el-button>
+                    <el-button size="small" :disabled="busy || !hasNextPage" @click="nextPage">下一页</el-button>
+                </div>
+            </div>
         </el-card>
-        <el-dialog v-model="showEdit" title="编辑节点信息" width="480px" destroy-on-close>
+
+        <el-card v-if="showInvitations" class="section-card">
+            <template #header>
+                <div class="section-heading">
+                    <span>注册邀请记录</span>
+                    <el-button size="small" :disabled="busy" @click="loadInvitations">刷新邀请</el-button>
+                </div>
+            </template>
+            <el-table :data="invitations" row-key="id" empty-text="暂无邀请记录">
+                <el-table-column prop="name" label="预注册名称" min-width="130" />
+                <el-table-column prop="endpoint" label="目标地址" min-width="210" />
+                <el-table-column prop="createdBy" label="创建人" width="120" />
+                <el-table-column label="创建时间" min-width="165">
+                    <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+                </el-table-column>
+                <el-table-column label="过期时间" min-width="165">
+                    <template #default="{ row }">{{ formatTime(row.expiresAt) }}</template>
+                </el-table-column>
+                <el-table-column label="状态" width="105">
+                    <template #default="{ row }">
+                        <el-tag :type="invitationTagType(row)" effect="light">{{ invitationLabel(row) }}</el-tag>
+                    </template>
+                </el-table-column>
+                <el-table-column label="操作" width="100">
+                    <template #default="{ row }">
+                        <el-button
+                            v-if="invitationCanRevoke(row)"
+                            link
+                            type="danger"
+                            :disabled="busy"
+                            @click="revokeInvitation(row)"
+                        >撤销</el-button>
+                    </template>
+                </el-table-column>
+            </el-table>
+        </el-card>
+
+        <el-dialog v-model="showEnrollment" title="注册新服务器" width="620px" destroy-on-close>
+            <el-alert
+                title="注册流程：创建一次性邀请 → 目标服务器生成 CSR → 提交 CSR → 核对指纹并审批 → 签发证书 → 导入配对文件"
+                type="info"
+                :closable="false"
+                show-icon
+            />
+            <el-form :model="enrollment" label-width="112px" class="dialog-form">
+                <el-form-item label="节点名称">
+                    <el-input v-model="enrollment.name" maxlength="64" placeholder="例如：oracle-seoul-01" />
+                </el-form-item>
+                <el-form-item label="Agent 地址">
+                    <el-input v-model="enrollment.endpoint" placeholder="https://10.0.0.2:9443" />
+                </el-form-item>
+                <el-form-item>
+                    <el-button type="primary" :disabled="busy || !enrollment.name || !enrollment.endpoint" @click="createInvitation">
+                        生成 10 分钟邀请
+                    </el-button>
+                </el-form-item>
+                <el-form-item v-if="enrollment.token" label="一次性令牌">
+                    <el-input v-model="enrollment.token" type="textarea" :rows="2" readonly />
+                    <el-button class="copy-button" @click="copyText(enrollment.token)">复制令牌</el-button>
+                </el-form-item>
+                <el-form-item v-if="enrollment.token" label="Agent CSR">
+                    <el-input v-model="enrollment.csr" type="textarea" :rows="5" placeholder="粘贴 bootstrap.sh 输出 JSON 中的 csr 字段" />
+                </el-form-item>
+                <el-form-item v-if="enrollment.token">
+                    <el-button type="success" :disabled="busy || !enrollment.csr" @click="submitEnrollment">提交注册申请</el-button>
+                </el-form-item>
+            </el-form>
+            <p class="helper-text">
+                目标服务器先运行 scripts/fleet-agent/bootstrap.sh 生成密钥和 CSR。私钥留在目标服务器，不要复制到主控端。
+                CSR 指纹必须通过独立可信渠道核对。
+            </p>
+            <template #footer>
+                <el-button @click="showEnrollment = false">关闭</el-button>
+            </template>
+        </el-dialog>
+
+        <el-dialog v-model="showEdit" title="编辑服务器信息" width="500px" destroy-on-close>
             <el-form :model="editForm" label-width="100px">
-                <el-form-item label="显示名称"><el-input v-model="editForm.displayName" maxlength="128" show-word-limit /></el-form-item>
-                <el-form-item label="分组"><el-input v-model="editForm.group" maxlength="64" show-word-limit placeholder="例如：美国、韩国、生产环境" /></el-form-item>
-                <el-form-item label="备注"><el-input v-model="editForm.remark" type="textarea" :rows="3" maxlength="512" show-word-limit /></el-form-item>
+                <el-form-item label="显示名称">
+                    <el-input v-model="editForm.displayName" maxlength="128" show-word-limit />
+                </el-form-item>
+                <el-form-item label="分组">
+                    <el-input v-model="editForm.group" maxlength="64" show-word-limit placeholder="例如：韩国、美国、生产环境" />
+                </el-form-item>
+                <el-form-item label="备注">
+                    <el-input v-model="editForm.remark" type="textarea" :rows="3" maxlength="512" show-word-limit />
+                </el-form-item>
             </el-form>
             <template #footer>
                 <el-button @click="showEdit = false">取消</el-button>
-                <el-button type="primary" :disabled="busy" @click="saveNodeMetadata">保存</el-button>
+                <el-button type="primary" :disabled="busy" @click="saveNodeMetadata">保存修改</el-button>
             </template>
         </el-dialog>
-        <el-card v-if="showEnrollment">
-            <template #header>管理员辅助注册</template>
-            <el-form label-width="110px">
-                <el-form-item label="节点名称"><el-input v-model="name" placeholder="us-a" /></el-form-item>
-                <el-form-item label="私网 HTTPS"><el-input v-model="endpoint" placeholder="https://10.0.0.2:9443" /></el-form-item>
-                <el-form-item><el-button :disabled="busy" @click="invite">生成十分钟邀请</el-button></el-form-item>
-                <el-form-item label="一次性令牌"><el-input v-model="token" type="password" show-password autocomplete="off" /></el-form-item>
-                <el-form-item label="Agent CSR"><el-input v-model="csr" type="textarea" :rows="4" /></el-form-item>
-                <el-form-item><el-button :disabled="busy || !token || !csr" @click="consume">提交注册申请</el-button></el-form-item>
-            </el-form>
-            <p>先在目标服务器运行 scripts/fleet-agent/bootstrap.sh 生成 CSR；复制输出 JSON 中的 csr 字段。CSR 指纹必须通过可信渠道独立核对。令牌不保存到浏览器存储。</p>
-        </el-card>
-        <el-card v-if="selected">
-            <template #header>当前节点：{{ selected.displayName || selected.name }} · {{ selected.endpoint }}</template>
-            <p>节点 ID：{{ selected.id }}</p>
-            <p>状态：{{ selected.state }} / {{ health?.connectivity || selected.connectivity }}</p>
-            <div v-if="selected.state === 'pending'">
-                <p>提交的 CSR 指纹：{{ selected.csrFingerprint }}</p>
-                <el-input v-model="fingerprint" placeholder="输入从目标服务器独立核对的指纹" />
-                <el-button :disabled="busy || fingerprint !== selected.csrFingerprint" @click="approve">审批</el-button>
-            </div>
-            <div v-if="selected.state === 'approved'">
-                <el-button :disabled="busy" @click="issueCertificate">签发证书</el-button>
-                <el-button :disabled="busy" @click="exportPairing">导出配对 JSON</el-button>
-                <el-button :disabled="busy" @click="probe">连通性检测</el-button>
-                <el-button v-if="health?.health?.capabilities?.includes('docker')" :disabled="busy" @click="refreshContainers">读取容器</el-button>
-                <el-button :disabled="busy" @click="lifecycle('disable')">禁用</el-button>
-            </div>
-            <el-button v-if="selected.state === 'disabled'" :disabled="busy" @click="lifecycle('enable')">恢复</el-button>
-            <el-button v-if="selected.state !== 'revoked'" type="danger" plain :disabled="busy" @click="lifecycle('revoke')">吊销</el-button>
-            <el-button v-if="selected.state === 'revoked'" type="danger" plain :disabled="busy" @click="deleteNode">删除已吊销节点</el-button>
-            <p v-if="health">最后在线：{{ health.lastSeenAt || '—' }} · 延迟：{{ health.latencyMs }} ms</p>
-            <p v-if="health?.health">Agent 能力：{{ health.health.capabilities?.join('、') || '未上报' }}</p>
-            <p v-if="health?.health">主机：{{ health.health.hostname }} · {{ health.health.cpus }} CPU · {{ health.health.arch }}</p>
-            <p v-if="health?.health?.resources">CPU：{{ health.health.resources.cpuPercent?.toFixed(1) ?? '—' }}%</p>
-            <p>启用 Docker 管理需要 Agent 显式使用 -docker 参数；停止或重启网络服务可能中断管理连接。</p>
-            <p v-if="health?.health && !health.health.capabilities?.includes('docker')">此节点未启用独立 Docker 接口；可切换到该节点的原生容器管理页面进行完整管理</p>
-            <el-table v-if="health?.health?.capabilities?.includes('docker')" :data="containers" row-key="id">
-                <el-table-column label="容器" min-width="160">
-                    <template #default="{ row }">{{ (row.names || []).join(', ') || row.id.slice(0, 12) }}</template>
-                </el-table-column>
-                <el-table-column prop="image" label="镜像" min-width="160" />
-                <el-table-column prop="status" label="状态" />
-                <el-table-column label="操作" width="210">
-                    <template #default="{ row }">
-                        <el-button link :disabled="busy" @click="operate(row, 'start')">启动</el-button>
-                        <el-button link :disabled="busy" @click="operate(row, 'stop')">停止</el-button>
-                        <el-button link :disabled="busy" @click="operate(row, 'restart')">重启</el-button>
+
+        <el-drawer v-model="detailVisible" :title="detailTitle" size="680px" destroy-on-close>
+            <div v-if="selected" class="detail-content">
+                <div class="detail-status">
+                    <el-tag :type="stateTagType(selected.state)">{{ stateLabel(selected.state) }}</el-tag>
+                    <el-tag :type="connectivityTagType(selected.connectivity)">{{ connectivityLabel(selected.connectivity) }}</el-tag>
+                    <span class="muted">{{ selected.endpoint }}</span>
+                </div>
+                <el-descriptions :column="2" border>
+                    <el-descriptions-item label="节点名称">{{ selected.name }}</el-descriptions-item>
+                    <el-descriptions-item label="显示名称">{{ selected.displayName || '—' }}</el-descriptions-item>
+                    <el-descriptions-item label="分组">{{ selected.group || '未分组' }}</el-descriptions-item>
+                    <el-descriptions-item label="探测延迟">{{ selected.connectivity === 'online' ? selected.probeLatencyMs + ' ms' : '—' }}</el-descriptions-item>
+                    <el-descriptions-item label="节点 ID" :span="2"><span class="break-text">{{ selected.id }}</span></el-descriptions-item>
+                    <el-descriptions-item label="备注" :span="2">{{ selected.remark || '—' }}</el-descriptions-item>
+                    <el-descriptions-item label="注册时间">{{ formatTime(selected.createdAt) }}</el-descriptions-item>
+                    <el-descriptions-item label="最后在线">{{ formatTime(selected.lastSeenAt) }}</el-descriptions-item>
+                    <el-descriptions-item label="审批人">{{ selected.approvedBy || '—' }}</el-descriptions-item>
+                    <el-descriptions-item label="审批时间">{{ formatTime(selected.approvedAt) }}</el-descriptions-item>
+                    <el-descriptions-item label="最后探测">{{ formatTime(selected.lastProbeAt) }}</el-descriptions-item>
+                    <el-descriptions-item label="更新于">{{ formatTime(selected.updatedAt) }}</el-descriptions-item>
+                </el-descriptions>
+
+                <div class="detail-actions">
+                    <el-button v-if="selected.state === 'pending'" type="primary" @click="showApprove = true">核验并审批</el-button>
+                    <template v-if="selected.state === 'approved'">
+                        <el-button :disabled="busy" @click="probeCurrent">立即探测</el-button>
+                        <el-button :disabled="busy" @click="exportPairing">导出配对文件</el-button>
+                        <el-button :disabled="busy" @click="changeNodeState('disable')">禁用节点</el-button>
                     </template>
-                </el-table-column>
-            </el-table>
-            <h3 v-if="health?.health?.capabilities?.includes('docker')">操作记录</h3>
-            <el-button v-if="health?.health?.capabilities?.includes('docker')" :disabled="busy" @click="refreshOperations">刷新记录</el-button>
-            <el-table v-if="health?.health?.capabilities?.includes('docker')" :data="operations" row-key="id">
-                <el-table-column prop="createdAt" label="时间" min-width="180" />
-                <el-table-column prop="actor" label="操作人" />
-                <el-table-column prop="containerId" label="容器 ID" min-width="160" show-overflow-tooltip />
-                <el-table-column prop="action" label="操作" />
-                <el-table-column prop="state" label="结果" />
-            </el-table>
-        </el-card>
+                    <el-button v-if="selected.state === 'disabled'" type="success" :disabled="busy" @click="changeNodeState('enable')">重新启用</el-button>
+                    <el-button v-if="selected.state !== 'revoked'" type="danger" plain :disabled="busy" @click="changeNodeState('revoke')">吊销节点</el-button>
+                    <el-button v-if="selected.state === 'revoked'" type="danger" plain :disabled="busy" @click="deleteNode">删除记录</el-button>
+                </div>
+
+                <div v-if="selected.state === 'pending'" class="approve-panel">
+                    <h3>证书申请核验</h3>
+                    <p>请先在目标服务器通过独立可信渠道核对下面的 CSR SHA-256 指纹，再执行审批。</p>
+                    <el-input :model-value="selected.csrFingerprint" readonly />
+                    <el-button class="copy-button" @click="copyText(selected.csrFingerprint)">复制指纹</el-button>
+                </div>
+
+                <template v-if="health?.health">
+                    <h3>主机运行状态</h3>
+                    <div class="resource-grid">
+                        <el-card shadow="never">
+                            <span class="muted">主机名</span>
+                            <strong>{{ health.health.hostname || '—' }}</strong>
+                        </el-card>
+                        <el-card shadow="never">
+                            <span class="muted">系统架构</span>
+                            <strong>{{ health.health.arch || '—' }}</strong>
+                        </el-card>
+                        <el-card shadow="never">
+                            <span class="muted">CPU 核数</span>
+                            <strong>{{ health.health.cpus }}</strong>
+                        </el-card>
+                        <el-card shadow="never">
+                            <span class="muted">CPU 使用率</span>
+                            <strong>{{ health.health.resources?.cpuPercent?.toFixed(1) ?? '—' }}%</strong>
+                        </el-card>
+                    </div>
+                    <el-descriptions :column="2" border>
+                        <el-descriptions-item label="内存总量">{{ formatBytes(health.health.resources?.memoryTotal) }}</el-descriptions-item>
+                        <el-descriptions-item label="可用内存">{{ formatBytes(health.health.resources?.memoryAvailable) }}</el-descriptions-item>
+                        <el-descriptions-item label="根分区总量">{{ formatBytes(health.health.resources?.rootDiskTotal) }}</el-descriptions-item>
+                        <el-descriptions-item label="根分区可用">{{ formatBytes(health.health.resources?.rootDiskFree) }}</el-descriptions-item>
+                        <el-descriptions-item label="Agent 能力" :span="2">{{ health.health.capabilities?.join('、') || '未上报' }}</el-descriptions-item>
+                    </el-descriptions>
+                </template>
+                <el-empty v-else description="暂无主机快照，请对节点执行探测" />
+
+                <template v-if="selected.state === 'approved' && health?.health?.capabilities?.includes('docker')">
+                    <div class="subsection-heading">
+                        <h3>Docker 容器</h3>
+                        <el-button size="small" :disabled="busy" @click="refreshContainers">刷新容器</el-button>
+                    </div>
+                    <el-table :data="containers" row-key="id" empty-text="尚未读取容器">
+                        <el-table-column label="容器" min-width="145">
+                            <template #default="{ row }">{{ (row.names || []).join(', ') || row.id.slice(0, 12) }}</template>
+                        </el-table-column>
+                        <el-table-column prop="image" label="镜像" min-width="140" show-overflow-tooltip />
+                        <el-table-column prop="status" label="状态" min-width="110" />
+                        <el-table-column label="操作" width="165">
+                            <template #default="{ row }">
+                                <el-button link :disabled="busy" @click="operate(row, 'start')">启动</el-button>
+                                <el-button link :disabled="busy" @click="operate(row, 'stop')">停止</el-button>
+                                <el-button link :disabled="busy" @click="operate(row, 'restart')">重启</el-button>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+                    <div class="subsection-heading">
+                        <h3>Docker 操作记录</h3>
+                        <el-button size="small" :disabled="busy" @click="refreshOperations">刷新记录</el-button>
+                    </div>
+                    <el-table :data="operations" row-key="id" empty-text="暂无操作记录">
+                        <el-table-column prop="createdAt" label="时间" min-width="155" />
+                        <el-table-column prop="actor" label="操作人" width="100" />
+                        <el-table-column prop="action" label="操作" width="90" />
+                        <el-table-column prop="state" label="结果" width="100" />
+                    </el-table>
+                </template>
+            </div>
+        </el-drawer>
+
+        <el-dialog v-model="showApprove" title="审批服务器注册" width="520px">
+            <p>请确认目标服务器身份和 CSR 指纹均已通过独立可信渠道核验。</p>
+            <el-input v-model="approvalFingerprint" placeholder="粘贴并核对 CSR SHA-256 指纹" />
+            <template #footer>
+                <el-button @click="showApprove = false">取消</el-button>
+                <el-button
+                    type="primary"
+                    :disabled="busy || !selected || approvalFingerprint !== selected.csrFingerprint"
+                    @click="approveNode"
+                >确认审批</el-button>
+            </template>
+        </el-dialog>
     </section>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import {
-    fleetNodes, fleetHealth, fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch,
-    type FleetNode, type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction,
+    fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetInvitations, fleetRevokeInvitation,
+    fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch,
+    type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation,
+    type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction,
 } from '@/api/modules/fleet';
 
+const pageSize = 50;
+const pageIndex = ref(0);
+const cursors = ref<string[]>(['']);
+const hasNextPage = ref(false);
 const nodes = ref<FleetNode[]>([]);
+const selectedRows = ref<FleetNode[]>([]);
+const groups = ref<string[]>([]);
+const invitations = ref<FleetInvitation[]>([]);
+const summary = ref<FleetNodeSummary>({
+    total: 0, pending: 0, approved: 0, disabled: 0, revoked: 0,
+    online: 0, stale: 0, unreachable: 0, unconfigured: 0, unknown: 0,
+});
+const filters = ref({ q: '', state: '', connectivity: '', group: '' });
 const selected = ref<FleetNode>();
 const health = ref<FleetHealth>();
 const containers = ref<FleetContainer[]>([]);
@@ -114,62 +380,107 @@ const busy = ref(false);
 const error = ref('');
 const notice = ref('');
 const showEnrollment = ref(false);
+const showInvitations = ref(false);
 const showEdit = ref(false);
+const detailVisible = ref(false);
+const showApprove = ref(false);
+const approvalFingerprint = ref('');
 const editForm = ref({ id: '', displayName: '', group: '', remark: '' });
-const name = ref('');
-const endpoint = ref('');
-const token = ref('');
-const csr = ref('');
-const fingerprint = ref('');
+const enrollment = ref({ name: '', endpoint: '', token: '', csr: '' });
+
+const detailTitle = computed(() => selected.value ? (selected.value.displayName || selected.value.name) : '服务器详情');
 
 async function run(fn: () => Promise<void>) {
     if (busy.value) return;
     busy.value = true;
     error.value = '';
     notice.value = '';
-    try { await fn(); }
-    catch { error.value = '请求失败或结果未确认。请检查节点状态和操作记录，勿直接重复执行。'; }
-    finally { busy.value = false; }
+    try {
+        await fn();
+    } catch {
+        error.value = '操作失败或结果尚未确认。请刷新节点状态和操作记录后再决定是否重试。';
+    } finally {
+        busy.value = false;
+    }
 }
+
+function currentQuery(): FleetNodeQuery {
+    const query: FleetNodeQuery = { limit: pageSize, after: cursors.value[pageIndex.value] || '' };
+    if (filters.value.q.trim()) query.q = filters.value.q.trim();
+    if (filters.value.state) query.state = filters.value.state;
+    if (filters.value.connectivity) query.connectivity = filters.value.connectivity;
+    if (filters.value.group) query.group = filters.value.group;
+    return query;
+}
+
 async function loadNodes() {
-    const all: FleetNode[] = [];
-    let after = '';
-    for (let i = 0; i < 100; i++) {
-        const page = (await fleetNodes(after)).data;
-        all.push(...page);
-        if (page.length < 100) break;
-        after = page[page.length - 1].id;
-    }
-    nodes.value = all;
-    if (selected.value) {
-        selected.value = all.find(n => n.id === selected.value?.id);
-        if (!selected.value || selected.value.state !== 'approved') containers.value = [];
-    }
-}
-function clearNode() {
-    health.value = undefined;
-    containers.value = [];
-    operations.value = [];
-    fingerprint.value = '';
-}
-function refreshNodes() {
-    return run(async () => {
+    const { data } = await fleetNodes(currentQuery());
+    nodes.value = data || [];
+    hasNextPage.value = nodes.value.length === pageSize;
+    selectedRows.value = [];
+    if (pageIndex.value > 0 && nodes.value.length === 0) {
+        pageIndex.value--;
+        cursors.value = cursors.value.slice(0, pageIndex.value + 1);
         await loadNodes();
-        if (!selected.value || selected.value.state !== 'approved') {
-            health.value = undefined;
-            return;
+        return;
+    }
+    if (selected.value) {
+        const refreshed = nodes.value.find((node) => node.id === selected.value?.id);
+        if (refreshed) selected.value = refreshed;
+        else if (filters.value.state || filters.value.group || filters.value.q || filters.value.connectivity) {
+            // Keep the detail drawer open even if the active list filter hides this node.
         }
-        try { health.value = (await fleetHealth(selected.value.id)).data; }
-        catch { health.value = undefined; }
-    });
+    }
 }
-function probeAll() {
+
+async function loadSummary() {
+    summary.value = (await fleetSummary()).data;
+}
+async function loadGroups() {
+    groups.value = (await fleetGroups()).data || [];
+}
+async function loadInvitations() {
+    invitations.value = (await fleetInvitations()).data || [];
+}
+async function refreshAll() {
+    await Promise.all([loadSummary(), loadGroups(), loadNodes()]);
+    if (showInvitations.value) await loadInvitations();
+}
+function refreshAllAction() {
+    return run(refreshAll);
+}
+function applyFilters() {
+    pageIndex.value = 0;
+    cursors.value = [''];
+    return run(loadNodes);
+}
+function resetFilters() {
+    filters.value = { q: '', state: '', connectivity: '', group: '' };
+    pageIndex.value = 0;
+    cursors.value = [''];
+    return run(loadNodes);
+}
+function nextPage() {
+    if (!hasNextPage.value || nodes.value.length === 0) return;
+    cursors.value = [...cursors.value.slice(0, pageIndex.value + 1), nodes.value[nodes.value.length - 1].id];
+    pageIndex.value++;
+    return run(loadNodes);
+}
+function previousPage() {
+    if (pageIndex.value === 0) return;
+    pageIndex.value--;
+    return run(loadNodes);
+}
+function selectionChanged(rows: FleetNode[]) {
+    selectedRows.value = rows;
+}
+function canSelectForProbe(row: FleetNode) {
+    return row.state === 'approved';
+}
+function probeSelected() {
     return run(async () => {
-        const targets = nodes.value.filter(n => n.state === 'approved');
-        if (targets.length === 0) {
-            notice.value = '没有可探测的已审批节点。';
-            return;
-        }
+        const targets = selectedRows.value.filter((node) => node.state === 'approved');
+        if (!targets.length) return;
         let cursor = 0;
         let succeeded = 0;
         let failed = 0;
@@ -177,147 +488,297 @@ function probeAll() {
             while (true) {
                 const index = cursor++;
                 if (index >= targets.length) return;
-                const node = targets[index];
                 try {
-                    await fleetPost(node.id, 'probe');
+                    await fleetPost(targets[index].id, 'probe');
                     succeeded++;
                 } catch {
                     failed++;
                 }
             }
         };
-        const workers = Array.from({ length: Math.min(4, targets.length) }, () => worker());
-        await Promise.all(workers);
-        await loadNodes();
-        if (selected.value) {
-            try { health.value = (await fleetHealth(selected.value.id)).data; }
-            catch { health.value = undefined; }
-        }
-        notice.value = '批量探测完成：' + succeeded + ' 台成功，' + failed + ' 台失败。';
+        await Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => worker()));
+        await Promise.all([loadNodes(), loadSummary()]);
+        notice.value = '所选节点探测完成：' + succeeded + ' 台成功，' + failed + ' 台失败。';
     });
 }
-
-function selectNode(n: FleetNode) {
+function clearDetailData() {
+    health.value = undefined;
+    containers.value = [];
+    operations.value = [];
+    approvalFingerprint.value = '';
+}
+function openDetail(node: FleetNode) {
     return run(async () => {
-        selected.value = n;
-        clearNode();
-        health.value = (await fleetHealth(n.id)).data;
-        operations.value = (await fleetOperations(n.id)).data;
+        selected.value = node;
+        clearDetailData();
+        detailVisible.value = true;
+        const [detail, status] = await Promise.all([fleetNodeDetail(node.id), fleetHealth(node.id)]);
+        selected.value = detail.data;
+        health.value = status.data;
+        if (node.state === 'approved') {
+            operations.value = (await fleetOperations(node.id)).data || [];
+        }
     });
 }
-function editNode(n: FleetNode) {
-    editForm.value = { id: n.id, displayName: n.displayName || '', group: n.group || '', remark: n.remark || '' };
+function editNode(node: FleetNode) {
+    editForm.value = {
+        id: node.id,
+        displayName: node.displayName || '',
+        group: node.group || '',
+        remark: node.remark || '',
+    };
     showEdit.value = true;
 }
 function saveNodeMetadata() {
     return run(async () => {
-        const v = editForm.value;
-        await fleetPatch(v.id, { displayName: v.displayName, group: v.group, remark: v.remark });
+        const value = editForm.value;
+        await fleetPatch(value.id, {
+            displayName: value.displayName,
+            group: value.group,
+            remark: value.remark,
+        });
         showEdit.value = false;
-        await loadNodes();
-        notice.value = '节点信息已更新。';
+        await Promise.all([loadNodes(), loadGroups(), loadSummary()]);
+        if (selected.value?.id === value.id) {
+            selected.value = (await fleetNodeDetail(value.id)).data;
+        }
+        notice.value = '服务器信息已保存。';
     });
 }
-function invite() {
-    return run(async () => { token.value = (await fleetInvite(name.value, endpoint.value)).data.token; });
+function openEnrollment() {
+    enrollment.value = { name: '', endpoint: '', token: '', csr: '' };
+    showEnrollment.value = true;
 }
-function consume() {
+function createInvitation() {
     return run(async () => {
-        const n = (await fleetConsume(token.value, csr.value)).data;
-        token.value = ''; csr.value = ''; clearNode();
-        selected.value = n; await loadNodes();
+        const result = (await fleetInvite(enrollment.value.name.trim(), enrollment.value.endpoint.trim())).data;
+        enrollment.value.token = result.token;
+        await loadInvitationsIfVisible();
+        notice.value = '一次性邀请已生成，请尽快在目标服务器完成 CSR 注册。';
     });
 }
-function approve() {
+async function loadInvitationsIfVisible() {
+    if (showInvitations.value) await loadInvitations();
+}
+function submitEnrollment() {
     return run(async () => {
-        const n = selected.value;
-        if (!n || fingerprint.value !== n.csrFingerprint) return;
-        await fleetPost(n.id, 'approve', { fingerprint: fingerprint.value });
-        fingerprint.value = ''; await loadNodes();
+        const node = (await fleetConsume(enrollment.value.token.trim(), enrollment.value.csr.trim())).data;
+        enrollment.value.token = '';
+        enrollment.value.csr = '';
+        showEnrollment.value = false;
+        await Promise.all([loadNodes(), loadSummary(), loadGroups()]);
+        await openDetailAfterMutation(node.id);
+        notice.value = '注册申请已提交，等待管理员核验 CSR 指纹。';
     });
 }
-function issueCertificate() {
+async function openDetailAfterMutation(id: string) {
+    const node = (await fleetNodeDetail(id)).data;
+    selected.value = node;
+    clearDetailData();
+    detailVisible.value = true;
+    health.value = (await fleetHealth(id)).data;
+}
+function approveNode() {
     return run(async () => {
-        if (!selected.value) return;
-        await fleetPost(selected.value.id, 'certificate');
-        notice.value = '证书已签发，可以导出配对信息。';
+        const node = selected.value;
+        if (!node || approvalFingerprint.value !== node.csrFingerprint) return;
+        await fleetPost(node.id, 'approve', { fingerprint: approvalFingerprint.value });
+        showApprove.value = false;
+        approvalFingerprint.value = '';
+        await Promise.all([loadNodes(), loadSummary()]);
+        selected.value = (await fleetNodeDetail(node.id)).data;
+        notice.value = '节点已审批。下一步请签发证书并导入配对文件。';
+    });
+}
+function probeCurrent() {
+    return run(async () => {
+        const node = selected.value;
+        if (!node || node.state !== 'approved') return;
+        try {
+            await fleetPost(node.id, 'probe');
+        } finally {
+            await Promise.all([loadNodes(), loadSummary()]);
+            health.value = (await fleetHealth(node.id)).data;
+            selected.value = (await fleetNodeDetail(node.id)).data;
+        }
     });
 }
 function exportPairing() {
     return run(async () => {
-        const n = selected.value;
-        if (!n) return;
-        const { data } = await fleetPost<{ caFingerprint?: string }>(n.id, 'pairing');
+        const node = selected.value;
+        if (!node || node.state !== 'approved') return;
+        const { data } = await fleetPost<{ caFingerprint?: string }>(node.id, 'pairing');
         const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-        const a = document.createElement('a');
-        a.href = url; a.download = 'fleet-pairing-' + n.id + '.json'; a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'fleet-pairing-' + node.id + '.json';
+        anchor.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         notice.value = data.caFingerprint
-            ? 'CA SHA-256 指纹：' + data.caFingerprint + '。请将此值通过独立可信渠道核对后再导入。'
-            : '导入时必须在可信渠道独立核对 CA 指纹。';
+            ? '配对文件已导出。CA SHA-256 指纹：' + data.caFingerprint + '，请通过独立可信渠道核对。'
+            : '配对文件已导出，请在目标端独立核对 CA 指纹。';
     });
 }
-function probe() {
+function changeNodeState(action: 'disable' | 'enable' | 'revoke') {
     return run(async () => {
-        const id = selected.value?.id;
-        if (!id) return;
-        try { await fleetPost(id, 'probe'); }
-        finally { health.value = (await fleetHealth(id)).data; await loadNodes(); }
-    });
-}
-function refreshContainers() {
-    return run(async () => {
-        if (selected.value?.state !== 'approved') return;
-        containers.value = [];
-        containers.value = (await fleetContainers(selected.value.id)).data || [];
-    });
-}
-function refreshOperations() {
-    return run(async () => {
-        if (selected.value) operations.value = (await fleetOperations(selected.value.id)).data;
-    });
-}
-function lifecycle(action: 'disable' | 'enable' | 'revoke') {
-    return run(async () => {
-        const n = selected.value;
-        if (!n || !window.confirm(action + ' · ' + n.name + ' · ' + n.endpoint + ' ?')) return;
-        await fleetPost(n.id, action);
-        clearNode(); await loadNodes();
-        health.value = (await fleetHealth(n.id)).data;
+        const node = selected.value;
+        if (!node) return;
+        const label = action === 'disable' ? '禁用' : action === 'enable' ? '重新启用' : '吊销';
+        if (!window.confirm('确认' + label + '服务器 ' + node.name + '？')) return;
+        await fleetPost(node.id, action);
+        clearDetailData();
+        await Promise.all([loadNodes(), loadSummary()]);
+        selected.value = (await fleetNodeDetail(node.id)).data;
+        health.value = (await fleetHealth(node.id)).data;
+        notice.value = '服务器已' + label + '。';
     });
 }
 function deleteNode() {
     return run(async () => {
-        const n = selected.value;
-        if (!n || n.state !== 'revoked' || !window.confirm('永久删除已吊销节点记录：' + n.name + '？')) return;
-        await fleetDelete(n.id);
+        const node = selected.value;
+        if (!node || node.state !== 'revoked') return;
+        if (!window.confirm('永久删除已吊销服务器记录 ' + node.name + '？此操作不可恢复。')) return;
+        await fleetDelete(node.id);
+        detailVisible.value = false;
         selected.value = undefined;
-        clearNode();
-        await loadNodes();
-        notice.value = '已删除吊销节点记录。';
+        clearDetailData();
+        await Promise.all([loadNodes(), loadSummary(), loadGroups()]);
+        notice.value = '已删除吊销服务器记录。';
+    });
+}
+function revokeInvitation(invitation: FleetInvitation) {
+    return run(async () => {
+        if (!window.confirm('撤销服务器 ' + invitation.name + ' 的未使用邀请？')) return;
+        await fleetRevokeInvitation(invitation.id);
+        await loadInvitations();
+        notice.value = '注册邀请已撤销。';
+    });
+}
+function invitationStatus(invitation: FleetInvitation) {
+    if (invitation.consumedAt) return 'consumed';
+    if (invitation.revokedAt) return 'revoked';
+    if (new Date(invitation.expiresAt).getTime() <= Date.now()) return 'expired';
+    return 'pending';
+}
+function invitationLabel(invitation: FleetInvitation) {
+    const status = invitationStatus(invitation);
+    return status === 'consumed' ? '已使用' : status === 'revoked' ? '已撤销' : status === 'expired' ? '已过期' : '待使用';
+}
+function invitationTagType(invitation: FleetInvitation): 'success' | 'warning' | 'danger' | 'info' {
+    const status = invitationStatus(invitation);
+    return status === 'consumed' ? 'success' : status === 'pending' ? 'warning' : 'info';
+}
+function invitationCanRevoke(invitation: FleetInvitation) {
+    return invitationStatus(invitation) === 'pending';
+}
+function refreshContainers() {
+    return run(async () => {
+        const node = selected.value;
+        if (!node || node.state !== 'approved') return;
+        containers.value = (await fleetContainers(node.id)).data || [];
+    });
+}
+function refreshOperations() {
+    return run(async () => {
+        if (selected.value) operations.value = (await fleetOperations(selected.value.id)).data || [];
     });
 }
 function operate(container: FleetContainer, action: FleetAction) {
     return run(async () => {
-        const n = selected.value;
-        if (!n || n.state !== 'approved' || !containers.value.some(c => c.id === container.id)) return;
-        if (!window.confirm(n.name + ' (' + n.endpoint + ')\n' + action + ' ' + container.id + '\n确认执行？')) return;
+        const node = selected.value;
+        if (!node || node.state !== 'approved' || !containers.value.some((item) => item.id === container.id)) return;
+        if (!window.confirm(node.name + '\n' + action + ' 容器 ' + container.id + '\n确认执行？')) return;
         try {
-            const res = await fleetPost<{operationId: string; state: string}>(n.id, 'docker/action', { id: container.id, action });
-            notice.value = 'Docker 已确认操作：' + res.data.operationId + '。应用就绪状态仍需验证。';
+            const result = await fleetPost<{ operationId: string; state: string }>(node.id, 'docker/action', {
+                id: container.id,
+                action,
+            });
+            notice.value = '操作已确认，操作编号：' + result.data.operationId;
         } finally {
-            containers.value = [];
-            operations.value = (await fleetOperations(n.id)).data;
-            containers.value = (await fleetContainers(n.id)).data || [];
+            operations.value = (await fleetOperations(node.id)).data || [];
+            containers.value = (await fleetContainers(node.id)).data || [];
         }
     });
 }
-onMounted(refreshNodes);
+function stateLabel(state: string) {
+    return state === 'pending' ? '待审批' : state === 'approved' ? '已启用' : state === 'disabled' ? '已禁用' : state === 'revoked' ? '已吊销' : state;
+}
+function stateTagType(state: string): 'success' | 'warning' | 'danger' | 'info' {
+    return state === 'approved' ? 'success' : state === 'pending' ? 'warning' : state === 'revoked' ? 'danger' : 'info';
+}
+function connectivityLabel(state: string) {
+    return state === 'online' ? '在线' : state === 'stale' ? '数据过期' : state === 'unreachable' ? '不可达' :
+        state === 'unconfigured' ? '未配置' : state === 'unknown' ? '未知' : state === 'approved' ? '待探测' : stateLabel(state);
+}
+function connectivityTagType(state: string): 'success' | 'warning' | 'danger' | 'info' {
+    return state === 'online' ? 'success' : state === 'unreachable' ? 'danger' :
+        state === 'stale' || state === 'unconfigured' ? 'warning' : 'info';
+}
+function formatTime(value?: string) {
+    if (!value) return '—';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+}
+function formatBytes(value?: number) {
+    if (value === undefined || value === null || !Number.isFinite(value) || value < 0) return '—';
+    if (value === 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+    return (value / Math.pow(1024, index)).toFixed(index === 0 ? 0 : 1) + ' ' + units[index];
+}
+async function copyText(value: string) {
+    try {
+        await navigator.clipboard.writeText(value);
+        notice.value = '已复制到剪贴板。';
+    } catch {
+        error.value = '复制失败，请手动选择并复制文本。';
+    }
+}
+onMounted(refreshAllAction);
 </script>
 
 <style scoped>
 .fleet-page { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
-.fleet-page p { overflow-wrap: anywhere; margin: 12px 0; }
-.fleet-page .el-table { margin-top: 12px; }
-.node-id { display: block; font-size: 11px; opacity: .65; }
+.page-header, .section-heading, .header-actions, .table-footer, .subsection-heading, .detail-status {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.page-header h2 { margin: 0 0 6px; }
+.page-header p, .helper-text { margin: 0; color: var(--el-text-color-secondary); }
+.header-actions { flex-wrap: wrap; }
+.summary-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.summary-card { min-width: 0; }
+.summary-hint { display: block; margin-top: 8px; color: var(--el-text-color-secondary); font-size: 12px; }
+.success-text { color: var(--el-color-success); }
+.warning-text { color: var(--el-color-warning); }
+.danger-text { color: var(--el-color-danger); }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.search-input { width: 250px; }
+.filter-select { width: 165px; }
+.node-title { font-weight: 600; }
+.muted { color: var(--el-text-color-secondary); font-size: 12px; }
+.break-text { overflow-wrap: anywhere; }
+.table-footer { margin-top: 14px; }
+.dialog-form { margin-top: 18px; }
+.copy-button { margin-top: 6px; }
+.helper-text { margin-top: 12px; line-height: 1.6; font-size: 12px; }
+.detail-content { display: flex; flex-direction: column; gap: 16px; }
+.detail-status { justify-content: flex-start; flex-wrap: wrap; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.detail-content h3 { margin: 4px 0 0; font-size: 15px; }
+.approve-panel { padding: 14px; border: 1px solid var(--el-border-color); border-radius: 6px; }
+.approve-panel p { color: var(--el-text-color-secondary); font-size: 13px; }
+.resource-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.resource-grid .el-card { display: flex; flex-direction: column; gap: 8px; }
+.resource-grid strong { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+.subsection-heading { margin: 8px 0; }
+@media (max-width: 1200px) {
+    .summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+    .page-header { align-items: flex-start; flex-direction: column; }
+    .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .search-input, .filter-select { width: 100%; }
+    .resource-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .table-footer { align-items: flex-start; flex-direction: column; }
+}
 </style>
