@@ -19,6 +19,10 @@ type AuditEvent struct {
 	Actor string `gorm:"not null;size:128" json:"actor"`
 	Action string `gorm:"not null;size:32" json:"action"`
 	TargetID string `gorm:"not null;size:36;index" json:"targetId"`
+	ResourceType string `gorm:"size:32" json:"resourceType,omitempty"`
+	ResourceID string `gorm:"size:128" json:"resourceId,omitempty"`
+	OperationID string `gorm:"size:36;index" json:"operationId,omitempty"`
+	Outcome string `gorm:"size:16" json:"outcome,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 func (AuditEvent) TableName() string {return "fleet_audit_events"}
