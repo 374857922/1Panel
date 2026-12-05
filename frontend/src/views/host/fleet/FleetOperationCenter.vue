@@ -41,6 +41,7 @@
             <el-table-column label="操作" width="165">
                 <template #default="{ row }">
                     <el-button v-if="row.resourceType === 'file' && row.state === 'queued' && row.resourceId" link type="danger" :disabled="busy" @click="cancelCopy(row)">取消排队</el-button>
+                    <el-button v-if="row.resourceType === 'file' && row.state === 'unknown' && row.resourceId" link type="primary" :disabled="busy" @click="resumeCopy(row)">恢复传输</el-button>
                     <el-button v-if="canReconcile(row)" link type="primary" :disabled="busy" @click="reconcile(row)">核对任务</el-button>
                     <el-button v-if="hasTask(row) && row.nodeName" link :disabled="busy" @click="openLog(row)">原生日志</el-button>
                 </template>
@@ -66,7 +67,7 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount } from 'vue';
 import TaskLog from '@/components/log/task/index.vue';
-import { fleetOperationPage, fleetReconcileNativeTask, fleetNodeDetail, fleetCancelFileJob, type FleetOperationRow } from '@/api/modules/fleet';
+import { fleetOperationPage, fleetReconcileNativeTask, fleetNodeDetail, fleetCancelFileJob, fleetResumeFileJob, fleetFileJob, type FleetOperationRow } from '@/api/modules/fleet';
 
 const visible = defineModel<boolean>({ required: true });
 const items = ref<FleetOperationRow[]>([]);
@@ -140,6 +141,20 @@ async function cancelCopy(row: FleetOperationRow) {
     busy.value = true; error.value = '';
     try { await fleetCancelFileJob(row.resourceId); }
     catch { error.value = '无法取消，任务可能已经开始执行。'; }
+    finally { busy.value = false; }
+    if (!error.value) await load(true);
+}
+async function resumeCopy(row: FleetOperationRow) {
+    if (busy.value || row.state !== 'unknown' || !row.resourceId) return;
+    busy.value = true; error.value = '';
+    try {
+        const job = (await fleetFileJob(row.resourceId)).data;
+        if (job.overwrite || job.size === 0 || job.state !== 'unknown') {
+            error.value = '仅支持不覆盖同名文件、非空且结果未知的持久化传输恢复。'; return;
+        }
+        await ElMessageBox.confirm('确认恢复原文件传输？将核验源文件哈希与目标临时文件，不覆盖已存在的不同文件。', '恢复传输', {type:'warning'});
+        await fleetResumeFileJob(row.resourceId);
+    } catch(e) { if (e !== 'cancel' && e !== 'close') error.value = '恢复失败，可能是原节点身份、任务状态或源文件检查点已不可用。'; }
     finally { busy.value = false; }
     if (!error.value) await load(true);
 }

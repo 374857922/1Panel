@@ -123,3 +123,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Native proxy enrollment UUID verification for selected-node Axios requests and terminal reconnects; deny legacy name-only routing after name reuse; scope persisted page cache by enrollment ID. Remaining explicit cross-node/native stream callers must be migrated for re-enrolled nodes.
 
 - [x] Optional persistent file-copy queue (Fleet monitor enabled), atomic paired operation/audit records, bounded single worker lane, queued cancellation, queue expiry and unknown outcome on interrupted dispatch. No automatic replay of ambiguous writes; Agent-side durable chunk resume remains pending.
+
+- [x] Explicit non-overwriting background copy recovery with stable upload ID, persisted original source SHA-256, byte-for-byte staging prefix validation, re-upload of missing/mismatched chunks, and destination readback reconciliation. Native chunk acknowledgements fsync staging data. Real Agent/Core restart tests and persistent Agent staging metadata/cleanup remain pending; overwrite and empty-file jobs cannot be resumed.

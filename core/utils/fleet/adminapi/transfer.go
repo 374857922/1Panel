@@ -74,3 +74,8 @@ func finishOperation(store *registry.Management,c *gin.Context,id,state string){
 
 func(a API)fileJob(c *gin.Context){job,err:=a.Store.FileJob(c.Request.Context(),c.Param("id"));result(c,job,err)}
 func(a API)cancelFileJob(c *gin.Context){result(c,nil,a.Store.CancelFileJob(c.Request.Context(),c.Param("id")))}
+
+func(a API)resumeFileJob(c *gin.Context){
+	if !a.FileJobsEnabled{fail(c,503,"FLEET_FILE_WORKER_DISABLED");return}
+	result(c,nil,a.Store.ResumeFileJob(c.Request.Context(),actor(c),c.Param("id")))
+}

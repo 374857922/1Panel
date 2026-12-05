@@ -33,4 +33,15 @@ func TestFileJobQueueLifecycle(t *testing.T){
 	if e=m.ExpireFileJobs(ctx);e!=nil{t.Fatal(e)}
 	got,e:=m.FileJob(ctx,j.ID);if e!=nil||got.State!="unknown"{t.Fatalf("expired running %+v %v",got,e)}
 	if _,e=m.ClaimFileJob(ctx);!errors.Is(e,ErrNotFound){t.Fatalf("replayed unknown %v",e)}
+	if e=m.ResumeFileJob(ctx,"admin",j.ID);!errors.Is(e,ErrStateConflict){t.Fatalf("resumed without source hash %v",e)}
+	j,e=m.EnqueueFileJob(ctx,"admin",src,dst,"/data/d","/backup",false,10);if e!=nil{t.Fatal(e)}
+	if _,e=m.ClaimFileJob(ctx);e!=nil{t.Fatal(e)}
+	hash:=strings.Repeat("b",64)
+	if e=m.RecordFileSourceDigest(ctx,j.ID,hash);e!=nil{t.Fatal(e)}
+	if e=m.RecordFileSourceDigest(ctx,j.ID,strings.Repeat("c",64));!errors.Is(e,ErrStateConflict){t.Fatalf("source hash changed %v",e)}
+	if e=m.RecordFileProgress(ctx,j.SourceOperationID,j.DestinationOperationID,10,5);e!=nil{t.Fatal(e)}
+	if e=m.FinishFileJob(ctx,j.ID,"unknown","");e!=nil{t.Fatal(e)}
+	if e=m.ResumeFileJob(ctx,"admin",j.ID);e!=nil{t.Fatal(e)}
+	retry,e:=m.ClaimFileJob(ctx);if e!=nil||retry.ID!=j.ID||retry.SourceSHA256!=hash{t.Fatalf("resume %+v %v",retry,e)}
+	op,e:=m.Operation(ctx,src.ID,j.SourceOperationID);if e!=nil||op.AcknowledgedBytes==nil||*op.AcknowledgedBytes!=0{t.Fatalf("resume progress %+v %v",op,e)}
 }

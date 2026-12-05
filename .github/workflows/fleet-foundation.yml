@@ -7,6 +7,7 @@ on:
     paths:
       - "agent/utils/websocket/**"
       - "agent/app/api/v2/process.go"
+      - "agent/app/api/v2/file.go"
       - "agent/router/ro_process.go"
       - "frontend/tests/**"
       - "core/utils/fleet/**"
@@ -25,6 +26,7 @@ on:
     paths:
       - "agent/utils/websocket/**"
       - "agent/app/api/v2/process.go"
+      - "agent/app/api/v2/file.go"
       - "agent/router/ro_process.go"
       - "frontend/tests/**"
       - "core/utils/fleet/**"

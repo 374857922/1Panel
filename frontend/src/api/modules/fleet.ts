@@ -324,3 +324,6 @@ export const fleetMetricSeries = (ids: string[], hours: number) => http.get<Flee
 export const fleetHealthAlerts = (before?: number, limit = 50) => http.get<FleetAuditEvent[]>(prefix + '/health/alerts', { before, limit }, cfg);
 
 export const fleetCancelFileJob = (id: string) => http.postWithConfig<void>(prefix + '/transfer/file/jobs/' + encodeURIComponent(id) + '/cancel', {}, cfg);
+
+export const fleetResumeFileJob = (id: string) => http.postWithConfig<void>(prefix + '/transfer/file/jobs/' + encodeURIComponent(id) + '/resume', {}, cfg);
+export const fleetFileJob = (id: string) => http.get<{ id: string; state: string; overwrite: boolean; size: number; sourcePath: string; destinationDir: string; sha256?: string }>(prefix + '/transfer/file/jobs/' + encodeURIComponent(id), {}, cfg);

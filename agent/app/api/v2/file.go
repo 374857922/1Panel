@@ -85,6 +85,16 @@ type resumableUploadChunk struct {
 	Overwrite  bool
 }
 
+func validChunkUploadName(name string) bool {
+	return name != "" && name != "." && name != ".." && filepath.Base(name) == name && !strings.ContainsAny(name, "/\\\\") && !strings.ContainsRune(name, 0)
+}
+
+func syncChunkDirectory(dir string)error{
+	f,err:=os.Open(dir);if err!=nil{return err}
+	defer f.Close()
+	return f.Sync()
+}
+
 func invalidChunkUploadError(message string) error {
 	return fmt.Errorf("%w: %s", errInvalidChunkUpload, message)
 }
@@ -1061,10 +1071,10 @@ func writeResumableUploadChunk(chunk resumableUploadChunk, chunkData []byte) err
 	if chunkUploadCancelled(chunk.UploadID) {
 		return errChunkUploadCancelled
 	}
-	if chunk.UploadID == "" || filepath.Base(chunk.UploadID) != chunk.UploadID || strings.ContainsAny(chunk.UploadID, `/\`) {
+	if !validChunkUploadName(chunk.UploadID) {
 		return invalidChunkUploadError("invalid upload ID")
 	}
-	if chunk.Filename == "" || filepath.Base(chunk.Filename) != chunk.Filename || strings.ContainsAny(chunk.Filename, `/\`) {
+	if !validChunkUploadName(chunk.Filename) {
 		return invalidChunkUploadError("invalid filename")
 	}
 	if strings.TrimSpace(chunk.DstDir) == "" {
@@ -1135,7 +1145,7 @@ func writeResumableUploadChunk(chunk resumableUploadChunk, chunkData []byte) err
 		return statErr
 	}
 
-	part, err := os.OpenFile(partFile, os.O_CREATE|os.O_RDWR, fileMode)
+	part, err := os.OpenFile(partFile, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, fileMode)
 	if err != nil {
 		return err
 	}
@@ -1147,6 +1157,10 @@ func writeResumableUploadChunk(chunk resumableUploadChunk, chunkData []byte) err
 	}()
 	if stat, statErr := part.Stat(); statErr != nil {
 		return statErr
+	} else if !stat.Mode().IsRegular() {
+		return invalidChunkUploadError("upload part is not a regular file")
+	} else if owner,ok:=stat.Sys().(*syscall.Stat_t);ok&&owner.Nlink!=1 {
+		return invalidChunkUploadError("upload part has multiple hard links")
 	} else if chunk.Offset > stat.Size() {
 		return invalidChunkUploadError(fmt.Sprintf("unexpected upload offset %d, current size is %d", chunk.Offset, stat.Size()))
 	} else if chunk.Offset < stat.Size() && chunkEnd > stat.Size() {
@@ -1158,6 +1172,8 @@ func writeResumableUploadChunk(chunk resumableUploadChunk, chunkData []byte) err
 		return err
 	}
 
+	if err=part.Sync();err!=nil{return err}
+	if err=syncChunkDirectory(dstDir);err!=nil{return err}
 	if chunk.ChunkIndex+1 != chunk.ChunkCount {
 		return nil
 	}
@@ -1188,7 +1204,7 @@ func writeResumableUploadChunk(chunk resumableUploadChunk, chunkData []byte) err
 	}
 	markChunkUploadCompleted(chunk.UploadID, upload)
 	deleteActiveChunkUpload(chunk.UploadID)
-	return nil
+	return syncChunkDirectory(dstDir)
 }
 
 func mergeChunks(fileName string, fileDir string, dstDir string, chunkCount int, overwrite bool) error {
@@ -1283,14 +1299,14 @@ func (b *BaseApi) UploadChunkFiles(c *gin.Context) {
 		}
 	}
 	filename := c.PostForm("filename")
-	if filename == "" || filepath.Base(filename) != filename || strings.ContainsAny(filename, `/\\`) {
+	if !validChunkUploadName(filename) {
 		helper.BadRequest(c, errors.New("invalid filename"))
 		return
 	}
 	uploadID := strings.TrimSpace(c.PostForm("uploadID"))
 	resumable := c.PostForm("fileSize") != "" || c.PostForm("offset") != ""
 	cancellable := uploadID != ""
-	if cancellable && (filepath.Base(uploadID) != uploadID || strings.ContainsAny(uploadID, `/\\`)) {
+	if cancellable && !validChunkUploadName(uploadID) {
 		helper.BadRequest(c, errors.New("invalid upload ID"))
 		return
 	}
@@ -1412,7 +1428,7 @@ func (b *BaseApi) StopChunkUpload(c *gin.Context) {
 		return
 	}
 	uploadID := strings.TrimSpace(req.Key)
-	if uploadID == "" || filepath.Base(uploadID) != uploadID || strings.ContainsAny(uploadID, `/\\`) {
+	if !validChunkUploadName(uploadID) {
 		helper.BadRequest(c, errors.New("invalid upload ID"))
 		return
 	}

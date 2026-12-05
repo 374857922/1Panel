@@ -33,6 +33,7 @@ type FileJob struct {
 	Deadline time.Time `gorm:"index" json:"deadline"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 	SHA256 string `gorm:"size:64" json:"sha256,omitempty"`
+	SourceSHA256 string `gorm:"size:64" json:"-"`
 }
 
 func (FileJob) TableName() string { return "fleet_file_jobs" }
@@ -111,6 +112,7 @@ func(m *Management) finishFileJob(ctx context.Context,id,from,to,digest string,e
 		if err:=transition(q.Updates(map[string]any{"state":to,"finished_at":now,"sha256":digest}));err!=nil{return err}
 		var job FileJob
 		if err:=tx.Where("id = ?",id).Take(&job).Error;err!=nil{return err}
+		if to=="confirmed"&&job.SourceSHA256!=""&&job.SourceSHA256!=digest{return ErrStateConflict}
 		opFrom:="started";if from=="queued"{opFrom="queued"}
 		opTo:=to;if to=="cancelled"{opTo="rejected"}
 		for _,id:=range []string{job.SourceOperationID,job.DestinationOperationID}{
@@ -126,7 +128,7 @@ func(m *Management) finishFileJob(ctx context.Context,id,from,to,digest string,e
 
 func(m *Management) FinishFileJob(ctx context.Context,id,state,digest string)error{
 	if !validID(id)||(state!="confirmed"&&state!="rejected"&&state!="unknown"){return ErrInvalidInput}
-	if state=="confirmed"{if len(digest)!=64{return ErrInvalidInput};for _,r:=range digest{if !(r>='0'&&r<='9'||r>='a'&&r<='f'){return ErrInvalidInput}}}else{digest=""}
+	if state=="confirmed"{if !validFileDigest(digest){return ErrInvalidInput}}else{digest=""}
 	return m.finishFileJob(ctx,id,"running",state,digest,false)
 }
 func(m *Management) CancelFileJob(ctx context.Context,id string)error{
@@ -144,4 +146,51 @@ func(m *Management) ExpireFileJobs(ctx context.Context)error{
 		if err:=m.finishFileJob(ctx,job.ID,job.State,state,"",true);err!=nil&&err!=ErrStateConflict{return err}
 	}
 	return nil
+}
+
+
+func MigrateFileResume(db *gorm.DB)error{return db.AutoMigrate(&FileJob{})}
+
+func validFileDigest(digest string)bool{
+	if len(digest)!=64{return false}
+	for _,r:=range digest{if !(r>='0'&&r<='9'||r>='a'&&r<='f'){return false}}
+	return true
+}
+
+// Record the source digest before the first write. Once set it cannot change.
+func(m *Management) RecordFileSourceDigest(ctx context.Context,id,digest string)error{
+	if !validID(id)||!validFileDigest(digest){return ErrInvalidInput}
+	return transition(m.store.db.WithContext(ctx).Model(&FileJob{}).
+		Where("id = ? AND state = ? AND overwrite = ? AND (source_sha256 IS NULL OR source_sha256 = '' OR source_sha256 = ?)",id,"running",false,digest).
+		Update("source_sha256",digest))
+}
+
+// Resume is an explicit operator decision; it cannot overwrite a published
+// destination or silently replay an overwrite job. Byte counters restart at
+// zero and advance only after checking the surviving native stage.
+func(m *Management) ResumeFileJob(ctx context.Context,actor,id string)error{
+	if !validID(id)||!validActor(actor){return ErrInvalidInput}
+	now:=m.store.now().UTC()
+	return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
+		if err:=transition(tx.Model(&FileJob{}).Where("id = ? AND state = ? AND overwrite = ? AND size > 0 AND length(source_sha256) = 64",id,"unknown",false).
+			Updates(map[string]any{"state":"queued","deadline":now.Add(fileJobQueueTTL),"finished_at":nil,"sha256":""}));err!=nil{return err}
+		var job FileJob
+		if err:=tx.Where("id = ?",id).Take(&job).Error;err!=nil{return err}
+		for _,n:=range []struct{id string;generation uint64}{{job.SourceNodeID,job.SourceGeneration},{job.DestinationNodeID,job.DestinationGeneration}}{
+			if err:=transition(tx.Model(&Node{}).Where("id = ? AND state = ? AND probe_generation = ?",n.id,Approved,n.generation).UpdateColumn("probe_generation",gorm.Expr("probe_generation")));err!=nil{return err}
+		}
+		var count int64
+		if err:=tx.Model(&FileJob{}).Where("state IN ?",[]string{"queued","running"}).Count(&count).Error;err!=nil{return err}
+		if count>fileJobQueueLimit{return ErrStateConflict}
+		var active []FileJob
+		if err:=tx.Where("id <> ? AND destination_node_id = ? AND state IN ?",id,job.DestinationNodeID,[]string{"queued","running"}).Find(&active).Error;err!=nil{return err}
+		for _,j:=range active{if path.Join(j.DestinationDir,path.Base(j.SourcePath))==path.Join(job.DestinationDir,path.Base(job.SourcePath)){return ErrStateConflict}}
+		for _,opID:=range []string{job.SourceOperationID,job.DestinationOperationID}{
+			var op Operation
+			if err:=tx.Where("id = ? AND state = ?",opID,"unknown").Take(&op).Error;err!=nil{return err}
+			if err:=transition(tx.Model(&Operation{}).Where("id = ? AND state = ?",opID,"unknown").Updates(map[string]any{"state":"queued","finished_at":nil,"acknowledged_bytes":0}));err!=nil{return err}
+			if err:=tx.Create(&AuditEvent{Actor:actor,Action:operationAuditAction(op,"resume"),TargetID:op.NodeID,ResourceType:"file",ResourceID:job.ID,OperationID:op.ID,Outcome:"queued",CreatedAt:now}).Error;err!=nil{return err}
+		}
+		return nil
+	})
 }

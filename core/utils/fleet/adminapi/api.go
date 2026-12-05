@@ -74,6 +74,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/transfer/file",a.transferFile)
 	g.GET("/transfer/file/jobs/:id",a.fileJob)
 	g.POST("/transfer/file/jobs/:id/cancel",a.cancelFileJob)
+	g.POST("/transfer/file/jobs/:id/resume",a.resumeFileJob)
 }
 
 func (a API) guard(c *gin.Context){

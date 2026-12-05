@@ -3,6 +3,7 @@ package adminapi
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
@@ -40,6 +41,17 @@ func(a API) executeFileJob(parent context.Context,job registry.FileJob)(resultEr
 	srcClient,srcEndpoint,err:=a.clientForNode(ctx,src);if err!=nil{return nil};defer srcClient.CloseIdleConnections()
 	dstClient,dstEndpoint,err:=a.clientForNode(ctx,dst);if err!=nil{return nil};defer dstClient.CloseIdleConnections()
 	watch,stop:=srcClient.watch(ctx,dstClient);defer stop()
+	if !job.Overwrite&&job.Size>0{
+		state="unknown"
+		copied,err:=fleet.RemoteDurableFileCopy(watch,srcClient.Client,srcEndpoint,dstClient.Client,dstEndpoint,job.Actor,job.SourcePath,job.DestinationDir,strings.ReplaceAll(job.ID,"-",""),job.Size,job.SourceSHA256,func(hash string)error{
+			return a.Store.RecordFileSourceDigest(watch,job.ID,hash)
+		},func(total,ack int64)error{
+			return a.Store.RecordFileProgress(watch,job.SourceOperationID,job.DestinationOperationID,total,ack)
+		})
+		if err!=nil{return nil}
+		state,digest="confirmed",copied.SHA256
+		return nil
+	}
 	check,done:=context.WithTimeout(watch,20*time.Second)
 	preview,err:=fleet.CheckRemoteFileCopy(check,srcClient.Client,srcEndpoint,dstClient.Client,dstEndpoint,job.Actor,job.SourcePath,job.DestinationDir,job.Overwrite)
 	done()
