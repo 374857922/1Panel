@@ -41,15 +41,15 @@ export const cleanLogs = (param: Log.CleanLog) => {
 };
 
 export const searchTasks = (req: Log.SearchTaskReq, node?: string) => {
-    const params = node ? `?operateNode=${node}` : '';
+    const params = node ? `?operateNode=${encodeURIComponent(node)}` : '';
     return http.post<ResPage<Log.Task>>(`/logs/tasks/search${params}`, req);
 };
 
 export const readTaskLogByLine = (req: Log.TaskLogReadReq, node?: string) => {
-    const params = node ? `?operateNode=${node}` : '';
+    const params = node ? `?operateNode=${encodeURIComponent(node)}` : '';
     return http.post<any>(`/logs/tasks/read${params}`, req, TimeoutEnum.T_40S);
 };
 
-export const countExecutingTask = () => {
-    return http.get<number>(`/logs/tasks/executing/count`);
+export const countExecutingTask = (node?: string) => {
+    return http.get<number>(`/logs/tasks/executing/count`, {}, node ? { headers: { CurrentNode: node } } : {});
 };

@@ -304,6 +304,7 @@
                     <p class="helper-text">切换至此服务器，复用原有页面和 API。切换前会重新校验节点状态及版本。</p>
                     <div class="detail-actions">
                         <el-button v-for="entry in nativeEntries" :key="entry.route" :disabled="busy" @click="openNative(selected, entry.route)">{{ entry.label }}</el-button>
+                        <el-button :disabled="busy" @click="openNativeTasks(selected)">任务中心</el-button>
                     </div>
                 </div>
                 <div class="detail-actions">
@@ -439,6 +440,10 @@ const nativeEntries = [
 function openNative(node: FleetNode, route: string) {
     if (busy.value || node.state !== 'approved' || node.connectivity !== 'online') return;
     bus.emit('fleet:open-node', { name: node.name, route });
+}
+function openNativeTasks(node: FleetNode) {
+    if (busy.value || node.state !== 'approved' || node.connectivity !== 'online') return;
+    bus.emit('fleet:open-tasks', node.name);
 }
 function returnToCore() {
     if (busy.value) return;

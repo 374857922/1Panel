@@ -158,6 +158,8 @@ const isAppendOnly = ref(false);
 const path = ref();
 const containerID = ref('');
 const targetNode = ref('');
+let uploadSession = 0;
+let disposed = false;
 let uploadHelper = ref('');
 const dialogExistFileRef = ref();
 const abortController = ref<AbortController | null>(null);
@@ -210,6 +212,7 @@ const requestClose = async (done?: DrawerCloseDone) => {
     }
 };
 const closePage = () => {
+    uploadSession++;
     open.value = false;
     upLoading.value = false;
     uploadTotalCount.value = 0;
@@ -371,7 +374,9 @@ const handleSuccess: UploadProps['onSuccess'] = (res, file) => {
 };
 
 const submit = async () => {
-    if (uploadLocked.value) return;
+    if (uploadLocked.value || disposed || !open.value || !targetNode.value) return;
+    const session = uploadSession;
+    const node = targetNode.value;
     const files = containerID.value
         ? uploaderFiles.value.filter((file) => file.status !== 'success')
         : uploaderFiles.value.slice();
@@ -382,7 +387,8 @@ const submit = async () => {
     const fileNamesWithPath = Array.from(
         new Set(files.map((file) => `${path.value}/${file.raw.webkitRelativePath || file.name}`)),
     );
-    const existFiles = await batchCheckFiles(fileNamesWithPath);
+    const existFiles = await batchCheckFiles(fileNamesWithPath, node);
+    if (disposed || !open.value || session !== uploadSession || node !== targetNode.value) return;
     if (existFiles.data.length > 0) {
         const fileSizeMap = new Map(
             files.map((file) => [`${path.value}/${file.raw.webkitRelativePath || file.name}`, file.size]),
@@ -394,7 +400,10 @@ const submit = async () => {
         });
         dialogExistFileRef.value.acceptParams({
             paths: existFiles.data,
-            onConfirm: handleFileUpload,
+            onConfirm: (action: 'skip' | 'overwrite', skippedPaths?: string[]) => {
+                if (disposed || !open.value || session !== uploadSession || node !== targetNode.value) return;
+                handleFileUpload(action, skippedPaths);
+            },
         });
     } else {
         await uploadFile(files, false);
@@ -415,6 +424,7 @@ const handleFileUpload = (action: 'skip' | 'overwrite', skippedPaths: string[] =
 };
 
 const uploadFile = async (files: any[], overwrite: boolean) => {
+    if (disposed || !open.value || !targetNode.value || uploadLocked.value) return;
     if (files.length == 0) {
         clearFiles();
         return;
@@ -423,7 +433,7 @@ const uploadFile = async (files: any[], overwrite: boolean) => {
     upLoading.value = true;
     uploadTotalCount.value = files.length;
     const controller = new AbortController();
-    const uploadNode = containerID.value ? targetNode.value : currentNode.value;
+    const uploadNode = targetNode.value;
     const uploadContainerID = containerID.value;
     abortController.value = controller;
     let successCount = 0;
@@ -604,7 +614,8 @@ const getFilenameFromPath = (path: string) => {
 };
 
 const acceptParams = (props: UploadFileProps) => {
-    if (uploadLocked.value) return;
+    if (uploadLocked.value || disposed) return;
+    uploadSession++;
     containerID.value = props.containerID || '';
     targetNode.value = currentNode.value;
     path.value = props.path;
@@ -625,6 +636,8 @@ const beforeUnload = (event: BeforeUnloadEvent) => {
 };
 onMounted(() => window.addEventListener('beforeunload', beforeUnload));
 onBeforeUnmount(() => {
+    disposed = true;
+    uploadSession++;
     window.removeEventListener('beforeunload', beforeUnload);
     abortController.value?.abort();
     void cleanupActiveChunkUpload();

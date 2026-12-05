@@ -125,8 +125,9 @@ export const uploadFileData = (params: FormData, config: FileUploadRequestConfig
     return http.upload<File.File>('files/upload', params, config);
 };
 
-export const batchCheckFiles = (paths: string[]) => {
-    return http.post<File.ExistFileInfo[]>('files/batch/check', { paths: paths }, TimeoutEnum.T_5M);
+export const batchCheckFiles = (paths: string[], node?: string) => {
+    return http.post<File.ExistFileInfo[]>('files/batch/check', { paths: paths }, TimeoutEnum.T_5M,
+        node ? { CurrentNode: node } : undefined);
 };
 
 export const batchGetFileRemarks = (paths: string[]) => {

@@ -102,6 +102,12 @@ class RequestHttp {
                     return Promise.reject(data);
                 }
                 if (data.code == ResultEnum.NODE_UNBIND) {
+                    // Community Fleet never silently retargets an open remote
+                    // operation to the local server, even on an unbind error.
+                    if (!globalStore.isXpackOrEE && globalStore.isAdmin && globalStore.currentNode !== 'local') {
+                        if (!manualErrorMessage) MsgError(i18n.global.t('xpack.node.nodeUnbindHelper'));
+                        return Promise.reject(data);
+                    }
                     await changeToLocal();
                     window.location.reload();
                     return Promise.reject(data);

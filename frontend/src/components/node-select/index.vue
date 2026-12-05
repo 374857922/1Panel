@@ -2,6 +2,7 @@
     <el-select
         :model-value="modelValue"
         @update:model-value="handleChange"
+        @visible-change="visible => visible && search()"
         class="p-w-200"
         :placeholder="$t('setting.selectNode')"
     >
@@ -9,7 +10,7 @@
         <el-option
             v-for="item in nodes"
             :key="item.id"
-            :label="item.name === 'local' ? globalStore.getMasterAlias() : item.name"
+            :label="item.name === 'local' ? globalStore.getMasterAlias() : item.displayName || item.name"
             :value="item.name"
         ></el-option>
     </el-select>

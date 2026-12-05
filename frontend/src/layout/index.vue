@@ -66,6 +66,7 @@ import { openMenu } from '@/utils/router';
 import { loadMasterProductProFromDB, loadProductProFromDB } from '@/utils/xpack';
 import { useTheme } from '@/global/use-theme';
 import TaskList from '@/components/task-list/index.vue';
+import bus from '@/global/bus';
 import i18n from '@/lang';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 
@@ -90,10 +91,14 @@ useResize();
 
 const taskListRef = ref();
 const openTask = () => {
-    taskListRef.value.acceptParams();
+    taskListRef.value?.acceptParams();
     if (isMobile.value) {
         menuStore.setCollapse();
     }
+};
+const openFleetTasks = (node: string) => {
+    if (isXpackOrEE.value || !globalStore.isAdmin || typeof node !== 'string' || !node) return;
+    taskListRef.value?.acceptParams(node);
 };
 const menuStore = MenuStore();
 
@@ -184,11 +189,13 @@ const loadStatus = async () => {
     }
 };
 onBeforeUnmount(() => {
+    bus.off('fleet:open-tasks');
     clearInterval(cacheCleanupTimer);
     clearInterval(Number(timer));
     timer = null;
 });
 onMounted(() => {
+    bus.on('fleet:open-tasks', openFleetTasks);
     cacheCleanupTimer = setInterval(() => prunePanelCache(), 300000);
     if (openMenuTabs.value && !tabsStore.activeTabPath) {
         handleMenuClick('/');
