@@ -12,6 +12,12 @@ const hostRouter = {
     },
     children: [
         {
+            path: '/hosts/fleet',
+            name: 'FleetManagement',
+            component: () => import('@/views/host/fleet/index.vue'),
+            meta: { title: 'menu.fleet', icon: 'p-host', adminOnly: true },
+        },
+        {
             path: '/hosts/files',
             name: 'File',
             props: true,

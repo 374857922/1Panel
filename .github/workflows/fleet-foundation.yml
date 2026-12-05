@@ -9,6 +9,8 @@ on:
       - "core/init/migration/**"
       - "core/router/**"
       - "core/server/**"
+      - "frontend/src/**"
+      - "frontend/package*.json"
       - "core/cmd/fleet-ca/**"
       - "core/cmd/fleet-agent/**"
       - ".github/workflows/fleet-foundation.yml"
@@ -18,6 +20,8 @@ on:
       - "core/init/migration/**"
       - "core/router/**"
       - "core/server/**"
+      - "frontend/src/**"
+      - "frontend/package*.json"
       - "core/cmd/fleet-ca/**"
       - "core/cmd/fleet-agent/**"
       - ".github/workflows/fleet-foundation.yml"
@@ -71,3 +75,19 @@ jobs:
       - name: Test Core router authorization and compile migrations
         working-directory: core
         run: go test -run '^TestFleetAdminSessionBoundary$' ./router ./init/migration ./server
+
+  fleet-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Type check and build actual frontend
+        working-directory: frontend
+        run: npm run type-check && npm run build:pro

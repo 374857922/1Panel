@@ -464,6 +464,7 @@ const message = {
         },
     },
     menu: {
+        fleet: 'Fleet management',
         home: 'Overview',
         apps: 'App Store',
         website: 'Website | WebSites',

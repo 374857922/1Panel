@@ -118,6 +118,7 @@ func LoadMenus() string {
 		{ID: "123", Disabled: false, Title: "xpack.vm.vm", IsShow: true, Label: "VirtualMachine", Path: "/vm", Sort: 650},
 		{ID: "7", Disabled: false, Title: "menu.system", IsShow: true, Label: "System-Menu", Path: "/hosts/files", Sort: 700,
 			Children: []dto.ShowMenu{
+				{ID: "7901", Disabled: false, Title: "menu.fleet", IsShow: true, Label: "FleetManagement", Path: "/hosts/fleet", Sort: 90},
 				{ID: "71", Disabled: false, Title: "menu.files", IsShow: true, Label: "File", Path: "/hosts/files", Sort: 100},
 				{ID: "72", Disabled: false, Title: "menu.monitor", IsShow: true, Label: "Monitorx", Path: "/hosts/monitor/monitor", Sort: 200},
 				{ID: "74", Disabled: false, Title: "menu.firewall", IsShow: true, Label: "FirewallPort", Path: "/hosts/firewall/rules", Sort: 300},
@@ -220,6 +221,7 @@ func MenuSort() []dto.MenuLabelSort {
 		{Label: "Container-Menu", Sort: 600},
 		{Label: "VirtualMachine", Sort: 650},
 		{Label: "System-Menu", Sort: 700},
+		{Label: "FleetManagement", Sort: 90},
 		{Label: "File", Sort: 100},
 		{Label: "Monitorx", Sort: 200},
 		{Label: "FirewallPort", Sort: 300},

@@ -444,6 +444,7 @@ const message = {
         },
     },
     menu: {
+        fleet: '多节点管理',
         home: '概览',
         apps: '应用商店',
         website: '网站',

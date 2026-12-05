@@ -7,13 +7,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"sync/atomic"
 )
 
 func TestDockerTypedEngine(t *testing.T){
 	id:=strings.Repeat("a",64)
-	calls:=0
+	var calls atomic.Int32
 	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-		calls++
+		calls.Add(1)
 		switch{
 		case r.Method=="GET"&&r.URL.RequestURI()=="/containers/json?all=1":
 			fmt.Fprintf(w,`[{"Id":%q,"Names":["/demo"],"Image":"busybox","State":"running","Status":"Up","Labels":{"secret":"not returned"}}]`,id)
@@ -34,7 +35,7 @@ func TestDockerTypedEngine(t *testing.T){
 	for _,a:=range []ContainerAction{{ID:id,Action:"remove"},{ID:"../../exec",Action:"start"},{ID:"demo",Action:"restart"}}{
 		if err=d.Operate(context.Background(),a);err==nil{t.Fatal("unsafe action accepted")}
 	}
-	if calls!=2{t.Fatalf("unexpected calls: %d",calls)}
+	if calls.Load()!=2{t.Fatalf("unexpected calls: %d",calls.Load())}
 }
 type roundTripFunc func(*http.Request)(*http.Response,error)
 func(f roundTripFunc)RoundTrip(r *http.Request)(*http.Response,error){return f(r)}
