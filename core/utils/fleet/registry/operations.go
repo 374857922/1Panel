@@ -37,6 +37,10 @@ func(m *Management)BeginOperation(ctx context.Context,actor string,node Node,a f
 			Actor: actor,
 			Action: "docker."+a.Action+".started",
 			TargetID: node.ID,
+			ResourceType: "container",
+			ResourceID: a.ID,
+			OperationID: op.ID,
+			Outcome: "started",
 			CreatedAt: op.CreatedAt,
 		}).Error
 	})
@@ -58,6 +62,10 @@ func(m *Management)FinishOperation(ctx context.Context,id,state string)error{
 			Actor: op.Actor,
 			Action: "docker."+op.Action+"."+state,
 			TargetID: op.NodeID,
+			ResourceType: "container",
+			ResourceID: op.ContainerID,
+			OperationID: op.ID,
+			Outcome: state,
 			CreatedAt: now,
 		}).Error
 	})
