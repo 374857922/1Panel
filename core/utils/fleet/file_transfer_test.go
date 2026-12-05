@@ -3,10 +3,12 @@ package fleet
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -14,35 +16,43 @@ import (
 type fileTransferRoundTripper func(*http.Request)(*http.Response,error)
 func(f fileTransferRoundTripper)RoundTrip(r *http.Request)(*http.Response,error){return f(r)}
 
-func TestRemoteFileCopyStreamsAndVerifiesChecksum(t *testing.T){
+func TestRemoteFileCopyResumableChunksAndChecksum(t *testing.T){
 	srcEndpoint,err:=ParseAgentEndpoint("https://10.0.0.2:9443");if err!=nil{t.Fatal(err)}
 	dstEndpoint,err:=ParseAgentEndpoint("https://10.0.0.3:9443");if err!=nil{t.Fatal(err)}
-	payload:=bytes.Repeat([]byte("fleet-file-copy\x00"),32768)
-	stored:=[]byte(nil)
+	payload:=bytes.Repeat([]byte("fleet-file-copy\x00"),int(fleetFileChunkSize/16)+23)
+	stored:=make([]byte,len(payload));var uploadCalls int
 	src:=&http.Client{Transport:fileTransferRoundTripper(func(r *http.Request)(*http.Response,error){
 		if r.Method!=http.MethodGet||r.URL.Path!="/api/v2/files/download"||r.URL.Query().Get("path")!="/opt/archive.tar.zst"||r.Header.Get("X-Panel-User")!="admin"{t.Fatalf("bad source request %s %s",r.Method,r.URL)}
-		return &http.Response{StatusCode:200,Header:make(http.Header),Body:io.NopCloser(bytes.NewReader(payload)),ContentLength:int64(len(payload))},nil
+		h:=make(http.Header);h.Set("Last-Modified","Sat, 05 Dec 2026 00:00:00 GMT")
+		if raw:=r.Header.Get("Range");raw!=""{
+			var start,end int64;if _,e:=fmt.Sscanf(raw,"bytes=%d-%d",&start,&end);e!=nil{t.Fatal(e)}
+			h.Set("Content-Range",fmt.Sprintf("bytes %d-%d/%d",start,end,len(payload)));h.Set("Last-Modified","Sat, 05 Dec 2026 00:00:00 GMT")
+			return &http.Response{StatusCode:206,Header:h,Body:io.NopCloser(bytes.NewReader(payload[start:end+1])),ContentLength:end-start+1},nil
+		}
+		return &http.Response{StatusCode:200,Header:h,Body:io.NopCloser(bytes.NewReader(payload)),ContentLength:int64(len(payload))},nil
 	})}
 	dst:=&http.Client{Transport:fileTransferRoundTripper(func(r *http.Request)(*http.Response,error){
 		if r.Header.Get("X-Panel-User")!="admin"{t.Fatal("missing audit actor")}
-		if r.Method==http.MethodPost&&r.URL.Path=="/api/v2/files/upload"{
-			_,params,err:=mime.ParseMediaType(r.Header.Get("Content-Type"));if err!=nil{t.Fatal(err)}
-			mr:=multipart.NewReader(r.Body,params["boundary"])
-			for{part,e:=mr.NextPart();if e==io.EOF{break};if e!=nil{t.Fatal(e)}
-				switch part.FormName(){case "path":b,_:=io.ReadAll(part);if string(b)!="/var/backups"{t.Fatalf("destination path %s",b)}
-				case "overwrite":b,_:=io.ReadAll(part);if string(b)!="false"{t.Fatalf("overwrite=%s",b)}
-				case "file":if part.FileName()!="archive.tar.zst"{t.Fatalf("filename=%s",part.FileName())};stored,_=io.ReadAll(part)
-				}
-			}
-			return &http.Response{StatusCode:200,Header:make(http.Header),Body:io.NopCloser(strings.NewReader(`{"code":200}`))},nil
+		if r.Method==http.MethodPost&&r.URL.Path=="/api/v2/files/chunkupload"{
+			uploadCalls++
+			_,params,e:=mime.ParseMediaType(r.Header.Get("Content-Type"));if e!=nil{t.Fatal(e)}
+			mr:=multipart.NewReader(r.Body,params["boundary"]);fields:=map[string]string{};var chunk []byte
+			for{part,e:=mr.NextPart();if e==io.EOF{break};if e!=nil{t.Fatal(e)};b,_:=io.ReadAll(part);if part.FormName()=="chunk"{chunk=b}else{fields[part.FormName()]=string(b)}}
+			if fields["filename"]!="archive.tar.zst"||fields["path"]!="/var/backups"||fields["overwrite"]!="false"||fields["fileSize"]!=strconv.Itoa(len(payload)){t.Fatalf("fields=%+v",fields)}
+			offset,_:=strconv.Atoi(fields["offset"]);copy(stored[offset:],chunk)
+			// Simulate a lost response after the first chunk was accepted. Retrying
+			// the same offset must be idempotent.
+			if uploadCalls==1{return nil,fmt.Errorf("simulated response loss")}
+			return &http.Response{StatusCode:200,Header:make(http.Header),Body:io.NopCloser(strings.NewReader(`{"code":200,"data":true}`))},nil
 		}
 		if r.Method==http.MethodGet&&r.URL.Path=="/api/v2/files/download"&&r.URL.Query().Get("path")=="/var/backups/archive.tar.zst"{
 			return &http.Response{StatusCode:200,Header:make(http.Header),Body:io.NopCloser(bytes.NewReader(stored)),ContentLength:int64(len(stored))},nil
 		}
+		if r.Method==http.MethodPost&&r.URL.Path=="/api/v2/files/chunkupload/stop"{return &http.Response{StatusCode:200,Header:make(http.Header),Body:io.NopCloser(strings.NewReader(`{"code":200}`))},nil}
 		t.Fatalf("unexpected destination request %s %s",r.Method,r.URL)
 		return nil,nil
 	})}
 	got,err:=RemoteFileCopy(context.Background(),src,srcEndpoint,dst,dstEndpoint,"admin","/opt/archive.tar.zst","/var/backups",false)
 	if err!=nil{t.Fatal(err)}
-	if !bytes.Equal(stored,payload)||got.Size!=int64(len(payload))||got.FileName!="archive.tar.zst"||len(got.SHA256)!=64{t.Fatalf("copy result %+v",got)}
+	if !bytes.Equal(stored,payload)||got.Size!=int64(len(payload))||got.FileName!="archive.tar.zst"||len(got.SHA256)!=64||uploadCalls<2{t.Fatalf("copy result %+v calls=%d",got,uploadCalls)}
 }

@@ -435,6 +435,7 @@
                 <el-form-item label="操作类型">
                     <el-select v-model="nativeBatchAction" style="width: 100%">
                         <el-option label="Compose 创建" value="compose.create" />
+                        <el-option label="Compose 创建并启动（两阶段）" value="compose.deploy" />
                         <el-option label="Compose 启停/重启" value="compose.operate" />
                         <el-option label="Compose 更新" value="compose.update" />
                         <el-option label="应用安装" value="app.install" />
@@ -444,7 +445,7 @@
                     </el-select>
                 </el-form-item>
                 <el-form-item label="原生 API 参数">
-                    <el-input v-model="nativeBatchBody" type="textarea" :rows="10" placeholder="粘贴对应 1Panel 原生 API 的 JSON 请求体；本次将对所选节点使用相同参数" />
+                    <el-input v-model="nativeBatchBody" type="textarea" :rows="10" :placeholder="nativeBatchAction === 'compose.deploy' ? '填写 { create: 原生 ComposeCreate 请求体, operate: 原生 ComposeOperation 请求体 }' : '粘贴对应 1Panel 原生 API 的 JSON 请求体；本次将对所选节点使用相同参数'" />
                 </el-form-item>
                 <el-form-item label="预检查">
                     <el-switch v-model="nativeBatchDryRun" active-text="仅预检查，不执行" />

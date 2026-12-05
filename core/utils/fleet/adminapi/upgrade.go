@@ -36,10 +36,11 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 	if err=tmp.Sync();err!=nil{tmp.Close();fail(c,500,"FLEET_UPDATE_STAGING_FAILED");return}
 	if err=tmp.Close();err!=nil{fail(c,500,"FLEET_UPDATE_STAGING_FAILED");return}
 	digest:=hex.EncodeToString(hash.Sum(nil))
-	if !fleet.VerifyUpdateSignature(pub,version,digest,signature){fail(c,403,"FLEET_UPDATE_SIGNATURE_INVALID");return}
+	artifactArch,err:=fleet.AgentArtifactArchitecture(tmpName);if err!=nil{fail(c,400,"FLEET_UPDATE_ARTIFACT_INVALID");return}
+	if !fleet.VerifyUpdateSignatureForPlatform(pub,version,digest,signature,"linux",artifactArch){fail(c,403,"FLEET_UPDATE_SIGNATURE_INVALID");return}
 	seen:=map[string]bool{};nodes:=make([]registry.Node,len(targets))
-	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,_,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE");return};nodes[i]=n}
-	if dryRun{ok(c,gin.H{"state":"ready","version":version,"sha256":digest,"targets":targets});return}
+	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,h,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil||h.Health==nil||h.Health.Arch!=artifactArch{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE_OR_ARCH_MISMATCH");return};nodes[i]=n}
+	if dryRun{ok(c,gin.H{"state":"ready","version":version,"architecture":artifactArch,"sha256":digest,"targets":targets});return}
 	results:=make([]batchActionResult,len(nodes))
 	for i, n := range nodes {
 		results[i] = batchActionResult{NodeID: n.ID, State: "not_attempted", Code: "ROLLING_UPGRADE_STOPPED"}
@@ -47,7 +48,7 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 	for i,n:=range nodes{
 		res:=batchActionResult{NodeID:n.ID,State:"not_attempted"}
 		op,e:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),n,"agent","upgrade","")
-		if e!=nil{res.Code="OPERATION_NOT_RECORDED";results[i]=res;break}
+		if e!=nil{res.Code="OPERATION_NOT_RECORDED";results[i]=res;for j:=i+1;j<len(results);j++{results[j]=batchActionResult{NodeID:nodes[j].ID,State:"not_attempted",Code:"ROLLING_UPGRADE_STOPPED"}};break}
 		res.OperationID=op.ID
 		client,endpoint,e:=a.clientForNode(c.Request.Context(),n)
 		if e!=nil{res.State="unknown";res.Code="FLEET_CLIENT_UNAVAILABLE";finishOperation(a.Store,c,op.ID,"unknown");results[i]=res;break}
@@ -59,20 +60,27 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 			if reqErr!=nil{e=reqErr}else{
 				req.ContentLength=size;req.Header.Set("Content-Type","application/octet-stream");req.Header.Set("X-Fleet-Update-Version",version);req.Header.Set("X-Fleet-Update-SHA256",digest);req.Header.Set("X-Fleet-Update-Signature",signature);req.Header.Set("User-Agent","1Panel-Fleet-Upgrader/1")
 				resp,callErr:=client.Do(req);e=callErr
-				if resp!=nil{raw,_:=io.ReadAll(io.LimitReader(resp.Body,4097));resp.Body.Close();if resp.StatusCode>=400&&resp.StatusCode<500{e=errors.New("Agent rejected signed update")};if resp.StatusCode==200{var envelope struct{Code int `json:"code"`};if json.Unmarshal(raw,&envelope)!=nil||envelope.Code!=200{e=errors.New("Agent update response invalid")}}}
+				if resp!=nil{raw,_:=io.ReadAll(io.LimitReader(resp.Body,4097));resp.Body.Close();if resp.StatusCode>=400&&resp.StatusCode<500{e=agentHTTPError{status:resp.StatusCode}};if resp.StatusCode==200{var envelope struct{Code int `json:"code"`};if json.Unmarshal(raw,&envelope)!=nil||envelope.Code!=200{e=errors.New("Agent update response invalid")}}}
 			}
 			_ = artifact.Close()
 		}
-		// The Agent may restart before its HTTP response reaches Core.
-		// Confirm the running version using the same authorization lifetime.
-		e=waitForAgentVersion(upgradeCtx,client.Client,endpoint,n.ID,version)
-		cancel();stop();client.CloseIdleConnections()
-		state:="confirmed";if e!=nil{state="unknown";res.Code="AGENT_VERSION_NOT_CONFIRMED"};res.State=state
+		rejected:=false
+		if respStatus,ok:=resStatusFromError(e);ok&&respStatus>=400&&respStatus<500{rejected=true}
+		// The Agent may restart before its HTTP response reaches Core. For
+		// transport errors or 5xx, verify the version rather than guessing.
+		state:="unknown"
+		if rejected{state="rejected";res.Code="AGENT_REJECTED_SIGNED_UPDATE"}else if waitErr:=waitForAgentVersion(upgradeCtx,client.Client,endpoint,n.ID,version);waitErr==nil{state="confirmed"}else{res.Code="AGENT_VERSION_NOT_CONFIRMED"}
+		cancel();stop();client.CloseIdleConnections();res.State=state
 		finishOperation(a.Store,c,op.ID,state);results[i]=res
 		if state!="confirmed"{break}
 	}
 	ok(c,results)
 }
+
+type agentHTTPError struct{status int}
+func(e agentHTTPError)Error()string{return "Agent rejected signed update"}
+func(e agentHTTPError)StatusCode()int{return e.status}
+func resStatusFromError(err error)(int,bool){var v agentHTTPError;if errors.As(err,&v){return v.status,true};return 0,false}
 
 func waitForAgentVersion(ctx context.Context,client *http.Client,endpoint fleet.AgentEndpoint,nodeID,version string)error{
 	ticker:=time.NewTicker(3*time.Second);defer ticker.Stop()

@@ -32,6 +32,7 @@ func TestSignedAgentUpdateAtomicAndRejectsTampering(t *testing.T){
 	w:=httptest.NewRecorder();h.ServeHTTP(w,req)
 	if w.Code!=200{t.Fatalf("valid update status %d: %s",w.Code,w.Body.String())}
 	after,err:=os.ReadFile(target);if err!=nil||!bytes.Equal(after,artifact){t.Fatal("atomic replacement did not install signed artifact")}
+	previous,err:=os.ReadFile(target+".previous");if err!=nil||string(previous)!="old-binary"{t.Fatal("previous executable was not retained for rollback")}
 	select{case <-restarted:case <-time.After(3*time.Second):t.Fatal("service restart callback not scheduled")}
 }
 func TestUpdateManifestBindsPlatformAndVersion(t *testing.T){
@@ -41,4 +42,12 @@ func TestUpdateManifestBindsPlatformAndVersion(t *testing.T){
 	if !VerifyUpdateSignature(pub,version,digest,sig){t.Fatal("valid signature rejected")}
 	if VerifyUpdateSignature(pub,version+"-other",digest,sig){t.Fatal("version substitution accepted")}
 	if VerifyUpdateSignature(pub,version,digest+"00",sig){t.Fatal("digest substitution accepted")}
+}
+ 
+func TestUpdateSignatureBindsTargetArchitecture(t *testing.T){
+	pub,priv,err:=ed25519.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
+	digest:=hex.EncodeToString(make([]byte,32));version:="abcdef0123456789"
+	sig:=base64.StdEncoding.EncodeToString(ed25519.Sign(priv,UpdateManifestForPlatform(version,digest,"linux","arm64")))
+	if !VerifyUpdateSignatureForPlatform(pub,version,digest,sig,"linux","arm64"){t.Fatal("valid arm64 signature rejected by cross-arch Core")}
+	if VerifyUpdateSignatureForPlatform(pub,version,digest,sig,"linux","amd64"){t.Fatal("arm64 artifact signature accepted for amd64")}
 }

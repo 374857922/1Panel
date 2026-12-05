@@ -226,7 +226,7 @@ export interface FleetContainerInventory {
     containers: FleetInventoryContainer[];
     nextAfter?: string;
 }
-export type FleetNativeAction = 'compose.create' | 'compose.operate' | 'compose.update' | 'app.install' | 'app.operate' | 'backup.create' | 'backup.restore';
+export type FleetNativeAction = 'compose.create' | 'compose.deploy' | 'compose.operate' | 'compose.update' | 'app.install' | 'app.operate' | 'backup.create' | 'backup.restore';
 export const fleetMetrics = (id: string, limit = 500) =>
     http.get<FleetMetricSample[]>(nodePath(id) + '/metrics', { limit }, cfg);
 export const fleetContainerInventory = (after = '', limit = 50) =>

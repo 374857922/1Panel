@@ -93,6 +93,7 @@ type nativeSpec struct {resource,action,method,path string;timeout time.Duration
 func nativeActionSpec(action string)(nativeSpec,bool){
 	switch action{
 	case "compose.create":return nativeSpec{"compose","create",http.MethodPost,"/api/v2/containers/compose",10*time.Minute},true
+	case "compose.deploy":return nativeSpec{"compose","deploy",http.MethodPost,"/__compose_deploy",20*time.Minute},true
 	case "compose.operate":return nativeSpec{"compose","operate",http.MethodPost,"/api/v2/containers/compose/operate",10*time.Minute},true
 	case "compose.update":return nativeSpec{"compose","update",http.MethodPost,"/api/v2/containers/compose/update",20*time.Minute},true
 	case "app.install":return nativeSpec{"app","install",http.MethodPost,"/api/v2/apps/install",20*time.Minute},true
@@ -107,7 +108,14 @@ func(a API)batchNative(c *gin.Context){
 	spec,valid:=nativeActionSpec(req.Action)
 	if !valid||len(req.Targets)==0||len(req.Targets)>registry.MaxBatchNodes||req.Action=="backup.restore"&&!req.Confirm&&!req.DryRun{fail(c,400,"FLEET_INVALID_INPUT");return}
 	seen:=map[string]bool{}
-	for _,t:=range req.Targets{if seen[t.NodeID]||len(t.Body)==0||len(t.Body)>96<<10||!json.Valid(t.Body)||t.Body[0]!='{'{fail(c,400,"FLEET_INVALID_INPUT");return};seen[t.NodeID]=true}
+	for _,t:=range req.Targets{
+		if seen[t.NodeID]||len(t.Body)==0||len(t.Body)>96<<10||!json.Valid(t.Body)||t.Body[0]!='{'{fail(c,400,"FLEET_INVALID_INPUT");return}
+		if req.Action=="compose.deploy"{
+			var payload struct{Create json.RawMessage `json:"create"`;Operate json.RawMessage `json:"operate"`}
+			if json.Unmarshal(t.Body,&payload)!=nil||len(payload.Create)==0||len(payload.Operate)==0||len(payload.Create)>48<<10||len(payload.Operate)>48<<10||!json.Valid(payload.Create)||!json.Valid(payload.Operate)||payload.Create[0]!='{'||payload.Operate[0]!='{'{fail(c,400,"FLEET_INVALID_INPUT");return}
+		}
+		seen[t.NodeID]=true
+	}
 	out:=make([]batchActionResult,len(req.Targets));var wg sync.WaitGroup;sem:=make(chan struct{},4)
 	for i,target:=range req.Targets{wg.Add(1);go func(i int,t nativeBatchTarget){defer wg.Done();res:=batchActionResult{NodeID:t.NodeID,State:"rejected"}
 		n,_,err:=a.eligibleNode(c.Request.Context(),t.NodeID,"panel-proxy");if err!=nil{res.Code="NODE_OR_PANEL_PROXY_UNAVAILABLE";out[i]=res;return}
@@ -116,10 +124,32 @@ func(a API)batchNative(c *gin.Context){
 		client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{res.Code="FLEET_CLIENT_UNAVAILABLE";out[i]=res;return};defer client.CloseIdleConnections()
 		op,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),n,spec.resource,spec.action,"");if err!=nil{res.Code="OPERATION_NOT_RECORDED";out[i]=res;return};res.OperationID=op.ID
 		watch,stop:=client.watch(c.Request.Context());defer stop()
-		ctx,cancel:=context.WithTimeout(watch,spec.timeout);status,body,callErr:=fleet.RemotePanelRequest(ctx,client.Client,endpoint,actor(c),spec.method,spec.path,t.Body);cancel()
+		ctx,cancel:=context.WithTimeout(watch,spec.timeout)
 		state:="unknown"
-		if callErr==nil&&status>=200&&status<300{var envelope struct{Code int `json:"code"`};if json.Unmarshal(body,&envelope)==nil&&envelope.Code==200{state="confirmed"}else{state="rejected";res.Code="AGENT_API_REJECTED"}}else if callErr==nil&&status>=400&&status<500{state="rejected";res.Code="AGENT_HTTP_REJECTED"}else{res.Code="OPERATION_UNCONFIRMED"}
+		if req.Action=="compose.deploy"{
+			var payload struct{Create json.RawMessage `json:"create"`;Operate json.RawMessage `json:"operate"`};_ = json.Unmarshal(t.Body,&payload)
+			status,body,callErr:=fleet.RemotePanelRequest(ctx,client.Client,endpoint,actor(c),http.MethodPost,"/api/v2/containers/compose",payload.Create)
+			firstState,firstCode:=nativeResponseState(status,body,callErr)
+			if firstState=="confirmed"{
+				status,body,callErr=fleet.RemotePanelRequest(ctx,client.Client,endpoint,actor(c),http.MethodPost,"/api/v2/containers/compose/operate",payload.Operate)
+				state,res.Code=nativeResponseState(status,body,callErr)
+				if state!="confirmed"&&res.Code==""{res.Code="COMPOSE_CREATED_BUT_START_UNCONFIRMED"}
+			}else{state=firstState;res.Code=firstCode}
+		}else{
+			status,body,callErr:=fleet.RemotePanelRequest(ctx,client.Client,endpoint,actor(c),spec.method,spec.path,t.Body)
+			state,res.Code=nativeResponseState(status,body,callErr)
+		}
+		cancel()
 		finish,cancelFinish:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second);_ = a.Store.FinishOperation(finish,op.ID,state);cancelFinish();res.State=state;out[i]=res
 	}(i,target)}
 	wg.Wait();ok(c,out)
+}
+
+func nativeResponseState(status int,body []byte,callErr error)(string,string){
+	if callErr!=nil{return "unknown","OPERATION_UNCONFIRMED"}
+	if status>=400&&status<500{return "rejected","AGENT_HTTP_REJECTED"}
+	if status<200||status>=300{return "unknown","OPERATION_UNCONFIRMED"}
+	var envelope struct{Code int `json:"code"`}
+	if json.Unmarshal(body,&envelope)==nil&&envelope.Code==200{return "confirmed",""}
+	return "rejected","AGENT_API_REJECTED"
 }
