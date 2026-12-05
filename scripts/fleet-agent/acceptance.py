@@ -9,6 +9,7 @@ import json
 import os
 import ssl
 import sys
+import datetime
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +26,11 @@ def main():
     parser.add_argument("--nodes", nargs="+", required=True, help="At least two canonical registered node names")
     parser.add_argument("--ca", help="Optional trusted TLS CA PEM")
     parser.add_argument("--timeout", type=int, default=30)
+    parser.add_argument("--require-mixed-arch", action="store_true", help="Require live amd64 AND arm64 nodes")
+    parser.add_argument("--require-distinct-distros", action="store_true", help="Require at least two observed distro IDs")
+    parser.add_argument("--image", action="append", default=[], help="Optional cached image to inspect on each node; does not pull")
+    parser.add_argument("--report", help="Write a new JSON evidence file (exclusive creation; no credentials)")
+    parser.add_argument("--require-environment", action="store_true", help="Require the new environment inventory fields")
     args = parser.parse_args()
     url = urllib.parse.urlsplit(args.core)
     if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("", "/"):
@@ -38,7 +44,12 @@ def main():
     context = ssl.create_default_context(cafile=args.ca)
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), NoRedirect())
     origin = args.core.rstrip("/")
+    if not 1 <= args.timeout <= 180 or len(args.image) > 32 or len(set(args.image)) != len(args.image):
+        parser.error("invalid timeout or image list")
     failures = []
+    evidence = []
+    platforms = []
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
     node_ids = {}
 
@@ -66,11 +77,13 @@ def main():
         try:
             result = fn()
             print("PASS", label, flush=True)
+            evidence.append({"check": label, "state": "pass"})
             return result
         except (OSError, ValueError, TypeError, KeyError) as exc:
             # Avoid dumping response bodies, which may contain private config.
             print("FAIL", label, type(exc).__name__, flush=True)
             failures.append(label)
+            evidence.append({"check": label, "state": "fail", "errorType": type(exc).__name__})
             return None
 
     found = {}
@@ -128,7 +141,19 @@ def main():
                 raise ValueError("native proxy unavailable")
             return result
 
-        check(name + " health identity", health)
+        observation = check(name + " health identity", health)
+        if observation:
+            h = observation["health"]
+            platforms.append({"name": name, "arch": h.get("arch"), "os": h.get("os"),
+                              "distribution": h.get("distribution"), "distributionVersion": h.get("distributionVersion"),
+                              "fleetVersion": h.get("version")})
+            if args.require_environment:
+                def environment():
+                    env = h.get("environment")
+                    if not isinstance(env, dict) or not env.get("systemd") or not env.get("nativeAgentSocket"):
+                        raise ValueError("required environment metadata missing")
+                    return True
+                check(name + " environment inventory", environment)
         check(name + " settings", lambda: request("/settings/search", name, {}))
         check(name + " dashboard", lambda: request("/dashboard/base/os", name))
         check(name + " Docker list", lambda: request("/containers/status", name))
@@ -140,6 +165,35 @@ def main():
         check(name + " process snapshot", lambda: request("/process/snapshot", name, {"type": "ps", "pid": 1}))
         check(name + " network snapshot", lambda: request("/process/snapshot", name, {"type": "net", "port": 65535}))
         check(name + " SSH snapshot", lambda: request("/process/snapshot", name, {"type": "ssh", "loginUser": ""}))
+        if args.image:
+            def image_platform():
+                report = request("/core/fleet/batch/docker/platform", payload={"targets": [node_id], "images": args.image})
+                if not isinstance(report, list) or len(report) != 1 or report[0].get("nodeId") != node_id or report[0].get("state") != "checked":
+                    raise ValueError("image platform inventory unavailable")
+                images = report[0].get("report", {}).get("images", [])
+                if [item.get("image") for item in images] != args.image:
+                    raise ValueError("image inventory mismatch")
+                if any(item.get("state") not in ("match", "not_local", "mismatch", "variant_unverified", "unknown") for item in images):
+                    raise ValueError("invalid image state")
+                # This verifies the read-only API, not the deployability of any image.
+                return True
+            check(name + " local image platform inventory", image_platform)
+    if args.require_mixed_arch and not {"amd64", "arm64"} <= {p["arch"] for p in platforms if p["os"] == "linux"}:
+        failures.append("mixed Linux architectures not observed")
+    if args.require_distinct_distros and len({p["distribution"] for p in platforms if p["distribution"]}) < 2:
+        failures.append("distinct Linux distributions not observed")
+    if args.report:
+        # Never include response payloads, credentials, socket paths or IPs.
+        report = {"startedAt": started, "finishedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                  "result": "fail" if failures else "pass", "platforms": platforms,
+                  "checks": evidence, "failures": failures}
+        try:
+            fd = os.open(args.report, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as output:
+                json.dump(report, output, ensure_ascii=False, indent=2)
+                output.write("\n")
+        except OSError:
+            failures.append("unable to create new report file")
     print("RESULT", "FAIL" if failures else "PASS", "checks_failed=" + str(len(failures)))
     return 1 if failures else 0
 

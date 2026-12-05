@@ -143,3 +143,6 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Local opt-in fixed-package dependency installer (APT/DNF/YUM/Zypper); no repository changes, no automatic Docker/firewall/SELinux mutation.
 
 - [x] Multi-node local Docker image platform inspection (read-only, engine OS/CPU, ARM variant, missing-cache vs mismatch). No registry pulls or arbitrary remote URLs. Registry manifest support and deployment-time enforcement remain pending.
+
+- [x] Live signed Fleet upgrade preflight, process-wide rolling batch exclusion, native version and capability verification after restart, already-current no-op. Native Core/Agent upgrade transaction and migration rollback still pending.
+- [x] Mixed real-host acceptance runner with required architectures/distros, optional environment and cached-image probes, sanitized JSON evidence; local SELinux label diagnostics without disabling enforcement. Actual lab run and provider-specific firewall/SELinux policy work pending.

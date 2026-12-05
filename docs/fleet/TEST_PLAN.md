@@ -73,3 +73,15 @@ After deploying Core and at least two distinct Linux 1Panel Agents, run
 in a private operator shell with FLEET_TEST_COOKIE and FLEET_TEST_CSRF set to the current administrator session cookie header and CSRF token. Do not commit or paste the values into logs. System-trusted HTTPS can omit --ca.
 
 The runner verifies the two registered node identities, health and original native routes for settings, dashboard, containers, Compose, apps, file existence, task list and backup options. It does not run mutations or prove correct physical-host routing beyond registered identity; separately compare output against each host and execute disposable Compose/file/backup/restore/upgrade scenarios on dedicated test nodes. CI checks runner syntax only; real execution requires actual installed hosts and administrator credentials.
+
+## Mixed-architecture real-host evidence
+
+Use at least two isolated Linux VMs or existing non-production hosts: one AMD64 and one ARM64, with different distro IDs. Install genuine matching Core/native Agent/Fleet builds using verified artifacts and keep an out-of-band console. Do not use CI compile fixtures. Set the short-lived interactive administrator cookie and CSRF token privately in the shell; never commit them or include them in report files.
+
+```sh
+python3 scripts/fleet-agent/acceptance.py --core https://panel.internal:9443 \\
+  --nodes edge-amd64 edge-arm64 --require-mixed-arch --require-distinct-distros \\
+  --require-environment --image busybox:1.37 --report ./fleet-evidence.json
+````
+
+The report captures only platform fields, check names and pass/fail; no response bodies or credentials. This is read-only API acceptance, not a fault-injection test. On disposable VMs separately verify install/activation after reboot, SELinux enforcing (inspect relevant AVCs locally), UFW/firewalld/nftables/iptables inventory, guarded network change and timeout rollback with an independent console, Docker image platform mismatch, backup and recovery to a disposable target, and signed Fleet upgrade with native-version continuity. Do not enable remote firewall mutation until per-provider rollback and fault injection pass. Test native Core/Agent migration on copied databases before a production upgrade.
