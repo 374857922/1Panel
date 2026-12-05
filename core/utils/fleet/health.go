@@ -80,6 +80,6 @@ func ProbeHealth(ctx context.Context,client *http.Client,endpoint AgentEndpoint,
 	if result.Resources!=nil&&!result.Resources.Valid(){return Health{},bad}
 	if len(result.Capabilities)>8{return Health{},bad}
 	seen:=make(map[string]bool,len(result.Capabilities))
-	for _,capability:=range result.Capabilities{if (capability!="docker"&&capability!="panel-proxy")||seen[capability]{return Health{},bad};seen[capability]=true}
+	for _,capability:=range result.Capabilities{if (capability!="docker"&&capability!="panel-proxy"&&capability!="terminal-proxy")||seen[capability]{return Health{},bad};seen[capability]=true}
 	return result,nil
 }

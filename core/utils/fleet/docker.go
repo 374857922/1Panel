@@ -82,7 +82,7 @@ func AgentHandler(p Pairing,check PeerAuthorizer,backend DockerBackend)http.Hand
 func AgentHandlerWithPanelProxy(p Pairing,check PeerAuthorizer,backend DockerBackend,panelProxy http.Handler)http.Handler{
 	capabilities:=make([]string,0,2)
 	if backend!=nil{capabilities=append(capabilities,"docker")}
-	if panelProxy!=nil{capabilities=append(capabilities,"panel-proxy")}
+	if panelProxy!=nil{capabilities=append(capabilities,"panel-proxy","terminal-proxy")}
 	health:=HealthHandlerWithCapabilities(p,check,capabilities)
 	var panel http.Handler
 	if panelProxy!=nil{panel=GuardAgentRequests(panelProxy,[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)}

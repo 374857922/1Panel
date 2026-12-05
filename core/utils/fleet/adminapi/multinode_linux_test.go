@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -83,6 +85,15 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		panel:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			if r.Header.Get("Cookie")!=""||r.Header.Get("Authorization")!=""||r.Header.Get("X-CSRF-Token")!=""{http.Error(w,"credential header leaked",400);return}
 			if r.Header.Get("X-Panel-User")!="admin"{http.Error(w,"audit identity missing",400);return}
+			if fleet.TerminalRoute(r.Method,r.URL){
+				if r.Header.Get("X-Panel-User-ID")!="admin-id"||r.Header.Get("X-Panel-Auth-Session-ID")!=strings.Repeat("a",64)||r.URL.Query().Get("operateNode")!=""{http.Error(w,"terminal identity or routing",400);return}
+				if !websocket.IsWebSocketUpgrade(r){w.WriteHeader(200);return}
+				upgrader:=websocket.Upgrader{}
+				conn,err:=upgrader.Upgrade(w,r,nil);if err!=nil{return};defer conn.Close()
+				kind,msg,err:=conn.ReadMessage();if err!=nil{return}
+				_ = conn.WriteMessage(kind,append([]byte(name+":"),msg...))
+				return
+			}
 			if r.Header.Get("X-Forwarded-Host")!="panel.example"||r.Header.Get("X-Forwarded-Proto")!="http"||r.Header.Get("X-Forwarded-For")!="192.0.2.10"{http.Error(w,"forwarding metadata missing or incorrect",400);return}
 			if r.URL.Query().Get("operateNode")!=""{http.Error(w,"routing query leaked",400);return}
 			// A disk-backed stand-in for native file handlers. Two nodes use
@@ -213,6 +224,47 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		if w.Code!=206||!bytes.Equal(w.Body.Bytes(),payloads[n.ID][7:64])||!strings.HasPrefix(w.Header().Get("Content-Range"),"bytes 7-63/"){
 			t.Fatalf("range download failed: %s %d %s",n.Name,w.Code,w.Header().Get("Content-Range"))
 		}
+	}
+
+	// Browser -> Core -> mTLS Fleet Agent -> native Unix socket WebSocket.
+	// A synthetic echo handler verifies routing and the native handshake,
+	// never starts a shell or runs a command in CI.
+	for _,n:=range nodes{
+		endpoint,e:=fleet.ParseAgentEndpoint(n.Endpoint);if e!=nil{t.Fatal(e)}
+		k:=keys[n.ID]
+		client,e:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),k.cert,k.key,cp,n.ID,endpoint,m.AuthorizeAgentPeer);if e!=nil{t.Fatal(e)}
+		gateway:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+			r.Header.Set("X-Panel-User","admin")
+			r.Header.Set("X-Panel-User-ID","admin-id")
+			r.Header.Set("X-Panel-Auth-Session-ID",strings.Repeat("a",64))
+			r.Header.Set("X-Panel-Auth-Lease-Until",strconv.FormatInt(time.Now().Add(90*time.Second).UnixMilli(),10))
+			fleet.ProxyTerminalRequest(w,r,client,endpoint)
+		}))
+		dialer:=websocket.Dialer{TLSClientConfig:gateway.Client().Transport.(*http.Transport).TLSClientConfig.Clone(),HandshakeTimeout:5*time.Second}
+		base:="wss"+strings.TrimPrefix(gateway.URL,"https")
+		for _,path:=range []string{"/api/v2/hosts/terminal/local","/api/v2/hosts/terminal/container"}{
+			h:=http.Header{"Origin":[]string{gateway.URL},"Cookie":[]string{"session=secret"},"Authorization":[]string{"secret"}}
+			conn,resp,e:=dialer.Dial(base+path+"?operateNode=ignored",h)
+			if e!=nil{if resp!=nil{resp.Body.Close();t.Fatalf("terminal %s %s: %d %v",n.Name,path,resp.StatusCode,e)};t.Fatal(e)}
+			_ = conn.SetReadDeadline(time.Now().Add(5*time.Second))
+			if e=conn.WriteMessage(websocket.TextMessage,[]byte("probe"));e!=nil{conn.Close();t.Fatal(e)}
+			_,got,e:=conn.ReadMessage();conn.Close()
+			if e!=nil||string(got)!=n.Name+":probe"{t.Fatalf("terminal crossed nodes: %s %q %v",n.Name,got,e)}
+		}
+		for _,tc:=range []struct{path,origin string}{
+			{"/api/v2/hosts/terminal/ssh",gateway.URL},
+			{"/api/v2/containers/list",gateway.URL},
+			{"/api/v2/hosts/terminal/local","https://other.invalid"},
+			{"/api/v2/hosts/terminal/local",""},
+		}{
+			h:=http.Header{};if tc.origin!=""{h.Set("Origin",tc.origin)}
+			conn,resp,e:=dialer.Dial(base+tc.path,h)
+			if conn!=nil{conn.Close()}
+			if e==nil||resp==nil||resp.StatusCode!=403{t.Fatalf("terminal denial: %s %v",tc.path,e)}
+			resp.Body.Close()
+		}
+		gateway.Close()
+		client.CloseIdleConnections()
 	}
 
 	router:=gin.New()

@@ -151,6 +151,8 @@ interface TerminalBufferLine {
     translateToString(trimRight?: boolean, startColumn?: number, endColumn?: number): string;
 }
 const acceptParams = (props: WsProps) => {
+    const params = new URLSearchParams(props.args || '');
+    const targetNode = params.get('operateNode') || (params.has('id') ? 'local' : currentNode.value) || 'local';
     nextTick(() => {
         if (props.error.length !== 0) {
             initError(props.error);
@@ -159,8 +161,7 @@ const acceptParams = (props: WsProps) => {
             waitForPrompt.value = props.waitForPrompt || '';
             waitForPromptBuffer.value = '';
             sessionId.value = props.sessionId || '';
-            const params = new URLSearchParams(props.args || '');
-            pinnedTerminalNode = params.get('operateNode') || (params.has('id') ? 'local' : currentNode.value) || 'local';
+            pinnedTerminalNode = targetNode;
             init(props.endpoint, props.args);
         }
     });
@@ -324,7 +325,7 @@ const initWebSocket = async (endpoint_: string, args: string = '') => {
     if (sessionId.value) params.set('session', sessionId.value);
     if (revalidating) params.set('terminalRevalidate', '1');
     const conn = `${protocol}://${host}/${endpoint}?${params.toString()}`;
-    const authError = await checkStreamAuth(conn);
+    const authError = await checkStreamAuth(conn, pinnedTerminalNode);
     if (token !== initWebSocketToken || !termReady.value) {
         return;
     }

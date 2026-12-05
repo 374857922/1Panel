@@ -99,6 +99,7 @@ func proxyTerminal(w http.ResponseWriter,r *http.Request,transport http.RoundTri
 				pr.Out.Host=pr.In.Header.Get("X-Forwarded-Host")
 			}else{
 				pr.Out.Host=target.Host
+				for _,name:=range []string{"X-Forwarded-For","X-Forwarded-Host","X-Forwarded-Proto"}{pr.Out.Header.Del(name)}
 				pr.SetXForwarded()
 				pr.Out.Header.Set("X-Forwarded-Host",pr.In.Host)
 			}

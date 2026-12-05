@@ -196,3 +196,25 @@ disk-backed test handlers, verifies full SHA-256 equality and byte-range
 downloads, and exercises the original application/Compose/task/file paths.
 These are transport tests with synthetic handlers, not a full real-Agent
 application installation or resumable-upload acceptance test.
+
+## Native terminal bridge (Linux community)
+
+Nodes advertising `terminal-proxy` expose an existing terminal component from
+the Fleet detail drawer. The existing local and container terminal routes and
+session search/close endpoints are forwarded through an explicit WebSocket/HTTP
+bridge using the same node-pinned mTLS and Unix socket transports.
+
+Core authenticates the interactive administrator session, reconstructs the
+native user/session identity, and attaches a 90-second authorization lease.
+The Agent's existing 60-second revalidation and reconnect protocol renews it.
+New connections require an approved node and same-origin HTTPS WebSocket
+handshake. Credentials and cookies are not forwarded; no arbitrary upgrade,
+SSH-host terminal or internal revocation API is opened. The original Agent
+must support its current terminal authorization-lease protocol.
+
+The client pins the target when opening a terminal and reuses that target for
+reconnects even if the panel changes its selected node. Disabling a node stops
+new connections/revalidation; existing sessions are bounded by the lease, not
+guaranteed to close immediately. The test uses two synthetic WebSocket echo
+handlers, not real SSH or Docker exec. Production terminal acceptance tests,
+including logout and lost connectivity, remain required.

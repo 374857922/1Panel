@@ -305,6 +305,7 @@
                     <div class="detail-actions">
                         <el-button v-for="entry in nativeEntries" :key="entry.route" :disabled="busy" @click="openNative(selected, entry.route)">{{ entry.label }}</el-button>
                         <el-button :disabled="busy" @click="openNativeTasks(selected)">任务中心</el-button>
+                        <el-button v-if="health?.health?.capabilities?.includes('terminal-proxy')" :disabled="busy" @click="openFleetTerminal(selected)">远程终端</el-button>
                     </div>
                 </div>
                 <div class="detail-actions">
@@ -411,11 +412,15 @@
                 >确认审批</el-button>
             </template>
         </el-dialog>
+        <el-dialog v-model="terminalVisible" :title="'远程终端 · ' + terminalNodeLabel" width="min(1000px, 96vw)" destroy-on-close :close-on-click-modal="false" @opened="connectFleetTerminal" @close="closeFleetTerminal">
+            <Terminal v-if="terminalVisible" ref="fleetTerminalRef" style="height: 60vh" />
+        </el-dialog>
     </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import Terminal from '@/components/terminal/index.vue';
 import bus from '@/global/bus';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 import {
@@ -426,6 +431,28 @@ import {
 } from '@/api/modules/fleet';
 
 const { currentNode } = useGlobalStore();
+const terminalVisible = ref(false);
+const terminalNode = ref('');
+const terminalNodeLabel = ref('');
+const fleetTerminalRef = ref<InstanceType<typeof Terminal>>();
+function openFleetTerminal(node: FleetNode) {
+    if (busy.value || terminalVisible.value || node.state !== 'approved' || node.connectivity !== 'online') return;
+    terminalNode.value = node.name;
+    terminalNodeLabel.value = node.displayName || node.name;
+    terminalVisible.value = true;
+}
+function connectFleetTerminal() {
+    if (!terminalVisible.value || !terminalNode.value) return;
+    fleetTerminalRef.value?.acceptParams({
+        endpoint: '/api/v2/hosts/terminal/local',
+        args: new URLSearchParams({ operateNode: terminalNode.value }).toString(),
+        error: '', initCmd: '',
+    });
+}
+function closeFleetTerminal() {
+    fleetTerminalRef.value?.onClose();
+    terminalNode.value = '';
+}
 const nativeEntries = [
     { label: '服务器首页', route: 'home' },
     { label: '文件管理', route: 'File' },
