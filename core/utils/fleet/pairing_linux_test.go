@@ -16,7 +16,7 @@ import (
 )
 
 func TestPairingStorageAndHealth(t *testing.T){
-	now:=time.Now().UTC().Truncate(time.Second)
+	now:=time.Now().UTC().Add(-19*time.Hour).Truncate(time.Second)
 	ca,err:=NewCertificateAuthority(testControlPlaneID,now,5*365*24*time.Hour)
 	if err!=nil{t.Fatal(err)}
 	core,agent:=t.TempDir(),t.TempDir()
@@ -38,12 +38,17 @@ func TestPairingStorageAndHealth(t *testing.T){
 	if listener!=nil{defer listener.Close();target="https://"+listener.Addr().String()}
 	endpoint,err:=ParseAgentEndpoint(target)
 	if err!=nil{t.Fatal(err)}
-	serverCert,err:=ca.IssueAgentCertificate(csr,testControlPlaneID,testNodeID,endpoint.Address(),now,24*time.Hour)
+	serverCert,err:=ca.IssueAgentCertificate(csr,testControlPlaneID,testNodeID,endpoint.Address(),now,90*24*time.Hour)
 	if err!=nil{t.Fatal(err)}
 	clientCert,err:=PrepareCoreClient(core,testControlPlaneID,testNodeID,ca,now)
 	if err!=nil{t.Fatal(err)}
-	again,err:=PrepareCoreClient(core,testControlPlaneID,testNodeID,ca,now)
-	if err!=nil||!bytes.Equal(again,clientCert){t.Fatalf("client identity changed: %v",err)}
+	pairNow:=now.Add(19*time.Hour)
+	renewed,err:=PrepareCoreClient(core,testControlPlaneID,testNodeID,ca,pairNow)
+	if err!=nil{t.Fatal(err)}
+	if bytes.Equal(renewed,clientCert){t.Fatal("Core client certificate was not renewed near expiry")}
+	clientCert=renewed
+	again,err:=PrepareCoreClient(core,testControlPlaneID,testNodeID,ca,pairNow.Add(time.Hour))
+	if err!=nil||!bytes.Equal(again,clientCert){t.Fatalf("renewed Core identity was not stable: %v",err)}
 	p:=Pairing{ControlPlaneID:testControlPlaneID,NodeID:testNodeID,Endpoint:endpoint.URL(),CA:string(ca.CertificatePEM()),AgentCertificate:string(serverCert),CoreCertificate:string(clientCert)}
 	fp,err:=CertificateFingerprint(ca.CertificatePEM())
 	if err!=nil{t.Fatal(err)}
@@ -55,15 +60,16 @@ func TestPairingStorageAndHealth(t *testing.T){
 	if err=os.Chmod(wrongDir,0700);err!=nil{t.Fatal(err)}
 	if _,err=InitAgentIdentity(wrongDir);err!=nil{t.Fatal(err)}
 	if err=InstallAgentPairing(wrongDir,p,fp,now);err==nil{t.Fatal("wrong local key accepted")}
-	if err=InstallAgentPairing(agent,p,fp,now);err!=nil{t.Fatal(err)}
+	if err=InstallAgentPairing(agent,p,fp,pairNow);err!=nil{t.Fatal(err)}
 	if err=InstallAgentPairing(agent,p,fp,now);!os.IsExist(err){t.Fatalf("pair overwrite: %v",err)}
-	got,key,err:=LoadAgentPairing(agent,now)
+	got,key,err:=LoadAgentPairing(agent,pairNow)
 	if err!=nil||got!=p{t.Fatalf("pair load: %v",err)}
 	check,err:=PinnedCoreAuthorizer(p)
 	if err!=nil{t.Fatal(err)}
+	if _,_,err=LoadAgentPairing(agent,pairNow.Add(26*time.Hour));err!=nil{t.Fatalf("expired Core certificate prevented Agent restart: %v",err)}
 	cfg,err:=NewAgentTLSConfig([]byte(p.CA),serverCert,key,testControlPlaneID,testNodeID,endpoint,check)
 	if err!=nil{t.Fatal(err)}
-	_,clientKey,err:=LoadCoreClient(core,testControlPlaneID,testNodeID,ca.CertificatePEM(),now)
+	_,clientKey,err:=LoadCoreClient(core,testControlPlaneID,testNodeID,ca.CertificatePEM(),pairNow)
 	if err!=nil{t.Fatal(err)}
 	serverFP,err:=CertificateFingerprint(serverCert)
 	if err!=nil{t.Fatal(err)}
@@ -85,11 +91,11 @@ func TestPairingStorageAndHealth(t *testing.T){
 		resp.Body.Close()
 		if resp.StatusCode!=404{t.Fatal("unexpected privileged route")}
 		// A different valid same-node client cert must not pass the pinned check.
-		badCert,badKey,err:=ca.IssueControlPlaneClientCertificate(testControlPlaneID,testNodeID,now,24*time.Hour)
+		rotatedCert,rotatedKey,err:=ca.IssueControlPlaneClientCertificate(testControlPlaneID,testNodeID,pairNow,24*time.Hour)
 		if err!=nil{t.Fatal(err)}
-		bad,err:=NewCoreHTTPClient(ca.CertificatePEM(),badCert,badKey,testControlPlaneID,testNodeID,endpoint,func(context.Context,string,string)error{return nil})
+		rotated,err:=NewCoreHTTPClient(ca.CertificatePEM(),rotatedCert,rotatedKey,testControlPlaneID,testNodeID,endpoint,func(context.Context,string,string)error{return nil})
 		if err!=nil{t.Fatal(err)}
-		if _,err=ProbeHealth(ctx,bad,endpoint,testNodeID);err==nil{t.Fatal("unpinned client accepted")}
+		if _,err=ProbeHealth(ctx,rotated,endpoint,testNodeID);err!=nil{t.Fatalf("CA-signed same-node Core certificate rotation rejected: %v",err)}
 	}else{t.Log("no private IPv4 address; socket probe not exercised")}
 	if err=os.Chmod(filepath.Join(agent,"agent-identity.json"),0644);err!=nil{t.Fatal(err)}
 	if _,_,err=LoadAgentPairing(agent,now);err==nil{t.Fatal("unsafe key permissions accepted")}
