@@ -1,0 +1,43 @@
+package adminapi
+
+import (
+	"context"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
+	"github.com/gin-gonic/gin"
+)
+
+type fileTransferRequest struct {
+	SourceNodeID string `json:"sourceNodeId"`
+	DestinationNodeID string `json:"destinationNodeId"`
+	SourcePath string `json:"sourcePath"`
+	DestinationDir string `json:"destinationDir"`
+	Overwrite bool `json:"overwrite"`
+	Confirm bool `json:"confirm"`
+	DryRun bool `json:"dryRun"`
+}
+func validTransferPath(v string)bool{return v!=""&&len(v)<=4096&&strings.HasPrefix(v,"/")&&path.Clean(v)==v&&!strings.ContainsRune(v,0)&&v!="/"&&!strings.Contains(v,"/../")}
+func(a API)transferFile(c *gin.Context){
+	var req fileTransferRequest;if !read(c,&req){return}
+	if req.SourceNodeID==req.DestinationNodeID||!validTransferPath(req.SourcePath)||!validTransferPath(req.DestinationDir)||!req.DryRun&&!req.Confirm{fail(c,400,"FLEET_INVALID_INPUT");return}
+	src,_,err:=a.eligibleNode(c.Request.Context(),req.SourceNodeID,"panel-proxy");if err!=nil{fail(c,409,"FLEET_SOURCE_NODE_UNAVAILABLE");return}
+	dst,_,err:=a.eligibleNode(c.Request.Context(),req.DestinationNodeID,"panel-proxy");if err!=nil{fail(c,409,"FLEET_DESTINATION_NODE_UNAVAILABLE");return}
+	if req.DryRun{ok(c,gin.H{"state":"ready","sourceNodeId":src.ID,"destinationNodeId":dst.ID});return}
+	srcClient,srcEndpoint,err:=a.clientForNode(c.Request.Context(),src);if err!=nil{fail(c,503,"FLEET_SOURCE_UNAVAILABLE");return};defer srcClient.CloseIdleConnections()
+	dstClient,dstEndpoint,err:=a.clientForNode(c.Request.Context(),dst);if err!=nil{fail(c,503,"FLEET_DESTINATION_UNAVAILABLE");return};defer dstClient.CloseIdleConnections()
+	outOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),src,"file","copy-out","");if err!=nil{result(c,nil,err);return}
+	inOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),dst,"file","copy-in","");if err!=nil{finishOperation(a.Store,c,outOp.ID,"rejected");result(c,nil,err);return}
+	ctx,cancel:=context.WithTimeout(c.Request.Context(),30*time.Minute)
+	copied,copyErr:=fleet.RemoteFileCopy(ctx,srcClient,srcEndpoint,dstClient,dstEndpoint,actor(c),req.SourcePath,req.DestinationDir,req.Overwrite)
+	cancel()
+	state:="confirmed";if copyErr!=nil{state="unknown"}
+	finishOperation(a.Store,c,outOp.ID,state);finishOperation(a.Store,c,inOp.ID,state)
+	if copyErr!=nil{c.JSON(http.StatusBadGateway,gin.H{"code":502,"message":"FLEET_FILE_TRANSFER_UNCONFIRMED","data":gin.H{"sourceOperationId":outOp.ID,"destinationOperationId":inOp.ID}});return}
+	ok(c,gin.H{"state":"confirmed","sourceOperationId":outOp.ID,"destinationOperationId":inOp.ID,"fileName":copied.FileName,"size":copied.Size,"sha256":copied.SHA256})
+}
+func finishOperation(store *registry.Management,c *gin.Context,id,state string){ctx,cancel:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second);defer cancel();_ = store.FinishOperation(ctx,id,state)}
