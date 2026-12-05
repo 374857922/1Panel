@@ -130,3 +130,24 @@ Capabilities indicate that the Agent was configured for that feature at the time
 | 503 | `FLEET_CA_UNAVAILABLE` | Fleet CA or required credentials unavailable |
 
 The API is under active development; this document describes the current branch, not a stable public API.
+
+## Batch node management
+
+`POST /api/v2/core/fleet/batch` uses the existing administrator, TLS and mutation guards.
+
+```json
+{"ids":["node-uuid-1","node-uuid-2"],"action":"group","group":"Production"}
+```
+
+Use real canonical UUIDs. The limit is 50 distinct node IDs per request.
+Actions are `enable`, `disable`, `revoke`, and `group`. Only the group action accepts a group string; an empty string clears the group. The whole input is validated before mutations begin. Each node is processed independently using a transaction that includes its audit event. A group update changes only the group, not other metadata.
+
+The response data is an ordered array of `{id,state,code?}` records:
+- `confirmed`: registry mutation committed.
+- `rejected`: node state or ID conflicts with the action.
+- `unknown`: internal or transport outcome cannot be confirmed.
+- `not_attempted`: request context expired before that node was processed.
+
+HTTP 200 does not mean every node succeeded. Reconcile unknown outcomes against node details and audit history before retrying. Revocation cannot be undone; disabling management does not stop the server or its containers. No remote shell or Docker side effect is executed by this endpoint.
+
+The management page supports selection within one 50-row page and shows each result separately. Its optional 30-second refresh reads the registry snapshots and pauses during selection or modal/detail interaction; it does not replace or start the server-side health monitor.
