@@ -13,8 +13,10 @@ All Fleet administrative routes are registered under `/api/v2/core/fleet`. They 
 | POST | `/enrollments` | Create a short-lived one-time invitation |
 | GET | `/enrollments` | List invitations |
 | POST | `/enrollments/consume` | Consume invitation and submit target CSR |
+| GET | `/summary` | Read fleet node counts and connectivity summary |
+| GET | `/groups` | List distinct node groups |
 | POST | `/enrollments/:id/revoke` | Revoke invitation |
-| GET | `/nodes` | List registered nodes |
+| GET | `/nodes` | List registered nodes with cursor, search and filters |
 | GET | `/nodes/:id` | Read node details |
 | POST | `/nodes/:id/approve` | Approve a CSR fingerprint |
 | PATCH | `/nodes/:id` | Update display name, group and remark |
@@ -31,6 +33,26 @@ All Fleet administrative routes are registered under `/api/v2/core/fleet`. They 
 | POST | `/nodes/:id/docker/action` | Optional direct Docker lifecycle operation |
 | GET | `/nodes/:id/operations` | Read recent direct Docker operation records |
 | GET | `/audit` | Read Fleet audit events |
+
+
+### Node list filters and pagination
+
+`GET /nodes` accepts:
+
+| Query | Meaning |
+|---|---|
+| `limit` | Page size, 1–100; default 50 |
+| `after` | Exclusive node-ID cursor from the previous page's last item |
+| `state` | `pending`, `approved`, `disabled`, or `revoked` |
+| `group` | Exact node group |
+| `q` | Case-insensitive substring search over canonical name, display name, endpoint and remark |
+| `connectivity` | `online`, `stale`, `unreachable`, `unconfigured`, `unknown`, or a lifecycle state |
+
+Search and filters are applied by the database before pagination. The response remains an array of node records, preserving the existing API envelope.
+
+`GET /summary` returns total, pending, approved, disabled, revoked, online, stale, unreachable, unconfigured and unknown counts. A node is online only when its most recent successful probe is within the three-minute freshness window.
+
+`GET /groups` returns the sorted distinct non-empty group names currently used by nodes.
 
 Invitation creation accepts JSON:
 
