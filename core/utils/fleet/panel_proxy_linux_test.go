@@ -16,7 +16,7 @@ import (
 
 func TestPanelAgentPathAllowlist(t *testing.T){
 	for _,tc:=range []struct{method,path string;want bool}{
-		{"GET","/api/v2/files/search",true},{"POST","/api/v2/containers/operate",true},
+		{"GET","/api/v2/files/search",true},{"POST","/api/v2/containers/operate",true},{"GET","/api/v2/backups/list",true},{"GET","/api/v2/commands/list",true},
 		{"GET","/api/v2/hosts/monitor/search",true},{"GET","/api/v2/core/fleet/nodes",false},
 		{"POST","/api/v2/auth/login",false},{"POST","/api/v2/internal/terminal/sessions/revoke",false},
 		{"GET","/api/v2/hosts/terminal/local",false},{"GET","/api/v2/containers/terminal",false},{"GET","/api/v2/files/%2e%2e/core/settings",false},
@@ -25,6 +25,12 @@ func TestPanelAgentPathAllowlist(t *testing.T){
 		u,err:=url.Parse(tc.path);if err!=nil{t.Fatal(err)}
 		if got:=PanelAgentPathAllowed(tc.method,u);got!=tc.want{t.Errorf("%s %s got %v want %v",tc.method,tc.path,got,tc.want)}
 	}
+}
+
+func TestPanelAgentRejectsWebSocketUpgrade(t *testing.T){
+	u,_:=url.Parse("/api/v2/containers/list")
+	h:=make(http.Header);h.Set("Connection","keep-alive, Upgrade");h.Set("Upgrade","websocket")
+	if PanelAgentRequestAllowed(http.MethodGet,u,h){t.Fatal("websocket upgrade accepted")}
 }
 
 func TestLocalPanelProxyHeaderBoundaryAndBody(t *testing.T){

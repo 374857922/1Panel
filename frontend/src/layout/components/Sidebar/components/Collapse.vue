@@ -172,6 +172,12 @@ const loadNodes = async () => {
                 setDefaultNodeInfo();
             }
             nodeOptions.value = nodes.value || [];
+            if (currentNode.value && currentNode.value !== "local") {
+                const activeNode = nodes.value.find((item) => item.name === currentNode.value);
+                if (!activeNode || !activeNode.isBound || activeNode.status !== "Healthy") {
+                    await changeNode("local");
+                }
+            }
             loading.value = false;
         })
         .catch(() => {

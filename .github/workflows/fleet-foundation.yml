@@ -6,6 +6,8 @@ on:
       - "feat/fleet-*"
     paths:
       - "core/utils/fleet/**"
+      - "core/utils/xpack/helper/multi_node_helper.go"
+      - "scripts/fleet-agent/**"
       - "core/init/migration/**"
       - "core/router/**"
       - "core/server/**"
@@ -17,6 +19,8 @@ on:
   pull_request:
     paths:
       - "core/utils/fleet/**"
+      - "core/utils/xpack/helper/multi_node_helper.go"
+      - "scripts/fleet-agent/**"
       - "core/init/migration/**"
       - "core/router/**"
       - "core/server/**"
@@ -61,7 +65,10 @@ jobs:
         run: go test ./cmd/fleet-ca ./cmd/fleet-agent
 
       - name: Validate Fleet Agent deployment scripts
-        run: sh -n scripts/fleet-agent/bootstrap.sh scripts/fleet-agent/install.sh scripts/fleet-agent/enable-docker.sh
+        run: |
+          for script in scripts/fleet-agent/bootstrap.sh scripts/fleet-agent/install.sh scripts/fleet-agent/enable-docker.sh; do
+            sh -n "$script"
+          done
 
       - name: Verify Docker lifecycle on a disposable container
         working-directory: core

@@ -36,7 +36,6 @@ RestrictRealtime=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallArchitectures=native
 ReadOnlyPaths=/etc/1panel/fleet-agent
-ReadWritePaths=/etc/1panel/agent.sock
 
 [Install]
 WantedBy=multi-user.target

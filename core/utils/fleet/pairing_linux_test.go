@@ -44,9 +44,10 @@ func TestPairingStorageAndHealth(t *testing.T){
 	if err!=nil{t.Fatal(err)}
 	again,err:=PrepareCoreClient(core,testControlPlaneID,testNodeID,ca,now)
 	if err!=nil||!bytes.Equal(again,clientCert){t.Fatalf("client identity changed: %v",err)}
-	p:=Pairing{ControlPlaneID:testControlPlaneID,NodeID:testNodeID,Endpoint:endpoint.URL(),CA:string(ca.CertificatePEM()),AgentCertificate:string(serverCert),CoreCertificate:string(clientCert),CAFingerprint:fp}
+	p:=Pairing{ControlPlaneID:testControlPlaneID,NodeID:testNodeID,Endpoint:endpoint.URL(),CA:string(ca.CertificatePEM()),AgentCertificate:string(serverCert),CoreCertificate:string(clientCert)}
 	fp,err:=CertificateFingerprint(ca.CertificatePEM())
 	if err!=nil{t.Fatal(err)}
+	p.CAFingerprint=fp
 	if err=InstallAgentPairing(agent,p,"wrong",now);err==nil{t.Fatal("wrong root pin accepted")}
 	tampered:=p;tampered.CAFingerprint="0000000000000000000000000000000000000000000000000000000000000000"
 	if _,err=tampered.Validate(fp,now);err==nil{t.Fatal("tampered CA fingerprint accepted")}
