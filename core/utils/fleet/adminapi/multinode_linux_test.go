@@ -3,12 +3,17 @@
 package adminapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -74,11 +79,33 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		check,e:=fleet.PinnedCoreAuthorizer(p);if e!=nil{t.Fatal(e)}
 		cfg,e:=fleet.NewAgentTLSConfig([]byte(p.CA),ac,ak,cp,n.ID,endpoint,check);if e!=nil{t.Fatal(e)}
 		d:=&testDocker{id:id}
+		filePath:=filepath.Join(t.TempDir(),"same-name.bin")
 		panel:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			if r.Header.Get("Cookie")!=""||r.Header.Get("Authorization")!=""||r.Header.Get("X-CSRF-Token")!=""{http.Error(w,"credential header leaked",400);return}
 			if r.Header.Get("X-Panel-User")!="admin"{http.Error(w,"audit identity missing",400);return}
 			if r.Header.Get("X-Forwarded-Host")!="panel.example"||r.Header.Get("X-Forwarded-Proto")!="http"||r.Header.Get("X-Forwarded-For")!="192.0.2.10"{http.Error(w,"forwarding metadata missing or incorrect",400);return}
 			if r.URL.Query().Get("operateNode")!=""{http.Error(w,"routing query leaked",400);return}
+			// A disk-backed stand-in for native file handlers. Two nodes use
+			// the same logical filename but physically independent files.
+			if r.Method==http.MethodPost&&r.URL.Path=="/api/v2/files/chunkupload" {
+				if err:=r.ParseMultipartForm(8<<20);err!=nil{http.Error(w,"invalid multipart",400);return}
+				defer r.MultipartForm.RemoveAll()
+				if r.FormValue("filename")!="same-name.bin"{http.Error(w,"filename",400);return}
+				chunk,_,err:=r.FormFile("chunk");if err!=nil{http.Error(w,"missing chunk",400);return};defer chunk.Close()
+				flag:=os.O_CREATE|os.O_WRONLY|os.O_APPEND
+				if r.FormValue("chunkIndex")=="0"{flag=os.O_CREATE|os.O_WRONLY|os.O_TRUNC}
+				f,err:=os.OpenFile(filePath,flag,0600);if err!=nil{http.Error(w,"open",500);return}
+				_,err=io.Copy(f,chunk);closeErr:=f.Close()
+				if err!=nil||closeErr!=nil{http.Error(w,"write",500);return}
+				w.WriteHeader(200);return
+			}
+			if r.Method==http.MethodGet&&r.URL.Path=="/api/v2/files/download" {
+				if r.URL.Query().Get("path")!="/tmp/same-name.bin"{http.Error(w,"path",400);return}
+				f,err:=os.Open(filePath);if err!=nil{http.NotFound(w,r);return};defer f.Close()
+				st,err:=f.Stat();if err!=nil{http.Error(w,"stat",500);return}
+				w.Header().Set("Content-Disposition","attachment; filename=same-name.bin")
+				http.ServeContent(w,r,"same-name.bin",st.ModTime(),f);return
+			}
 			w.Header().Set("X-Op-Resolved","eyJvayI6dHJ1ZX0")
 			w.Header().Set("Content-Type","application/json")
 			_ = json.NewEncoder(w).Encode(map[string]string{"node":name,"path":r.URL.Path})
@@ -113,6 +140,15 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 			{"POST","/api/v2/hosts/firewall/rules/search"},
 			{"POST","/api/v2/cronjobs/search"},
 			{"GET","/api/v2/openresty/status"},
+			{"POST","/api/v2/apps/install"},
+			{"POST","/api/v2/apps/installed/op"},
+			{"POST","/api/v2/containers/compose"},
+			{"POST","/api/v2/containers/compose/operate"},
+			{"POST","/api/v2/files/batch/check"},
+			{"POST","/api/v2/files/save"},
+			{"POST","/api/v2/logs/tasks/search"},
+			{"POST","/api/v2/logs/tasks/read"},
+			{"GET","/api/v2/logs/tasks/executing/count"},
 		}{
 			req:=httptest.NewRequest(route.method,route.path+"?q=ok&operateNode=attacker",strings.NewReader("{}"))
 			req.Host="panel.example";req.RemoteAddr="192.0.2.10:443"
@@ -125,6 +161,54 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 			if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&got)!=nil||got.Node!=n.Name||got.Path!=route.path||w.Header().Get("X-Op-Resolved")==""{t.Fatalf("native proxy node %s: status=%d body=%s",n.Name,w.Code,w.Body.String())}
 		}
 		client.CloseIdleConnections()
+	}
+
+	// Upload interleaved chunks to identical logical paths, then verify the
+	// complete bytes and HTTP Range semantics through both proxy hops.
+	payloads:=map[string][]byte{
+		a.ID:bytes.Repeat([]byte("node-a-data\x00"),120000),
+		b.ID:bytes.Repeat([]byte("node-b-data\xff"),120000),
+	}
+	nodes:=[]registry.Node{a,b}
+	fileRequest:=func(n registry.Node,method,path string,body io.Reader,contentType,rangeHeader string)*httptest.ResponseRecorder{
+		t.Helper()
+		endpoint,e:=fleet.ParseAgentEndpoint(n.Endpoint);if e!=nil{t.Fatal(e)}
+		k:=keys[n.ID]
+		client,e:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),k.cert,k.key,cp,n.ID,endpoint,m.AuthorizeAgentPeer);if e!=nil{t.Fatal(e)}
+		defer client.CloseIdleConnections()
+		req:=httptest.NewRequest(method,path,body)
+		req.Host="panel.example";req.RemoteAddr="192.0.2.10:443"
+		req.Header.Set("X-Panel-User","admin")
+		if contentType!=""{req.Header.Set("Content-Type",contentType)}
+		if rangeHeader!=""{req.Header.Set("Range",rangeHeader)}
+		w:=httptest.NewRecorder()
+		if e=fleet.ProxyPanelRequest(w,req,client,endpoint);e!=nil{t.Fatalf("file proxy %s %s: %v",n.Name,path,e)}
+		return w
+	}
+	for index:=0;index<2;index++{
+		for _,n:=range nodes{
+			data:=payloads[n.ID];half:=len(data)/2
+			var buf bytes.Buffer
+			mw:=multipart.NewWriter(&buf)
+			if e:=mw.WriteField("filename","same-name.bin");e!=nil{t.Fatal(e)}
+			if e:=mw.WriteField("chunkIndex",string(rune('0'+index)));e!=nil{t.Fatal(e)}
+			part,e:=mw.CreateFormFile("chunk","same-name.bin");if e!=nil{t.Fatal(e)}
+			if _,e=part.Write(data[index*half:(index+1)*half]);e!=nil{t.Fatal(e)}
+			if e=mw.Close();e!=nil{t.Fatal(e)}
+			w:=fileRequest(n,http.MethodPost,"/api/v2/files/chunkupload",&buf,mw.FormDataContentType(),"")
+			if w.Code!=200{t.Fatalf("upload %s: %d %s",n.Name,w.Code,w.Body.String())}
+		}
+	}
+	for _,n:=range nodes{
+		const download="/api/v2/files/download?path=%2Ftmp%2Fsame-name.bin"
+		w:=fileRequest(n,http.MethodGet,download,nil,"","")
+		if w.Code!=200||sha256.Sum256(w.Body.Bytes())!=sha256.Sum256(payloads[n.ID])||w.Header().Get("Content-Disposition")!="attachment; filename=same-name.bin"{
+			t.Fatalf("full download corrupted or crossed nodes: %s %d",n.Name,w.Code)
+		}
+		w=fileRequest(n,http.MethodGet,download,nil,"","bytes=7-63")
+		if w.Code!=206||!bytes.Equal(w.Body.Bytes(),payloads[n.ID][7:64])||!strings.HasPrefix(w.Header().Get("Content-Range"),"bytes 7-63/"){
+			t.Fatalf("range download failed: %s %d %s",n.Name,w.Code,w.Header().Get("Content-Range"))
+		}
 	}
 
 	router:=gin.New()

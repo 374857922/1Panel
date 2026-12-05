@@ -175,3 +175,24 @@ listeners and Unix-socket backends. The backends are test doubles; this does not
 establish that every upstream native page or destructive operation is supported.
 Real installed Agent/browser acceptance tests, upstream Core-only/xpack routes
 and WebSocket features remain separate work.
+
+## Native task center and file transfer integration
+
+From an online node's detail drawer, the native task center can be opened directly
+without changing the rest of the panel's selected server. The existing
+`/logs/tasks/search`, `/logs/tasks/read` and task log components are reused.
+The node selector refreshes when opened and displays node aliases. Switching
+the task target discards the old list, resets pagination and closes old logs;
+late responses are ignored and failures clear the list. Task IDs are always
+interpreted in the context of the node that returned them.
+
+The file upload drawer captures its target at open time. Duplicate-file checks,
+upload chunks, empty-file uploads and cancellation use that same explicit
+CurrentNode; late overwrite confirmations are ignored after drawer close,
+reopen or unmount. The existing Agent resumable upload code is reused.
+
+The two-node transport test also sends interleaved multipart chunks to separate
+disk-backed test handlers, verifies full SHA-256 equality and byte-range
+downloads, and exercises the original application/Compose/task/file paths.
+These are transport tests with synthetic handlers, not a full real-Agent
+application installation or resumable-upload acceptance test.
