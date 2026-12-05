@@ -66,6 +66,7 @@ jobs:
 
       - name: Validate Fleet Agent deployment scripts
         run: |
+          set -eu
           for script in scripts/fleet-agent/bootstrap.sh scripts/fleet-agent/install.sh scripts/fleet-agent/enable-docker.sh; do
             sh -n "$script"
           done
@@ -92,28 +93,7 @@ jobs:
 
       - name: Test Core router authorization and compile migrations
         working-directory: core
-        run: go test -run '^(TestFleetAdminSessionBoundary|TestFleetRouterRegistered)
-
-  fleet-frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci
-      # Vite generates the upstream auto-import declaration files.
-      - name: Build actual frontend and generate declarations
-        working-directory: frontend
-        run: npm run build:pro
-      - name: Type check generated frontend
-        working-directory: frontend
-        run: npm run type-check
- ./router ./init/migration ./server
+        run: go test -run '^(TestFleetAdminSessionBoundary|TestFleetRouterRegistered)$' ./router ./init/migration ./server
 
   fleet-frontend:
     runs-on: ubuntu-latest
