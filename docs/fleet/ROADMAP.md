@@ -132,3 +132,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Responsive node workbench drawer, searchable grouped native shortcuts and node-scoped backup center.
 
 - [x] Mixed amd64/arm64 platform metadata, distro detection without shell evaluation, pre-install ELF architecture validation and explicit Fleet cross-build target. Native ARM64 and distro smoke CI added; real VM/systemd acceptance remains pending.
+
+- [x] Mixed-architecture upgrade dialog reads the ELF architecture before submission, snapshots selected node identities, and filters eligible nodes by architecture. Core still verifies the signature and each target's Linux/CPU platform. Upgrade different architectures in separate signed batches.

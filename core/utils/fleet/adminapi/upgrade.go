@@ -39,7 +39,7 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 	artifactArch,err:=fleet.AgentArtifactArchitecture(tmpName);if err!=nil{fail(c,400,"FLEET_UPDATE_ARTIFACT_INVALID");return}
 	if !fleet.VerifyUpdateSignatureForPlatform(pub,version,digest,signature,"linux",artifactArch){fail(c,403,"FLEET_UPDATE_SIGNATURE_INVALID");return}
 	seen:=map[string]bool{};nodes:=make([]registry.Node,len(targets))
-	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,h,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil||h.Health==nil||h.Health.Arch!=artifactArch{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE_OR_ARCH_MISMATCH");return};nodes[i]=n}
+	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,h,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil||h.Health==nil||h.Health.OS!="linux"||h.Health.Arch!=artifactArch{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE_OR_ARCH_MISMATCH");return};nodes[i]=n}
 	if dryRun{ready:=make([]batchActionResult,len(nodes));for i,n:=range nodes{ready[i]=batchActionResult{NodeID:n.ID,State:"ready",Code:"SIGNATURE_AND_ARCH_VERIFIED"}};ok(c,ready);return}
 	results:=make([]batchActionResult,len(nodes))
 	for i, n := range nodes {

@@ -587,6 +587,15 @@
 
         <el-dialog v-model="showAgentUpgrade" title="Fleet Agent 签名滚动升级" width="min(720px, 96vw)" :close-on-click-modal="false">
             <el-alert type="warning" :closable="false" title="仅接受 CI 生成的 Linux amd64/arm64 签名 ELF。每次只升级一台，等待新版本健康探测成功后才继续下一台；失败时停止后续节点。" />
+            <el-alert v-if="upgradeNodes.length" type="info" :closable="false" :title="'已选 ' + upgradeNodes.length + ' 台服务器；本次升级只发送给与 ELF 架构匹配、在线且支持签名升级的节点。其他节点保持不变。'" />
+            <el-table :data="upgradeNodes" row-key="id" max-height="200" v-loading="upgradeLoading">
+                <el-table-column prop="name" label="目标节点" min-width="130" />
+                <el-table-column prop="platform" label="系统" min-width="145" show-overflow-tooltip />
+                <el-table-column prop="arch" label="架构" width="100" />
+                <el-table-column label="本次升级" min-width="125">
+                    <template #default="{row}">{{ !row.ready ? '不可用' : !artifactArch ? '等待选择文件' : row.arch === artifactArch ? '包含' : '其他架构，跳过' }}</template>
+                </el-table-column>
+            </el-table>
             <el-form label-width="110px">
                 <el-form-item label="目标版本">
                     <el-input v-model="agentUpgradeVersion" placeholder="填写构建时设置的版本，例如 Git commit SHA" />
@@ -595,11 +604,11 @@
                     <el-input v-model="agentUpgradeSignature" type="textarea" :rows="3" placeholder="填写对应 .sig.b64 文件内容" />
                 </el-form-item>
                 <el-form-item label="升级文件">
-                    <el-upload :auto-upload="false" :limit="1" accept=".bin,.elf" :on-change="onAgentArtifactChange" :on-remove="clearAgentArtifact">
+                    <el-upload :auto-upload="false" :limit="1"  :on-change="onAgentArtifactChange" :on-remove="clearAgentArtifact">
                         <el-button>选择签名 Agent 二进制</el-button>
                         <template #tip><div class="el-upload__tip">必须与签名、版本、目标节点 CPU 架构匹配。</div></template>
                     </el-upload>
-                    <span v-if="agentArtifact" class="helper-text">{{ agentArtifact.name }} · {{ formatBytes(agentArtifact.size) }}</span>
+                    <span v-if="agentArtifact" class="helper-text">{{ agentArtifact.name }} · {{ formatBytes(agentArtifact.size) }} · {{ artifactArch || '无法识别架构' }} · 匹配 {{ upgradeTargets.length }} 台</span>
                 </el-form-item>
                 <el-form-item label="预检查">
                     <el-switch v-model="agentUpgradeDryRun" active-text="只验证签名及节点能力，不升级" />
@@ -615,7 +624,7 @@
             </el-table>
             <template #footer>
                 <el-button :disabled="busy" @click="showAgentUpgrade = false">关闭</el-button>
-                <el-button type="primary" :disabled="busy || !agentArtifact || !agentUpgradeVersion || !agentUpgradeSignature || (!agentUpgradeDryRun && !agentUpgradeConfirm)" @click="submitAgentUpgrade">{{ agentUpgradeDryRun ? '验证签名与节点能力' : '开始滚动升级' }}</el-button>
+                <el-button type="primary" :disabled="busy || upgradeLoading || !agentArtifact || !upgradeTargets.length || !agentUpgradeVersion || !agentUpgradeSignature || (!agentUpgradeDryRun && !agentUpgradeConfirm)" @click="submitAgentUpgrade">{{ agentUpgradeDryRun ? '验证签名与节点能力' : '开始滚动升级' }}</el-button>
             </template>
         </el-dialog>
 
@@ -856,6 +865,12 @@ const showAgentUpgrade = ref(false);
 const agentUpgradeVersion = ref('');
 const agentUpgradeSignature = ref('');
 const agentArtifact = ref<File>();
+const artifactArch = ref('');
+const upgradeLoading = ref(false);
+const upgradeNodes = ref<Array<{id:string;name:string;arch:string;platform:string;ready:boolean}>>([]);
+const upgradeTargets = computed(()=>upgradeNodes.value.filter(node=>node.ready && !!artifactArch.value && node.arch===artifactArch.value).map(node=>node.id));
+let upgradeGeneration=0;
+let artifactGeneration=0;
 const agentUpgradeDryRun = ref(true);
 const agentUpgradeConfirm = ref(false);
 const agentUpgradeResults = ref<FleetBatchOperationResult[]>([]);
@@ -1333,8 +1348,14 @@ function openNativeTaskCenter(id: string) {
     const node = nativeTargetNodes.value.find(item => item.id === id);
     if (node) bus.emit('fleet:open-tasks', node.name);
 }
-function openAgentUpgrade() {
+async function openAgentUpgrade() {
     if (busy.value || !selectedRows.value.some(row => row.state === 'approved')) return;
+    const targets=selectedRows.value.filter(row=>row.state==='approved').map(row=>({id:row.id,name:row.displayName||row.name,arch:'',platform:'—',ready:false}));
+    const generation=++upgradeGeneration;
+    upgradeNodes.value=targets;
+    artifactGeneration++;
+    artifactArch.value='';
+    upgradeLoading.value=true;
     agentUpgradeVersion.value = '';
     agentUpgradeSignature.value = '';
     agentArtifact.value = undefined;
@@ -1342,17 +1363,46 @@ function openAgentUpgrade() {
     agentUpgradeConfirm.value = false;
     agentUpgradeResults.value = [];
     showAgentUpgrade.value = true;
+    try {
+        // Bound the health fan-out. The backend independently validates all
+        // node identities, signatures and architectures before any mutation.
+        for(let i=0;i<targets.length;i+=4){
+            const batch=await Promise.all(targets.slice(i,i+4).map(async node=>{
+                try{
+                    const h=(await fleetHealth(node.id)).data;
+                    return {...node,arch:h.health?.arch||'',platform:h.health?.distributionName||h.health?.os||'—',
+                        ready:h.nodeId===node.id&&h.connectivity==='online'&&h.health?.os==='linux'&&!!h.health.capabilities?.includes('agent-upgrade')};
+                }catch{return node;}
+            }));
+            if(generation!==upgradeGeneration)return;
+            upgradeNodes.value.splice(i,batch.length,...batch);
+        }
+    }finally{if(generation===upgradeGeneration)upgradeLoading.value=false;}
 }
-function onAgentArtifactChange(file: { raw?: File }) {
-    agentArtifact.value = file.raw;
+async function onAgentArtifactChange(file: { raw?: File }) {
+    const token=++artifactGeneration;
+    agentArtifact.value=file.raw;
+    artifactArch.value='';
+    agentUpgradeConfirm.value=false;
+    if(!file.raw)return;
+    try{
+        const header=new Uint8Array(await file.raw.slice(0,20).arrayBuffer());
+        if(token!==artifactGeneration||header.length!==20)return;
+        if(header[0]!==0x7f||header[1]!==0x45||header[2]!==0x4c||header[3]!==0x46||header[4]!==2||header[5]!==1)return;
+        const machine=header[18]+header[19]*256;
+        artifactArch.value=machine===62?'amd64':machine===183?'arm64':'';
+    }catch{/* invalid file; execution stays disabled */}
 }
 function clearAgentArtifact() {
+    artifactGeneration++;
     agentArtifact.value = undefined;
+    artifactArch.value='';
+    agentUpgradeConfirm.value=false;
 }
 function submitAgentUpgrade() {
     return run(async () => {
-        if (!agentArtifact.value) throw new Error('artifact required');
-        const targets = selectedRows.value.filter(row => row.state === 'approved').map(row => row.id);
+        if (!agentArtifact.value || upgradeLoading.value || !upgradeTargets.value.length) throw new Error('no matching architecture');
+        const targets = [...upgradeTargets.value];
         agentUpgradeResults.value = (await fleetBatchAgentUpgrade(
             agentArtifact.value,
             agentUpgradeVersion.value.trim(),
