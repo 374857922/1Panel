@@ -50,3 +50,11 @@ build_agent_on_darwin: prepare_vm_helper
 build_all: build_frontend build_core_on_linux build_agent_on_linux
 
 build_on_local: clean_assets build_frontend build_core_on_darwin build_agent_on_darwin
+
+# Explicit target platform instead of silently using the build host CPU.
+FLEET_ARCH ?= $(GOARCH)
+.PHONY: build_fleet_linux
+build_fleet_linux:
+	@case "$(FLEET_ARCH)" in amd64|arm64) ;; *) echo "unsupported Fleet architecture"; exit 1;; esac
+	cd $(CORE_PATH) && CGO_ENABLED=0 GOOS=linux GOARCH=$(FLEET_ARCH) $(GOBUILD) -trimpath -o $(BUILD_PATH)/fleet/linux-$(FLEET_ARCH)/fleet-agent ./cmd/fleet-agent
+	cd $(CORE_PATH) && CGO_ENABLED=0 GOOS=linux GOARCH=$(FLEET_ARCH) $(GOBUILD) -trimpath -o $(BUILD_PATH)/fleet/linux-$(FLEET_ARCH)/fleet-ca ./cmd/fleet-ca

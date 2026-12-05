@@ -31,10 +31,9 @@ if [ "$(wc -c < "$PAIRING")" -gt 262144 ]; then
     echo "Pairing file is too large." >&2
     exit 1
 fi
-if ! command -v systemctl >/dev/null 2>&1; then
-    echo "systemd is required by this installer." >&2
-    exit 1
-fi
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$SCRIPT_DIR/platform.sh"
+fleet_require_systemd
 
 INSTALL_BIN=/usr/local/sbin/fleet-agent
 CONFIG_DIR=/etc/1panel/fleet-agent
@@ -45,6 +44,7 @@ if [ ! -x "$INSTALL_BIN" ] || [ ! -f "$CONFIG_DIR/agent-identity.json" ]; then
     echo "Run bootstrap.sh first; the target private key must already exist." >&2
     exit 1
 fi
+fleet_check_binary "$INSTALL_BIN"
 if [ ! -S /etc/1panel/agent.sock ]; then
     echo "The local 1Panel Agent socket is missing: /etc/1panel/agent.sock" >&2
     echo "Install/start the 1Panel Agent before enabling the Fleet panel proxy." >&2

@@ -29,8 +29,8 @@ Native proxy requests share pinned mTLS connections per node, certificate finger
 - The Fleet routes and remote native proxy are compiled only with `linux && !xpack && !enterprise`.
 - Remote operations require an interactive super-admin session. API-key and MCP access, public shares, and remote Core-only APIs (user management, Core database/settings, authentication) are excluded.
 - Core automatically renews short-lived client certificates. Automatic Agent server certificate renewal, coordinated CA rotation, CRL distribution and centralized revocation propagation are pending. Core rechecks in-flight native requests, Docker management, native batches, both endpoints of file transfers, and signed rolling upgrades every five seconds. A registry denial cancels downstream I/O. Operations whose outcomes cannot be confirmed remain recorded as unknown. The Agent also rechecks long-running requests for local revocation. An operation that has already committed its changes may still finish.
-- Cross-node transfers do not support resuming an interrupted transfer.
-- No automatic firewall editing. Open the Agent listener only from the Core address on a private/overlay network.
+- Background non-overwriting, non-empty file copies support explicit verified resume; overwrite/empty-file recovery and durable Agent staging cleanup remain limited.
+- Remote firewall writes are intentionally blocked until safe provider rollback is implemented. Open the Agent listener only from the Core address on a private/overlay network.
 - The direct Fleet Docker API is narrower than the native container UI. The native 1Panel container page is the preferred interface.
 - Before deleting a public backup account, Core checks for scheduled-job references on approved Fleet nodes. A node that fails to respond successfully blocks deletion. Update the native 1Panel Agent on approved nodes to a version that advertises the strict reference-check response before using this guard. Coordinated multi-node backup and restore are pending.
 
@@ -153,3 +153,11 @@ The two-node integration test uses two independent mTLS Agent listeners and isol
 - [Test plan](TEST_PLAN.md)
 
 Development branch: [`feat/fleet-multi-node`](https://github.com/374857922/1Panel/tree/feat/fleet-multi-node). Keep this branch separate from `main` until the full CI suite passes and real-host validation is complete.
+
+## Linux platform compatibility
+
+The target and Core may have different CPU architectures. Linux x86_64 (amd64) and aarch64 (arm64) are the supported build targets; 32-bit ARM, Windows, macOS and non-systemd native installation are not supported. Docker image availability and native 1Panel component compatibility remain workload-specific.
+
+Use `make build_fleet_linux FLEET_ARCH=arm64` or `FLEET_ARCH=amd64` to build the Fleet listener and CA CLI. The bootstrap checks the host and ELF machine before changing an executable; signed upgrades continue to check architecture on both sides. `fleet-agent platform` reports architecture and distribution without initializing credentials. For the Core and native Agent use the original 1Panel build flow with the matching GOARCH and genuine upstream KVM helper assets.
+
+Compatibility CI runs native tests on x86_64 and ARM64 Linux runners, plus container smoke tests on Ubuntu, Debian, Rocky Linux, AlmaLinux, Oracle Linux and openSUSE. Containers do not validate systemd, firewall, network configuration or real host deployment. Network configuration support is determined by the existing native backends (Netplan, NetworkManager, systemd-networkd, ifupdown), not distribution name alone. Use Ubuntu/Debian and RHEL-family VMs for real deployment acceptance before production.

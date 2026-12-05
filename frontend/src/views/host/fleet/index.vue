@@ -195,6 +195,9 @@
                 <el-table-column prop="name" label="节点" min-width="140" />
                 <el-table-column prop="group" label="分组" min-width="100" />
                 <el-table-column prop="connectivity" label="连接" width="110" />
+                <el-table-column label="平台" min-width="190" show-overflow-tooltip>
+                    <template #default="{row}">{{ row.distributionName || [row.distribution, row.distributionVersion].filter(Boolean).join(' ') || row.os || '—' }} · {{ row.arch || '—' }}</template>
+                </el-table-column>
                 <el-table-column label="CPU" min-width="120">
                     <template #default="{ row }">{{ row.resources?.cpuPercent == null ? '—' : row.resources.cpuPercent.toFixed(1) + '%' }}</template>
                 </el-table-column>
@@ -435,6 +438,7 @@
                         </el-card>
                     </div>
                     <el-descriptions :column="2" border>
+                        <el-descriptions-item label="操作系统" :span="2">{{ health.health.distributionName || [health.health.distribution, health.health.distributionVersion].filter(Boolean).join(' ') || health.health.os || '—' }}</el-descriptions-item>
                         <el-descriptions-item label="内存总量">{{ formatBytes(health.health.resources?.memoryTotal) }}</el-descriptions-item>
                         <el-descriptions-item label="可用内存">{{ formatBytes(health.health.resources?.memoryAvailable) }}</el-descriptions-item>
                         <el-descriptions-item label="根分区总量">{{ formatBytes(health.health.resources?.rootDiskTotal) }}</el-descriptions-item>

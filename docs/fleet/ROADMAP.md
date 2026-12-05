@@ -130,3 +130,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 
 - [x] Fleet-wide and node-scoped backup policy inventory and 7/30/90-day native execution history; sanitized fields, native pagination, explicit node identity and policy-name/type checks. Editing and deletion enter the node's original cronjob UI. Unified mutations and resource/account preflight remain pending.
 - [x] Responsive node workbench drawer, searchable grouped native shortcuts and node-scoped backup center.
+
+- [x] Mixed amd64/arm64 platform metadata, distro detection without shell evaluation, pre-install ELF architecture validation and explicit Fleet cross-build target. Native ARM64 and distro smoke CI added; real VM/systemd acceptance remains pending.

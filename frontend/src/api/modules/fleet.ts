@@ -138,6 +138,10 @@ export interface FleetHealth {
         buildRevision?: string;
         cpus: number;
         arch: string;
+        os?: string;
+        distribution?: string;
+        distributionVersion?: string;
+        distributionName?: string;
         capabilities?: string[];
         resources?: {
             cpuPercent?: number;
@@ -299,7 +303,7 @@ export const fleetReconcileNativeTask = (id: string, operation: string) => http.
 
 export interface FleetResourceNode {
     nodeId: string; name: string; group: string; connectivity: string; lastSeenAt?: string;
-    latencyMs: number; cpus?: number; arch?: string;
+    latencyMs: number; cpus?: number; arch?: string; os?: string; distribution?: string; distributionVersion?: string; distributionName?: string;
     resources?: { cpuPercent?: number; memoryPercent?: number; rootDiskPercent?: number; memoryTotal: number; memoryAvailable: number; rootDiskTotal: number; rootDiskFree: number };
 }
 export interface FleetResourceInventory { nodes: FleetResourceNode[]; nextAfter?: string }

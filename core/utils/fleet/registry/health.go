@@ -137,6 +137,10 @@ type ResourceNode struct {
 	LatencyMS int64 `json:"latencyMs"`
 	CPUs int `json:"cpus,omitempty"`
 	Arch string `json:"arch,omitempty"`
+	OS string `json:"os,omitempty"`
+	Distribution string `json:"distribution,omitempty"`
+	DistributionVersion string `json:"distributionVersion,omitempty"`
+	DistributionName string `json:"distributionName,omitempty"`
 	Resources *fleet.Resources `json:"resources,omitempty"`
 }
 type ResourceInventory struct {
@@ -154,7 +158,7 @@ func(m *Management) ResourceInventory(ctx context.Context,after,group string,lim
 		item:=ResourceNode{NodeID:n.ID,Name:name,Group:n.Group,Connectivity:n.Connectivity,LastSeenAt:n.LastSeenAt,LatencyMS:n.ProbeLatencyMs}
 		var health fleet.Health
 		if n.Connectivity=="online"&&json.Unmarshal([]byte(n.HealthJSON),&health)==nil&&health.NodeID==n.ID{
-			item.CPUs=health.CPUs;item.Arch=health.Arch
+			item.CPUs=health.CPUs;item.Arch=health.Arch;item.OS=health.OS;item.Distribution=health.Distribution;item.DistributionVersion=health.DistributionVersion;item.DistributionName=health.DistributionName
 			if health.Resources!=nil&&health.Resources.Valid(){item.Resources=health.Resources}
 		}
 		out.Nodes=append(out.Nodes,item)

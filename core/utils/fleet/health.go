@@ -8,7 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"runtime"
+ 	"runtime"
 	"runtime/debug"
 	"time"
 )
@@ -23,6 +23,9 @@ type Health struct{
 	Hostname string `json:"hostname"`
 	OS string `json:"os"`
 	Arch string `json:"arch"`
+	Distribution string `json:"distribution,omitempty"`
+	DistributionVersion string `json:"distributionVersion,omitempty"`
+	DistributionName string `json:"distributionName,omitempty"`
 	CPUs int `json:"cpus"`
 	UptimeSeconds int64 `json:"uptimeSeconds"`
 	Resources *Resources `json:"resources,omitempty"`
@@ -63,8 +66,9 @@ func HealthHandlerWithCapabilities(p Pairing,check PeerAuthorizer,capabilities [
 			http.NotFound(w,r);return
 		}
 		host,_:=os.Hostname()
+		platform:=CurrentPlatform()
 		w.Header().Set("Content-Type","application/json")
-		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:runtime.GOOS,Arch:runtime.GOARCH,CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second),Resources:collectResources(r.Context()),Capabilities:append([]string(nil),capabilities...),Version:buildVersion(),BuildRevision:buildRevision()})
+		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:platform.OS,Arch:platform.Arch,Distribution:platform.Distribution,DistributionVersion:platform.DistributionVersion,DistributionName:platform.DistributionName,CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second),Resources:collectResources(r.Context()),Capabilities:append([]string(nil),capabilities...),Version:buildVersion(),BuildRevision:buildRevision()})
 	}),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
 }
 
@@ -81,6 +85,7 @@ func ProbeHealth(ctx context.Context,client *http.Client,endpoint AgentEndpoint,
 	data,err:=io.ReadAll(io.LimitReader(resp.Body,16385))
 	if err!=nil||len(data)>16384{return result,bad}
 	if json.Unmarshal(data,&result)!=nil||result.NodeID!=nodeID||result.Protocol!=ProtocolVersion||result.CPUs<1||result.CPUs>65536||result.UptimeSeconds<0||len(result.Hostname)>255||len(result.OS)>32||len(result.Arch)>32||len(result.Version)>128||len(result.BuildRevision)>64{return Health{},bad}
+	if !(Platform{Distribution:result.Distribution,DistributionVersion:result.DistributionVersion,DistributionName:result.DistributionName}).validDistribution(){return Health{},bad}
 	if result.Resources!=nil&&!result.Resources.Valid(){return Health{},bad}
 	if len(result.Capabilities)>8{return Health{},bad}
 	seen:=make(map[string]bool,len(result.Capabilities))
