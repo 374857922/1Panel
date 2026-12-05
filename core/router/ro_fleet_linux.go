@@ -78,7 +78,7 @@ func listFleetNodeOptions(c *gin.Context){
 			if health.Health!=nil{for _,capability:=range health.Health.Capabilities{if capability=="panel-proxy"{hasPanelProxy=true}}}
 			status:="Unhealthy"
 			if health.Connectivity=="online"{status="Healthy"}
-			items=append(items,gin.H{"id":node.ID,"name":node.Name,"addr":node.Endpoint,"status":status,"version":"","isXpack":false,"isBound":hasPanelProxy,"groupBelong":node.Group,"isFavorite":false})
+			items=append(items,gin.H{"id":node.ID,"name":node.Name,"addr":node.Endpoint,"status":status,"version":"","isXpack":false,"isBound":hasPanelProxy,"groupBelong":node.Group,"group":node.Group,"displayName":node.DisplayName,"remark":node.Remark,"isFavorite":false})
 		}
 		if len(nodes)<100{break}
 		after=nodes[len(nodes)-1].ID
