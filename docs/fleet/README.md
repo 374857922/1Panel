@@ -124,3 +124,5 @@ The existing Core node selector can now enumerate Fleet nodes through `POST /api
 Large uploads/downloads are streamed, with a 4 GiB request-body ceiling and no automatic retries. WebSockets, terminal sessions, remote Core database/settings APIs, enterprise-only operations and arbitrary shell execution are not bridged. Review this allowlist whenever upstream Agent routes change.
 
 The Core-side streaming transport allows up to ten minutes for a response header after request upload, while the Agent listener uses bounded 30-minute read/write windows for large file transfers and long-running native API actions. Browser request cancellation still propagates through the request context.
+
+The Agent refuses WebSocket upgrade requests at the native API bridge. Container/host terminal and exec routes are explicitly excluded until a separately authenticated, revocable WebSocket transport is implemented. The optional panel-proxy flag fails startup if the fixed local Agent Unix socket is missing; start Fleet Agent after the 1Panel Agent service. The initial route allowlist also covers backups, commands, groups and scripts.

@@ -24,7 +24,8 @@ var panelAgentPrefixes = []string{
 	"/api/v2/files", "/api/v2/containers", "/api/v2/hosts",
 	"/api/v2/websites", "/api/v2/databases", "/api/v2/cronjobs",
 	"/api/v2/toolbox", "/api/v2/apps", "/api/v2/settings",
-	"/api/v2/backup", "/api/v2/logs",
+	"/api/v2/backup", "/api/v2/backups", "/api/v2/logs",
+	"/api/v2/commands", "/api/v2/groups", "/api/v2/script",
 }
 
 func PanelAgentPathAllowed(method string,u *url.URL)bool{
@@ -35,9 +36,15 @@ func PanelAgentPathAllowed(method string,u *url.URL)bool{
 	if p==""||strings.Contains(p,"\\")||strings.ContainsRune(p,0)||strings.Contains(p,"//"){return false}
 	clean:=path.Clean(p)
 	if clean!=p&&clean!=strings.TrimSuffix(p,"/"){return false}
-	if strings.HasPrefix(clean,"/api/v2/hosts/terminal")||strings.HasPrefix(clean,"/api/v2/terminal")||strings.HasPrefix(clean,"/api/v2/internal/"){return false}
+	for _,blocked:=range []string{"/api/v2/hosts/terminal","/api/v2/terminal","/api/v2/containers/terminal","/api/v2/containers/exec","/api/v2/containers/console","/api/v2/internal/"}{if clean==blocked||strings.HasPrefix(clean,blocked+"/"){return false}}
 	for _,prefix:=range panelAgentPrefixes{if clean==prefix||strings.HasPrefix(clean,prefix+"/"){return true}}
 	return false
+}
+
+func PanelAgentRequestAllowed(method string,u *url.URL,headers http.Header)bool{
+	if !PanelAgentPathAllowed(method,u)||headers.Get("Upgrade")!=""{return false}
+	for _,value:=range headers.Values("Connection"){for _,token:=range strings.Split(value,","){if strings.EqualFold(strings.TrimSpace(token),"upgrade"){return false}}}
+	return true
 }
 
 var panelRequestHeaders=[]string{"Accept","Accept-Encoding","Content-Type","Content-Encoding","Range","If-Range","If-Modified-Since","If-None-Match","If-Match","If-Unmodified-Since","X-Panel-User","X-Need-Op-Resolve"}
@@ -48,7 +55,7 @@ func copyAllowedHeaders(dst,src http.Header,names []string){
 }
 
 func ProxyPanelRequest(w http.ResponseWriter,r *http.Request,client *http.Client,endpoint AgentEndpoint)error{
-	if client==nil||endpoint.URL()==""||!PanelAgentPathAllowed(r.Method,r.URL){http.Error(w,"remote panel route denied",http.StatusForbidden);return ErrPeerDenied}
+	if client==nil||endpoint.URL()==""||!PanelAgentRequestAllowed(r.Method,r.URL,r.Header){http.Error(w,"remote panel route denied",http.StatusForbidden);return ErrPeerDenied}
 	if r.ContentLength>maxPanelProxyBody{http.Error(w,"request body too large",http.StatusRequestEntityTooLarge);return ErrPanelProxyUnavailable}
 	query,err:=url.ParseQuery(r.URL.RawQuery)
 	if err!=nil{http.Error(w,"invalid query",http.StatusBadRequest);return err}
@@ -90,8 +97,9 @@ func NewLocalPanelProxy(socketPath string)http.Handler{
 	}
 	client:=&http.Client{Transport:transport,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-		if !PanelAgentPathAllowed(r.Method,r.URL){http.NotFound(w,r);return}
-		u:=&url.URL{Scheme:"http",Host:"unix",Path:r.URL.Path,RawQuery:r.URL.RawQuery}
+		if !PanelAgentRequestAllowed(r.Method,r.URL,r.Header){http.NotFound(w,r);return}
+		query,_:=url.ParseQuery(r.URL.RawQuery);query.Del("operateNode")
+		u:=&url.URL{Scheme:"http",Host:"unix",Path:r.URL.Path,RawQuery:query.Encode()}
 		var body io.Reader
 		if r.Body!=nil{body=http.MaxBytesReader(w,r.Body,maxPanelProxyBody)}
 		req,err:=http.NewRequestWithContext(r.Context(),r.Method,u.String(),body)

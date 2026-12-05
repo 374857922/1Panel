@@ -19,7 +19,7 @@ func TestPanelAgentPathAllowlist(t *testing.T){
 		{"GET","/api/v2/files/search",true},{"POST","/api/v2/containers/operate",true},
 		{"GET","/api/v2/hosts/monitor/search",true},{"GET","/api/v2/core/fleet/nodes",false},
 		{"POST","/api/v2/auth/login",false},{"POST","/api/v2/internal/terminal/sessions/revoke",false},
-		{"GET","/api/v2/hosts/terminal/local",false},{"GET","/api/v2/files/%2e%2e/core/settings",false},
+		{"GET","/api/v2/hosts/terminal/local",false},{"GET","/api/v2/containers/terminal",false},{"GET","/api/v2/files/%2e%2e/core/settings",false},
 		{"CONNECT","/api/v2/files/search",false},{"GET","/api/v2/files//search",false},
 	}{
 		u,err:=url.Parse(tc.path);if err!=nil{t.Fatal(err)}
@@ -43,7 +43,7 @@ func TestLocalPanelProxyHeaderBoundaryAndBody(t *testing.T){
 	go server.Serve(listener);defer server.Close()
 	proxy:=NewLocalPanelProxy(socket)
 	req:=httptest.NewRequest("POST","/api/v2/files/upload?q=x&operateNode=evil",strings.NewReader("payload"))
-	req.Header.Set("Cookie","session=secret");req.Header.Set("Authorization","Bearer secret");req.Header.Set("X-CSRF-Token","secret");req.Header.Set("X-Panel-User","admin")
+	req.Header.Set("Connection","keep-alive");req.Header.Set("Cookie","session=secret");req.Header.Set("Authorization","Bearer secret");req.Header.Set("X-CSRF-Token","secret");req.Header.Set("X-Panel-User","admin")
 	w:=httptest.NewRecorder();proxy.ServeHTTP(w,req)
 	if w.Code!=201||w.Body.String()!="ok"||w.Header().Get("X-Op-Resolved")==""{t.Fatalf("proxy response %d %s",w.Code,w.Body.String())}
 }

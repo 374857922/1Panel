@@ -115,7 +115,7 @@ func AgentHandlerWithPanelProxy(p Pairing,check PeerAuthorizer,backend DockerBac
 	}),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		if r.URL.Path==HealthPath{health.ServeHTTP(w,r);return}
-		if panel!=nil&&PanelAgentPathAllowed(r.Method,r.URL){panel.ServeHTTP(w,r);return}
+		if panel!=nil&&PanelAgentRequestAllowed(r.Method,r.URL,r.Header){panel.ServeHTTP(w,r);return}
 		ops.ServeHTTP(w,r)
 	})
 }

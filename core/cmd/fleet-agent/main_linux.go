@@ -64,7 +64,11 @@ func run()error{
 			if err!=nil{return err}
 		}
 		var panel http.Handler
-		if *panelEnabled{panel=fleet.NewLocalPanelProxy(fleet.DefaultPanelAgentSocket)}
+		if *panelEnabled{
+			st,e:=os.Lstat(fleet.DefaultPanelAgentSocket)
+			if e!=nil||st.Mode()&os.ModeSocket==0{return errors.New("panel proxy requires the local 1Panel Agent Unix socket at "+fleet.DefaultPanelAgentSocket)}
+			panel=fleet.NewLocalPanelProxy(fleet.DefaultPanelAgentSocket)
+		}
 		server:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandlerWithPanelProxy(p,check,docker,panel),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Minute,WriteTimeout:30*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16<<10}
 		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 		defer stop()
