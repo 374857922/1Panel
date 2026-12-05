@@ -33,6 +33,8 @@ func (FleetRouter) InitRouter(group *gin.RouterGroup){
 			return fleet.LoadCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,roots,time.Now())
 		},
 	}.Register(r)
+	nodeRoutes:=group.Group("nodes").Use(middleware.SessionAuth(),middleware.PasswordExpired())
+	nodeRoutes.POST("list",listFleetNodeOptions)
 }
 
 func fleetAdmin(c *gin.Context)(string,error){
@@ -52,3 +54,31 @@ func loadFleetCA()(string,*fleet.CertificateAuthority,error){
 }
 
 func fleetGroups() []CommonRouter{return []CommonRouter{&FleetRouter{}}}
+
+
+// listFleetNodeOptions supplies the existing 1Panel node-selector contract
+// for community Fleet nodes. Only the super-admin can enumerate remote hosts.
+func listFleetNodeOptions(c *gin.Context){
+	if _,err:=fleetAdmin(c);err!=nil{c.AbortWithStatusJSON(http.StatusForbidden,gin.H{"code":403,"message":"FLEET_PERMISSION_DENIED"});return}
+	if global.DB==nil{c.AbortWithStatusJSON(http.StatusServiceUnavailable,gin.H{"code":503,"message":"FLEET_UNAVAILABLE"});return}
+	store:=registry.NewManagement(global.DB)
+	items:=make([]gin.H,0,16)
+	items=append(items,gin.H{"id":"local","name":"local","addr":"127.0.0.1","status":"Healthy","version":"","isXpack":false,"isBound":true,"groupBelong":"local"})
+	after:=""
+	for page:=0;page<3;page++{
+		nodes,err:=store.List(c.Request.Context(),registry.Search{After:after,State:registry.Approved,Limit:100})
+		if err!=nil{c.AbortWithStatusJSON(500,gin.H{"code":500,"message":"FLEET_INTERNAL_ERROR"});return}
+		for _,node:=range nodes{
+			health,err:=store.Health(c.Request.Context(),node.ID)
+			if err!=nil{continue}
+			hasPanelProxy:=false
+			if health.Health!=nil{for _,capability:=range health.Health.Capabilities{if capability=="panel-proxy"{hasPanelProxy=true}}}
+			status:="Unhealthy"
+			if health.Connectivity=="online"{status="Healthy"}
+			items=append(items,gin.H{"id":node.ID,"name":node.Name,"addr":node.Endpoint,"status":status,"version":"","isXpack":false,"isBound":hasPanelProxy,"groupBelong":node.Group,"isFavorite":false})
+		}
+		if len(nodes)<100{break}
+		after=nodes[len(nodes)-1].ID
+	}
+	c.JSON(200,gin.H{"code":200,"data":items})
+}

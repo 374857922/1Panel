@@ -1,9 +1,16 @@
 package helper
 
 import (
+	"context"
 	"crypto/tls"
 	"net"
 	"net/http"
+	"os"
+	"time"
+
+	"github.com/1Panel-dev/1Panel/core/init/session/psession"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/global"
@@ -20,7 +27,7 @@ func NewIMultiNodeProvider() *multiNodeHelper {
 
 func (m *multiNodeHelper) Proxy(c *gin.Context, currentNode string) {
 	if currentNode != "local" && currentNode != "" {
-		c.Next()
+		m.proxyFleetNode(c,currentNode)
 		return
 	}
 	defer func() {
@@ -29,6 +36,36 @@ func (m *multiNodeHelper) Proxy(c *gin.Context, currentNode string) {
 		}
 	}()
 	proxy.LocalAgentProxy.ServeHTTP(c.Writer, c.Request)
+	c.Abort()
+}
+
+func (m *multiNodeHelper) proxyFleetNode(c *gin.Context,nodeName string){
+	deny:=func(status int,message string){c.AbortWithStatusJSON(status,gin.H{"code":status,"message":message})}
+	if global.CONF.Base.IsDemo||c.GetBool("API_AUTH")||c.GetBool("MCP_API_AUTH"){deny(http.StatusForbidden,"remote Fleet access requires an interactive administrator session");return}
+	value,ok:=c.Get(psession.GinContextSessionUserKey)
+	user,valid:=value.(psession.SessionUser)
+	if !ok||!valid||user.ID!=psession.SuperAdminSessionUserID{deny(http.StatusForbidden,"Fleet administrator session required");return}
+	if global.DB==nil{deny(http.StatusServiceUnavailable,"Fleet registry unavailable");return}
+	ctx:=c.Request.Context()
+	store:=registry.NewManagement(global.DB)
+	node,err:=store.GetApprovedByName(ctx,nodeName)
+	if err!=nil{deny(http.StatusForbidden,"Fleet node is not approved");return}
+	cp:=os.Getenv("1PANEL_FLEET_CONTROL_PLANE_ID")
+	dir:=os.Getenv("1PANEL_FLEET_CA_DIR")
+	id,ca,err:=fleet.LoadStoredCA(dir,cp,time.Now())
+	if err!=nil||ca==nil||id!=cp{deny(http.StatusServiceUnavailable,"Fleet CA unavailable");return}
+	credential,err:=store.GetCertificate(ctx,node.ID)
+	if err!=nil{deny(http.StatusConflict,"Fleet node certificate unavailable");return}
+	endpoint,err:=fleet.ParseAgentEndpoint(node.Endpoint)
+	if err!=nil||endpoint.URL()!=node.Endpoint||fleet.VerifyAgentCertificate(credential.Certificate,ca.CertificatePEM(),cp,node.ID,endpoint.Address(),time.Now())!=nil{deny(http.StatusConflict,"Fleet node certificate invalid");return}
+	fingerprint,err:=fleet.CertificateFingerprint(credential.Certificate)
+	if err!=nil||fingerprint!=credential.Fingerprint||store.AuthorizeAgentPeer(ctx,node.ID,fingerprint)!=nil{deny(http.StatusConflict,"Fleet node is disabled or revoked");return}
+	cert,key,err:=fleet.LoadCoreClient(dir,cp,node.ID,ca.CertificatePEM(),time.Now())
+	if err!=nil{deny(http.StatusServiceUnavailable,"Fleet client credential unavailable");return}
+	client,err:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),cert,key,cp,node.ID,endpoint,store.AuthorizeAgentPeer)
+	if err!=nil{deny(http.StatusBadGateway,"Fleet transport unavailable");return}
+	defer client.CloseIdleConnections()
+	if err=fleet.ProxyPanelRequest(c.Writer,c.Request,client,endpoint);err!=nil{global.LOG.Warnf("Fleet panel proxy failed for node %s: %v",node.Name,err)}
 	c.Abort()
 }
 

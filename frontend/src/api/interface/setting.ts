@@ -317,7 +317,7 @@ export namespace Setting {
     }
     export type CommunityRestoreMode = 'online' | 'offline';
     export interface NodeItem {
-        id: number;
+        id: number | string;
         groupID?: number;
         groupBelong?: string;
         addr: string;

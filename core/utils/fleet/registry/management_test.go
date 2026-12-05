@@ -27,7 +27,10 @@ func TestManagementLifecycle(t *testing.T){
 	list,err:=m.List(ctx,Search{Group:"America",State:Pending,Limit:10})
 	if err!=nil||len(list)!=1||list[0].DisplayName!="US A"||len(list[0].CSR)!=0{t.Fatalf("list: %v %v",list,err)}
 	if err:=m.SetEnabled(ctx,actor,n.ID,true);!errors.Is(err,ErrStateConflict){t.Fatalf("pending enabled: %v",err)}
+	if _,err:=m.GetApprovedByName(ctx,"edge");!errors.Is(err,ErrNotFound){t.Fatalf("pending node resolved: %v",err)}
 	if err:=m.Approve(ctx,actor,n.ID,n.CSRFingerprint);err!=nil{t.Fatal(err)}
+	resolved,err:=m.GetApprovedByName(ctx,"edge");if err!=nil||resolved.ID!=n.ID{t.Fatalf("approved node resolve: %v %v",resolved,err)}
+	if _,err:=m.GetApprovedByName(ctx,"../edge");!errors.Is(err,ErrInvalidInput){t.Fatalf("invalid name accepted: %v",err)}
 	cp:="a1b2c3d4-e5f6-4789-8abc-0123456789ab"
 	ca,err:=fleet.NewCertificateAuthority(cp,s.now(),5*365*24*time.Hour)
 	if err!=nil{t.Fatal(err)}

@@ -102,7 +102,7 @@ import NodeDrawer from './node-drawer/index.vue';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 
 const currentUser = ref<Login.AuthInfo>();
-const { globalStore, currentNode, currentNodeAddr, defaultNetwork, entrance, isEnterprise, isXpackOrEE } =
+const { globalStore, currentNode, currentNodeAddr, defaultNetwork, entrance, isEnterprise, isXpackOrEE, isAdmin } =
     useGlobalStore();
 const menuStore = MenuStore();
 const nodes = ref([]);
@@ -160,7 +160,7 @@ const handleFavoriteChange = async () => {
 const loadNodes = async () => {
     loading.value = true;
     nodes.value = [];
-    if (!isXpackOrEE.value) {
+    if (!isAdmin.value) {
         changeToLocal();
         loading.value = false;
         return;
@@ -213,11 +213,11 @@ const changeNode = async (command: string) => {
                     MsgError(i18n.global.t('xpack.node.nodeUnhealthyHelper'));
                     return;
                 }
-                if (props.version != item.version) {
+                const remoteSettings = await loadGlobalSetting(command);
+                if (!remoteSettings?.systemVersion || props.version != remoteSettings.systemVersion) {
                     MsgError(i18n.global.t('setting.versionNotSame'));
                     return;
                 }
-                await loadGlobalSetting(command);
                 localStorage.removeItem('dashboardCache');
                 localStorage.removeItem('upgradeChecked');
                 if (!isEnterprise.value && !item.isXpack) {
@@ -241,13 +241,13 @@ const changeNode = async (command: string) => {
 };
 
 const loadGlobalSetting = async (currentNode?: string) => {
-    await getAgentSettingInfo(currentNode).then((res) => {
-        defaultNetwork.value = res.data.defaultNetwork;
-    });
+    const res = await getAgentSettingInfo(currentNode);
+    defaultNetwork.value = res.data.defaultNetwork;
+    return res.data;
 };
 
 const showNodes = () => {
-    return nodes.value.length > 0 && isXpackOrEE.value;
+    return nodes.value.length > 1 && isAdmin.value;
 };
 
 const taskCount = ref(0);

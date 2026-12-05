@@ -77,8 +77,15 @@ func decodeBounded(r io.Reader,limit int64,v any)error{
 
 // AgentHandler preserves the original health endpoint and installs only
 // explicit Docker operations when enabled by the local host administrator.
-func AgentHandler(p Pairing,check PeerAuthorizer,backend DockerBackend)http.Handler{
-	health:=HealthHandler(p,check)
+func AgentHandler(p Pairing,check PeerAuthorizer,backend DockerBackend)http.Handler{return AgentHandlerWithPanelProxy(p,check,backend,nil)}
+
+func AgentHandlerWithPanelProxy(p Pairing,check PeerAuthorizer,backend DockerBackend,panelProxy http.Handler)http.Handler{
+	capabilities:=make([]string,0,2)
+	if backend!=nil{capabilities=append(capabilities,"docker")}
+	if panelProxy!=nil{capabilities=append(capabilities,"panel-proxy")}
+	health:=HealthHandlerWithCapabilities(p,check,capabilities)
+	var panel http.Handler
+	if panelProxy!=nil{panel=GuardAgentRequests(panelProxy,[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)}
 	sem:=make(chan struct{},1)
 	ops:=GuardAgentRequests(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		w.Header().Set("Cache-Control","no-store")
@@ -108,6 +115,7 @@ func AgentHandler(p Pairing,check PeerAuthorizer,backend DockerBackend)http.Hand
 	}),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		if r.URL.Path==HealthPath{health.ServeHTTP(w,r);return}
+		if panel!=nil&&PanelAgentPathAllowed(r.Method,r.URL){panel.ServeHTTP(w,r);return}
 		ops.ServeHTTP(w,r)
 	})
 }

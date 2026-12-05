@@ -102,3 +102,23 @@ The CI suite includes two independent authenticated Fleet listeners with isolate
 Container stop and restart preserve the Docker-configured graceful shutdown timeout. The remote request has a bounded execution window; operations taking longer than that are recorded as unknown and never retried automatically. Do not interpret an unknown outcome as a definite failure.
 
 CI builds the actual frontend before running the full type check because Vite generates auto-import declarations. The first clean-checkout type-check attempt failed on existing missing auto-import symbols and other upstream file diagnostics. Build and full type-check remain required gates; no errors are ignored. The pinned HTTP transport allows a longer response-header window for graceful Docker operations; health probes retain their shorter caller deadlines.
+
+
+
+## Native Agent API bridge
+
+The Fleet Agent can optionally expose the existing local 1Panel Agent API over the paired mTLS channel. This is an allowlisted bridge, not a generic reverse proxy.
+
+Enable explicitly on a server that already runs 1Panel and its local Agent:
+
+```bash
+fleet-agent -dir /opt/fleet-agent -panel-proxy serve
+```
+
+The bridge connects to the fixed `/etc/1panel/agent.sock` Unix socket. It does not read `DOCKER_HOST`, environment proxy variables, caller-provided hosts, or arbitrary socket paths.
+
+Initial API prefixes: files, containers, hosts, websites, databases, cronjobs, toolbox, apps, settings, backup and logs. Core, auth, internal, MCP, xpack and terminal/WebSocket routes are excluded. Request forwarding uses an explicit header allowlist; browser cookies, Authorization, API tokens, CSRF tokens, CurrentNode, Origin and X-Forwarded headers are never forwarded. Remote node access is restricted to the interactive super-admin session.
+
+The existing Core node selector can now enumerate Fleet nodes through `POST /api/v2/core/nodes/list`. A node becomes selectable only after an approved certificate, a successful recent health probe and the `panel-proxy` capability. The remote 1Panel version is read from its Agent settings API before switching; mismatched versions are rejected.
+
+Large uploads/downloads are streamed, with a 4 GiB request-body ceiling and no automatic retries. WebSockets, terminal sessions, remote Core database/settings APIs, enterprise-only operations and arbitrary shell execution are not bridged. Review this allowlist whenever upstream Agent routes change.

@@ -24,6 +24,7 @@ type Health struct{
 	CPUs int `json:"cpus"`
 	UptimeSeconds int64 `json:"uptimeSeconds"`
 	Resources *Resources `json:"resources,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 func PinnedCoreAuthorizer(p Pairing)(PeerAuthorizer,error){
@@ -37,7 +38,9 @@ func PinnedCoreAuthorizer(p Pairing)(PeerAuthorizer,error){
 
 // HealthHandler deliberately exposes only a fixed read-only endpoint.
 // It does not forward requests to the existing privileged 1Panel Agent.
-func HealthHandler(p Pairing,check PeerAuthorizer)http.Handler{
+func HealthHandler(p Pairing,check PeerAuthorizer)http.Handler{return HealthHandlerWithCapabilities(p,check,nil)}
+
+func HealthHandlerWithCapabilities(p Pairing,check PeerAuthorizer,capabilities []string)http.Handler{
 	start:=time.Now()
 	return GuardAgentRequests(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		w.Header().Set("Cache-Control","no-store")
@@ -46,7 +49,7 @@ func HealthHandler(p Pairing,check PeerAuthorizer)http.Handler{
 		}
 		host,_:=os.Hostname()
 		w.Header().Set("Content-Type","application/json")
-		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:runtime.GOOS,Arch:runtime.GOARCH,CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second),Resources:collectResources(r.Context())})
+		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:runtime.GOOS,Arch:runtime.GOARCH,CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second),Resources:collectResources(r.Context()),Capabilities:append([]string(nil),capabilities...)})
 	}),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
 }
 
@@ -64,5 +67,8 @@ func ProbeHealth(ctx context.Context,client *http.Client,endpoint AgentEndpoint,
 	if err!=nil||len(data)>16384{return result,bad}
 	if json.Unmarshal(data,&result)!=nil||result.NodeID!=nodeID||result.Protocol!=ProtocolVersion||result.CPUs<1||result.CPUs>65536||result.UptimeSeconds<0||len(result.Hostname)>255||len(result.OS)>32||len(result.Arch)>32{return Health{},bad}
 	if result.Resources!=nil&&!result.Resources.Valid(){return Health{},bad}
+	if len(result.Capabilities)>8{return Health{},bad}
+	seen:=make(map[string]bool,len(result.Capabilities))
+	for _,capability:=range result.Capabilities{if (capability!="docker"&&capability!="panel-proxy")||seen[capability]{return Health{},bad};seen[capability]=true}
 	return result,nil
 }

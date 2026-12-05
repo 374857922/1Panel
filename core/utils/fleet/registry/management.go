@@ -179,3 +179,16 @@ func (m *Management) GetCertificate(ctx context.Context,id string)(AgentCredenti
 
 // AuthorizeAgentPeer applies the live registry state and server certificate pin.
 func (m *Management) AuthorizeAgentPeer(ctx context.Context,id,fingerprint string)error{return m.store.AuthorizeAgentPeer(ctx,id,fingerprint)}
+
+
+// GetApprovedByName resolves only the canonical enrollment name. Display
+// labels and caller-provided endpoints are never used for routing.
+func(m *Management)GetApprovedByName(ctx context.Context,name string)(Node,error){
+	if !namePattern.MatchString(name)||name=="local"{return Node{},ErrInvalidInput}
+	var node Node
+	err:=m.store.db.WithContext(ctx).Omit("csr").Where("name = ? AND state = ?",name,Approved).Take(&node).Error
+	if errors.Is(err,gorm.ErrRecordNotFound){return Node{},ErrNotFound}
+	if err!=nil{return Node{},err}
+	node.Connectivity=Connectivity(node,m.store.now())
+	return node,nil
+}

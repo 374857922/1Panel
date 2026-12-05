@@ -175,3 +175,13 @@ func NewCoreHTTPClient(roots,cert,key []byte,controlPlaneID,nodeID string,endpoi
 	return &http.Client{Transport:&boundTransport{base:base,endpoint:endpoint,nodeID:nodeID,check:check},Timeout:20*time.Second,
 		CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}},nil
 }
+
+
+// NewCoreStreamingHTTPClient retains the pinned, node-scoped mTLS transport
+// but lets the incoming Core request context control long uploads/downloads.
+func NewCoreStreamingHTTPClient(roots,cert,key []byte,controlPlaneID,nodeID string,endpoint AgentEndpoint,check PeerAuthorizer)(*http.Client,error){
+	client,err:=NewCoreHTTPClient(roots,cert,key,controlPlaneID,nodeID,endpoint,check)
+	if err!=nil{return nil,err}
+	client.Timeout=0
+	return client,nil
+}
