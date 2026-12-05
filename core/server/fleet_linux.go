@@ -22,7 +22,12 @@ func startFleetMonitor(ctx context.Context){
 	}
 	m:=monitor.Monitor{Store:registry.NewManagement(global.DB),
 		LoadCA:func()(string,*fleet.CertificateAuthority,error){ca,e:=fleet.LoadStoredCA(dir,cp,time.Now());return cp,ca,e},
-		LoadClient:func(cp,id string,roots []byte)([]byte,[]byte,error){return fleet.LoadCoreClient(dir,cp,id,roots,time.Now())},
+		LoadClient:func(cp,id string,roots []byte)([]byte,[]byte,error){
+			ca,e:=fleet.LoadStoredCA(dir,cp,time.Now())
+			if e!=nil{return nil,nil,e}
+			if _,e=fleet.PrepareCoreClient(dir,cp,id,ca,time.Now().UTC().Truncate(time.Second));e!=nil{return nil,nil,e}
+			return fleet.LoadCoreClient(dir,cp,id,roots,time.Now())
+		},
 	}
 	go m.Run(ctx,30*time.Second,func(error){global.LOG.Warnf("Fleet monitoring sweep failed")})
 }
