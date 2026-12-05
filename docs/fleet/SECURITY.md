@@ -27,7 +27,7 @@ Fleet is still a privileged remote-management system. Treat the Core CA, Core ho
 - The Agent requires a trusted Core client certificate and verifies the pinned Core identity.
 - Core resolves the canonical node name from the registry and checks that the node remains approved/enabled before opening a remote connection.
 - The native API bridge requires an interactive Core super-admin session. API-key and MCP-authenticated remote access are denied.
-- The existing Core session and CSRF checks run before the native API provider.
+- The existing Core session and CSRF checks run before the native API provider. Remote native API requests and the Fleet node-list endpoint also require direct TLS at Core; a reverse proxy must re-encrypt its upstream connection rather than relying on forwarded-proto headers.
 - The Fleet administrative API requires HTTPS directly at Core; forwarded-proto headers do not satisfy this check.
 - A node's display name is not used as a routing authority. Routing uses the validated canonical name and registered endpoint.
 

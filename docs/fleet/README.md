@@ -15,7 +15,7 @@
 - Optional direct Docker lifecycle endpoints: list, start, stop and restart with durable operation records and explicit unconfirmed outcomes.
 - Target-side deployment scripts: local identity bootstrap, CA-pinned pairing import, hardened systemd unit, and optional Docker-socket enablement.
 
-The native bridge is intentionally an allowlisted Agent API proxy, not a generic URL/host proxy. Browser cookies, Authorization/API tokens, CSRF tokens and client-supplied forwarding metadata are not forwarded. Core creates forwarding metadata from the inbound connection. The Core validates the interactive super-admin session before routing remote native API requests.
+The native bridge is intentionally an allowlisted Agent API proxy, not a generic URL/host proxy. Browser cookies, Authorization/API tokens, CSRF tokens and client-supplied forwarding metadata are not forwarded. Core creates forwarding metadata from the inbound connection. The Core requires a direct TLS connection, validates the interactive super-admin session and CSRF state before routing remote native API requests. If TLS is terminated by a reverse proxy, re-encrypt the upstream connection to Core; untrusted forwarded-proto headers do not satisfy the TLS check.
 
 ## Deliberate limitations
 

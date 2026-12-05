@@ -56,7 +56,7 @@ The community Fleet router adds:
 
 - `POST /api/v2/core/nodes/list`
 
-It returns a local pseudo-node and approved Fleet nodes using the existing `Setting.NodeItem` shape. A remote node is selectable only when its last health snapshot is online and advertises the `panel-proxy` capability. The endpoint is restricted to the interactive super-admin session.
+It returns a local pseudo-node and approved Fleet nodes using the existing `Setting.NodeItem` shape. A remote node is selectable only when its last health snapshot is online and advertises the `panel-proxy` capability. The endpoint is restricted to the interactive super-admin session and direct TLS at Core. If TLS terminates at a reverse proxy, the upstream connection to Core must also use TLS.
 
 ## Direct Docker action
 

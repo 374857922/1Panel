@@ -2,7 +2,7 @@
 
 Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-05.
 
-## Stage 0 — Foundation <badge>Complete</badge>
+## Stage 0 — Foundation **Complete**
 
 - [x] Separate community Fleet package and Linux Agent binary.
 - [x] Stable control-plane and node identifiers.
@@ -11,7 +11,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Race-enabled Go tests and CI workflow.
 - [x] Documentation and threat-model baseline.
 
-## Stage 1 — Enrollment and identity <badge>Implemented</badge>
+## Stage 1 — Enrollment and identity **Implemented**
 
 - [x] Target-generated Agent key and CSR.
 - [x] Short-lived one-time invitation.
@@ -23,7 +23,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [ ] Agent-side dynamic revocation/CRL or short-lived authorization leases.
 - [ ] Tested CA backup/restore and disaster recovery runbook.
 
-## Stage 2 — Node registry and health <badge>Implemented</badge>
+## Stage 2 — Node registry and health **Implemented**
 
 - [x] Node list/detail, metadata, grouping and state transitions.
 - [x] Disable, enable, revoke and delete-revoked lifecycle.
@@ -34,7 +34,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [ ] Historical metrics and fleet-wide charts.
 - [ ] Large fleet pagination/search UX validation.
 
-## Stage 3 — Secure native Agent bridge <badge>Implemented, limited scope</badge>
+## Stage 3 — Secure native Agent bridge **Implemented, limited scope**
 
 - [x] Community `MultiNodeProvider.Proxy` uses the Fleet registry and pinned mTLS transport.
 - [x] Existing 1Panel Agent APIs route through `CurrentNode`.
@@ -48,7 +48,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [ ] Agent-side dynamic revocation and in-flight cancellation.
 - [ ] API compatibility contract across multiple 1Panel versions.
 
-## Stage 4 — Native UI integration <badge>Implemented, needs real-host validation</badge>
+## Stage 4 — Native UI integration **Implemented, needs real-host validation**
 
 - [x] Core route registration and `POST /core/nodes/list`.
 - [x] Existing sidebar node selector shows approved healthy Fleet nodes.
@@ -59,7 +59,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [ ] Localized UI and accessible keyboard interaction.
 - [ ] Real multi-node user acceptance testing.
 
-## Stage 5 — Host operations <badge>Partial</badge>
+## Stage 5 — Host operations **Partial**
 
 - [x] Native files, containers, hosts/firewall/process/SSH, websites, databases, cronjobs, apps, settings, backups, commands, groups, scripts and logs routes are included in the bridge allowlist.
 - [x] Optional typed Docker list/start/stop/restart API with audit.
@@ -70,7 +70,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [ ] Firewall rule preview and rollback guard for remote nodes.
 - [ ] Coordinated multi-node backup and restore.
 
-## Stage 6 — Operational resilience <badge>Planned</badge>
+## Stage 6 — Operational resilience **Planned**
 
 - [ ] Credential rotation, revocation propagation and recovery.
 - [ ] Circuit breakers, backoff and request deadlines by operation class.
@@ -78,7 +78,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [ ] Agent self-update with signed artifacts and rollback.
 - [ ] Version compatibility matrix and rolling upgrades.
 
-## Stage 7 — Release and production qualification <badge>Planned</badge>
+## Stage 7 — Release and production qualification **Planned**
 
 - [ ] Reproducible amd64/arm64 builds and signed checksums.
 - [ ] Real-host test matrix: separate networks, loss, latency, firewall, restarts and large transfers.
