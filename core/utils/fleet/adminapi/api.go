@@ -39,6 +39,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/summary",a.summary)
 	g.GET("/groups",a.groups)
 	g.GET("/nodes",a.list)
+	g.POST("/batch",a.batchNodes)
 	g.GET("/nodes/:id",a.detail)
 	g.POST("/nodes/:id/approve",a.approve)
 	g.PATCH("/nodes/:id",a.metadata)
@@ -204,4 +205,11 @@ func (a API) audit(c *gin.Context){
 	if err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return}
 	v,err:=a.Store.Audit(c.Request.Context(),after,n)
 	result(c,v,err)
+}
+
+func (a API) batchNodes(c *gin.Context) {
+	var v registry.BatchRequest
+	if !read(c, &v) { return }
+	items, err := a.Store.BatchNodes(c.Request.Context(), actor(c), v)
+	result(c, items, err)
 }
