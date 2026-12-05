@@ -72,8 +72,9 @@ class RequestHttp {
                 } as InternalAxiosRequestConfig<any>;
             },
             (error: AxiosError) => {
-                return Promise.reject(error);
+                throw error;
             },
+            { synchronous: true },
         );
 
         this.service.interceptors.response.use(

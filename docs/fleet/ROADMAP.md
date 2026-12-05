@@ -68,7 +68,8 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Node detail drawer with host resource snapshot, approval metadata and lifecycle actions.
 - [x] Node-first management list, grouped native host/container/site/database/maintenance shortcuts and persistent remote-node context banner.
 - [x] Explicit native runtime/process HTTP allowlist, process/network/SSH session polling for community Fleet, node-scoped process data and no-store remote responses.
-- [ ] Real-world UX validation, route-by-route real-host compatibility and per-node capability display.
+- [x] UUID-checked Fleet shortcuts, preflight version check, unmount-before-switch, rollback on navigation failure, and reset node-bound tabs.
+- [ ] Real-world UX validation, route-by-route real-host compatibility and per-node capability display; stronger UUID binding of every native request and async mutation review remain pending.
 - [ ] Localized UI and accessible keyboard interaction.
 - [ ] Real multi-node user acceptance testing.
 

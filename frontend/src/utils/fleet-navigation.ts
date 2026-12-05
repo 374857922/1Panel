@@ -50,3 +50,13 @@ export const fleetNativeRoutes = new Set<string>(fleetNavigationGroups.flatMap(g
 export function isFleetDestination(route: string, node: string): boolean {
     return fleetNativeRoutes.has(route) || (route === 'FleetManagement' && node === 'local');
 }
+
+// Reject stale selection data, identity mismatches, and unsupported nodes before changing UI context.
+export function matchesFleetSelection(
+    name: string, id: string,
+    node: { id: string; name: string; state: string; connectivity: string },
+    status: { nodeId: string; connectivity: string; health?: { capabilities?: string[] } },
+): boolean {
+    return node.id === id && node.name === name && node.state === 'approved' && node.connectivity === 'online' &&
+        status.nodeId === id && status.connectivity === 'online' && !!status.health?.capabilities?.includes('panel-proxy');
+}

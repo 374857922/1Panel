@@ -28,6 +28,7 @@ export const ProcessStore = defineStore('ProcessStore', () => {
     let initWebSocketToken = 0;
     let connectedNode = '';
     let snapshotController: AbortController | undefined;
+    let snapshotErrorShown = false;
     const useSnapshot = () => !!connectedNode && connectedNode !== 'local' && !GlobalStore().isXpackOrEE;
 
     let connectionRefCount = 0;
@@ -129,11 +130,15 @@ export const ProcessStore = defineStore('ProcessStore', () => {
             const res = await getProcessSnapshot(params, node, controller.signal);
             if (snapshotController === controller && connectedNode === node && activePollingType.value === type) {
                 rows.value = Array.isArray(res.data) ? res.data : [];
+                snapshotErrorShown = false;
             }
         } catch {
             if (snapshotController === controller && connectedNode === node) {
                 rows.value = [];
-                if (!controller.signal.aborted) MsgError('远程进程数据读取失败，请检查节点连接和 Agent 版本。');
+                if (!controller.signal.aborted && !snapshotErrorShown) {
+                    snapshotErrorShown = true;
+                    MsgError('远程进程数据读取失败，请检查节点连接和 Agent 版本。');
+                }
             }
         } finally {
             if (snapshotController === controller) {
@@ -228,6 +233,7 @@ export const ProcessStore = defineStore('ProcessStore', () => {
         stopPolling();
         snapshotController?.abort();
         snapshotController = undefined;
+        snapshotErrorShown = false;
         pendingRequestType = null;
         queuedRequestType = null;
         isPsFetching.value = false;

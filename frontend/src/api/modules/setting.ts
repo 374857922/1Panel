@@ -41,7 +41,7 @@ export const loadLicenseOptions = () => {
     return http.get<Array<Setting.LicenseOptions>>(`/core/licenses/options`);
 };
 export const listNodeOptions = (type: string) => {
-    return http.post<Array<Setting.NodeItem>>(`/core/nodes/list`, { type: type });
+    return http.post<Array<Setting.NodeItem>>(`/core/nodes/list`, { type: type }, undefined, { CurrentNode: 'local' });
 };
 export const updateNodeFavorite = (id: number, isFavorite: boolean) => {
     return http.post(`/core/xpack/nodes/favorite`, { id, isFavorite });

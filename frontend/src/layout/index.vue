@@ -2,7 +2,7 @@
     <div
         :class="classObj"
         class="app-wrapper relative"
-        v-loading="loading"
+        v-loading="loading || fleetPageSwitching"
         :element-loading-text="loadingText"
         fullscreen
     >
@@ -43,8 +43,8 @@
         </el-watermark>
         <div class="main-container" v-else>
             <mobile-header v-if="classObj.mobile" />
-            <Tabs v-if="classObj.openMenuTabs" />
-            <div v-if="!isXpackOrEE && globalStore.isAdmin && currentNode !== 'local'" class="fleet-node-banner">
+            <Tabs v-if="classObj.openMenuTabs && !fleetPageSwitching" />
+            <div v-if="!fleetPageSwitching && !isXpackOrEE && globalStore.isAdmin && currentNode !== 'local'" class="fleet-node-banner">
                 <div><el-tag type="warning">远程节点</el-tag> <strong>{{ currentNode }}</strong>
                     <span class="fleet-address">{{ currentNodeAddr }}</span>
                     <span>当前原生管理操作面向此节点</span>
@@ -54,7 +54,7 @@
                     <el-button size="small" type="primary" plain @click="returnFleetCore">返回主控</el-button>
                 </div>
             </div>
-            <app-main :key="currentNode" :keep-alive="classObj.openMenuTabs ? tabsStore.keepAliveTabs : null" class="app-main" />
+            <app-main v-if="!fleetPageSwitching" :key="currentNode" :keep-alive="classObj.openMenuTabs ? tabsStore.keepAliveTabs : null" class="app-main" />
             <Footer class="app-footer" v-if="!isFullScreen" />
         </div>
         <TaskList ref="taskListRef" />
@@ -65,6 +65,7 @@
 
 <script setup lang="ts">
 import { prunePanelCache } from '@/utils/panel-cache';
+import { fleetPageSwitching } from '@/utils/fleet-switch-state';
 import { onMounted, computed, ref, watch, onBeforeUnmount } from 'vue';
 import { Sidebar, Footer, AppMain, MobileHeader, Tabs } from './components';
 import TerminalHost from '@/components/terminal/host.vue';

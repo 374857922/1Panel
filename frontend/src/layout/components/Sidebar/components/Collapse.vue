@@ -82,16 +82,19 @@
 </template>
 
 <script setup lang="ts">
-import { MenuStore } from '@/store';
+import { MenuStore, TabsStore } from '@/store';
 import { countExecutingTask } from '@/api/modules/log';
 import { MsgError, MsgSuccess } from '@/utils/message';
 import i18n from '@/lang';
 import { getAgentSettingInfo } from '@/api/modules/setting';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, nextTick } from 'vue';
 import type { Setting } from '@/api/interface/setting';
 import { clearOperateNodeOverride } from '@/utils/operate-node';
 import bus from '@/global/bus';
-import { isFleetDestination } from '@/utils/fleet-navigation';
+import { isFleetDestination, matchesFleetSelection } from '@/utils/fleet-navigation';
+import { fleetPageSwitching } from '@/utils/fleet-switch-state';
+import { fleetNodeDetail, fleetHealth } from '@/api/modules/fleet';
+import { clearPageStateCache } from '@/utils/page-state-cache';
 import { logOutApi } from '@/api/modules/auth';
 import { submitSAML2Navigation } from '@/utils/saml2';
 import router from '@/routers';
@@ -199,17 +202,86 @@ const localNodeOption = (): Setting.NodeItem => ({
 
 // Both the native selector and Fleet shortcuts enter this same switch flow.
 // Destinations are existing 1Panel routes, not a new set of remote APIs.
-const changeNode = async (command: string, destination = 'home', forceNavigate = false) => {
+const switchCommunityNode = async (command: string, destination: string, nodeId?: string) => {
+    if (!isAdmin.value) return;
+    let address = '127.0.0.1';
+    if (command !== 'local') {
+        // The Fleet list is paginated independently of the legacy sidebar list.
+        // A shortcut carries its immutable UUID and cannot select a different
+        // node with a reused display or registration name.
+        if (nodeId) {
+            const [detail, health] = await Promise.all([fleetNodeDetail(nodeId), fleetHealth(nodeId)]);
+            if (!matchesFleetSelection(command, nodeId, detail.data, health.data)) {
+                MsgError(i18n.global.t('xpack.node.nodeUnhealthyHelper'));
+                return;
+            }
+            address = detail.data.endpoint;
+        } else {
+            const fresh = await listNodes('all');
+            nodes.value = fresh.length ? fresh : [localNodeOption()];
+            nodeOptions.value = nodes.value;
+            const item = fresh.find(item => item.name === command);
+            if (!item || !item.isBound || item.status !== 'Healthy') {
+                MsgError(i18n.global.t('xpack.node.nodeUnhealthyHelper'));
+                return;
+            }
+            address = item.addr;
+        }
+    }
+    const target = await getAgentSettingInfo(command);
+    const expected = command === 'local' ? target : await getAgentSettingInfo('local');
+    if (!target?.data?.systemVersion || target.data.systemVersion !== expected?.data?.systemVersion) {
+        MsgError(i18n.global.t('setting.versionNotSame'));
+        return;
+    }
+    const previous = { node: currentNode.value, address: currentNodeAddr.value, network: defaultNetwork.value };
+    const changed = previous.node !== command;
+    fleetPageSwitching.value = true;
+    try {
+        // Wait for old route and kept-alive instances to unmount while the
+        // previous node is still selected. Never render the old page on a new node.
+        await nextTick();
+        clearOperateNodeOverride();
+        if (changed) {
+            clearPageStateCache();
+            localStorage.removeItem('dashboardCache');
+            localStorage.removeItem('upgradeChecked');
+        }
+        currentNode.value = command;
+        currentNodeAddr.value = address;
+        defaultNetwork.value = target.data.defaultNetwork;
+        const failure = await router.push({ name: destination, query: { t: Date.now() } });
+        if (failure || router.currentRoute.value.name !== destination) {
+            throw new Error('Fleet destination navigation failed');
+        }
+        const tabs = TabsStore();
+        if (changed) tabs.removeAllTabs();
+        if (!router.currentRoute.value.meta.ignoreTab) {
+            tabs.addTab(router.currentRoute.value);
+            tabs.activeTabPath = router.currentRoute.value.path;
+        }
+        globalStore.isProductPro = false;
+        globalStore.productProExpires = 0;
+        loadProductProFromDB();
+    } catch (error) {
+        currentNode.value = previous.node;
+        currentNodeAddr.value = previous.address;
+        defaultNetwork.value = previous.network;
+        throw error;
+    } finally {
+        fleetPageSwitching.value = false;
+    }
+};
+
+const changeNode = async (command: string, destination = 'home', forceNavigate = false, nodeId?: string) => {
     if (switchingNode.value || (currentNode.value === command && !forceNavigate)) return;
     if (!isFleetDestination(destination, command) || !router.hasRoute(destination)) return;
     switchingNode.value = true;
     emit('nodeSwitching', true);
     try {
         if (!isXpackOrEE.value) {
-            if (!isAdmin.value) return;
-            const fresh = await listNodes('all');
-            nodes.value = fresh.length ? fresh : [localNodeOption()];
-            nodeOptions.value = nodes.value;
+            await switchCommunityNode(command, destination, nodeId);
+            return;
         }
         for (const item of nodes.value) {
             if (item.name == command) {
@@ -336,11 +408,11 @@ const changeUserInfo = () => {
 
 defineExpose({ openUserInfo: changeUserInfo, logout });
 
-const openFleetNode = (request: { name: string; route: string }) => {
+const openFleetNode = (request: { name: string; route: string; nodeId?: string }) => {
     if (isXpackOrEE.value || !isAdmin.value || !request || !isFleetDestination(request.route, request.name)) return;
     popoverVisible.value = false;
     nodeDrawerVisible.value = false;
-    void changeNode(request.name, request.route, true);
+    void changeNode(request.name, request.route, true, request.nodeId);
 };
 
 onMounted(() => {

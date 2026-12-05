@@ -165,6 +165,10 @@ jobs:
         working-directory: frontend
         run: npm ci
       # Vite generates the upstream auto-import declaration files.
+      - name: Verify Fleet navigation boundaries
+        working-directory: frontend
+        run: node --test tests/fleet-navigation.test.mjs tests/page-state-cache.test.mjs
+
       - name: Build actual frontend and generate declarations
         working-directory: frontend
         run: npm run build:pro

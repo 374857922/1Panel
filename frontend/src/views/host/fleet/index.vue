@@ -721,7 +721,7 @@ function closeFleetTerminal() {
 }
 function openNative(node: FleetNode, route: string) {
     if (busy.value || node.state !== 'approved' || node.connectivity !== 'online' || !isFleetDestination(route, node.name)) return;
-    bus.emit('fleet:open-node', { name: node.name, route });
+    bus.emit('fleet:open-node', { name: node.name, route, nodeId: node.id });
 }
 function openNativeTasks(node: FleetNode) {
     if (busy.value || node.state !== 'approved' || node.connectivity !== 'online') return;
