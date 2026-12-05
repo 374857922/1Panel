@@ -20,6 +20,11 @@ func TestPanelAgentPathAllowlist(t *testing.T){
 		{"GET","/api/v2/hosts/monitor/search",true},{"GET","/api/v2/core/fleet/nodes",false},
 		{"POST","/api/v2/auth/login",false},{"POST","/api/v2/internal/terminal/sessions/revoke",false},
 		{"GET","/api/v2/hosts/terminal/local",false},{"GET","/api/v2/containers/terminal",false},{"GET","/api/v2/files/%2e%2e/core/settings",false},
+		{"GET","/api/v2/dashboard/base/os",true},{"GET","/api/v2/dashboard/base/all/all",true},{"GET","/api/v2/dashboard/current/all/all",true},
+		{"GET","/api/v2/dashboard/current/top/cpu",true},{"POST","/api/v2/dashboard/app/launcher/option",true},
+		{"POST","/api/v2/dashboard/system/restart/reboot",false},{"POST","/api/v2/dashboard/base/os",false},{"GET","/api/v2/dashboard/internal",false},
+		{"GET","/api/v2/openresty/status",true},{"POST","/api/v2/openresty/scope",true},{"POST","/api/v2/openresty/update",true},
+		{"POST","/api/v2/openresty/unknown",false},{"DELETE","/api/v2/openresty/status",false},
 		{"CONNECT","/api/v2/files/search",false},{"GET","/api/v2/files//search",false},
 	}{
 		u,err:=url.Parse(tc.path);if err!=nil{t.Fatal(err)}
