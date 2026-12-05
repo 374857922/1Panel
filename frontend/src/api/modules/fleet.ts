@@ -130,3 +130,12 @@ export const fleetInvite = (name: string, endpoint: string) =>
     );
 export const fleetConsume = (token: string, csr: string) =>
     http.postWithConfig<FleetNode>(prefix + '/enrollments/consume', { token, csr }, cfg);
+
+export type FleetBatchAction = 'enable' | 'disable' | 'revoke' | 'group';
+export interface FleetBatchResult {
+    id: string;
+    state: 'confirmed' | 'rejected' | 'unknown' | 'not_attempted';
+    code?: string;
+}
+export const fleetBatch = (ids: string[], action: FleetBatchAction, group?: string) =>
+    http.postWithConfig<FleetBatchResult[]>(prefix + '/batch', { ids, action, ...(action === 'group' ? { group } : {}) }, { ...cfg, timeout: 45000 });
