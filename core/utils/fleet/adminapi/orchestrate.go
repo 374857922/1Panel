@@ -71,7 +71,7 @@ type batchActionResult struct {NodeID string `json:"nodeId"`;OperationID string 
 func(a API)batchDockerAction(c *gin.Context){
 	var req batchDockerRequest;if !read(c,&req){return}
 	if len(req.Targets)==0||len(req.Targets)>registry.MaxBatchNodes{fail(c,400,"FLEET_INVALID_INPUT");return}
-	seen:=map[string]bool{};for _,t:=range req.Targets{if seen[t.NodeID]||!fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}.Valid(){fail(c,400,"FLEET_INVALID_INPUT");return};seen[t.NodeID]=true}
+	seen:=map[string]bool{};for _,t:=range req.Targets{if seen[t.NodeID]||!(fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}).Valid(){fail(c,400,"FLEET_INVALID_INPUT");return};seen[t.NodeID]=true}
 	out:=make([]batchActionResult,len(req.Targets));var wg sync.WaitGroup;sem:=make(chan struct{},4)
 	for i,target:=range req.Targets{wg.Add(1);go func(i int,t batchDockerTarget){defer wg.Done();res:=batchActionResult{NodeID:t.NodeID,State:"rejected"}
 		n,_,err:=a.eligibleNode(c.Request.Context(),t.NodeID,"docker");if err!=nil{res.Code="NODE_UNAVAILABLE";out[i]=res;return}

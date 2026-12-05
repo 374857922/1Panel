@@ -17,7 +17,7 @@ import (
 )
 
 const maxFleetFileCopySize int64 = (4<<30)-(1<<20)
-type FileCopyResult struct{FileName string;Size int64;SHA256 string}
+type FileCopyResult struct{FileName string `json:"fileName"`;Size int64 `json:"size"`;SHA256 string `json:"sha256"`}
 type copyStreamResult struct{size int64;digest string;err error}
 
 func fileRequest(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,method,route string,body io.Reader)(*http.Response,error){
