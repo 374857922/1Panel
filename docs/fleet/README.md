@@ -1,0 +1,49 @@
+# 1Panel Fleet
+
+1Panel Fleet is a community-oriented multi-server management extension built on top of the 1Panel `dev-v2` codebase. It aims to let one control plane manage multiple 1Panel Agents while retaining the existing 1Panel operations UI and agent capabilities.
+
+> Status: design and security-foundation phase. The current implementation contains only endpoint-validation and enrollment-token primitives. Remote node registration, mutual-TLS transport, persistence, proxying, and UI are not implemented yet.
+
+## Product goals
+
+- One control plane for multiple Linux servers.
+- Reuse existing Agent APIs for Docker, Compose, files, websites, databases, firewall, monitoring, and system operations.
+- Keep the Agent lightweight: managed nodes do not need a separate full Web panel.
+- Support private-network deployments first, including ZeroTier overlays.
+- Make secure-by-default behavior non-negotiable: mutual TLS, explicit node identity, RBAC, audit logs, and revocation.
+- Keep changes isolated from upstream code so upstream `dev-v2` can be merged regularly.
+
+## Non-goals for the first release
+
+- Reimplementing database replication clusters. Existing `cluster_*` services manage MySQL/PostgreSQL/Redis replication and are a separate concern.
+- Exposing Agent management APIs directly to the public Internet.
+- Arbitrary remote shell execution as the default automation mechanism.
+- Windows/macOS Agent support in the first Linux MVP.
+- A replacement for Kubernetes or a general-purpose orchestration platform.
+
+## Development baseline
+
+- Upstream: `1Panel-dev/1Panel`
+- Upstream branch: `dev-v2`
+- Fork: `374857922/1Panel`
+- Development branch: `feat/fleet-multi-node`
+- Initial upstream base: `34fab0a0ab461c385bd2fac3b46a08e7bd13b07b`
+- License inherited from upstream: GPL-3.0; distributed modifications must comply with the license.
+
+## Documents
+
+- [Roadmap](ROADMAP.md)
+- [Architecture](ARCHITECTURE.md)
+- [Security model](SECURITY.md)
+- [API contract](API.md)
+- [Test plan](TEST_PLAN.md)
+
+## Current code
+
+`core/utils/fleet` currently provides:
+
+- `ParseAgentEndpoint`: accepts only explicit-port HTTPS endpoints on private/overlay IP addresses; rejects hostnames, public IPs, credentials, paths, query strings, fragments, and unsafe address classes.
+- `GenerateEnrollmentToken`: generates a 256-bit URL-safe enrollment secret.
+- `HashEnrollmentToken` / `VerifyEnrollmentToken`: validate canonical token encoding and compare token hashes in constant time.
+
+Persistence must store only the token hash. Expiry, single-use consumption, rate limiting, and operator approval are responsibilities of the enrollment service and database transaction; the utility package does not claim to enforce them.

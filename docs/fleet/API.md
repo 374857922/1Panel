@@ -1,0 +1,94 @@
+# 1Panel Fleet API contract (planned)
+
+This document describes the intended API surface. It is not a claim that these endpoints already exist.
+
+## Conventions
+
+- Prefix: `/api/v2/core/fleet`.
+- Management requests use the existing Core session authentication, CSRF, and RBAC middleware.
+- Agent bootstrap endpoints are separate from ordinary management APIs and have strict rate limits.
+- Node identity is a stable UUID. Display names and IP addresses are not identities.
+- Browser requests may send a node ID, but never an upstream URL, certificate, private key, or internal proxy identity header.
+- Responses never include private keys or plaintext enrollment tokens except the one-time invitation creation response.
+
+## Planned endpoints
+
+| Method | Path | Purpose | Permission |
+|---|---|---|---|
+| POST | `/enrollments` | Create one-time enrollment invitation | Fleet administrator |
+| POST | `/enrollments/consume` | Exchange invitation + CSR for pending enrollment | Agent bootstrap token |
+| GET | `/nodes` | List nodes visible to current user | Fleet node read |
+| GET | `/nodes/{nodeID}` | Node detail | Fleet node read |
+| POST | `/nodes/{nodeID}/approve` | Approve pending node and issue certificate | Fleet administrator |
+| PATCH | `/nodes/{nodeID}` | Update name/group/labels/endpoint | Fleet node manage |
+| POST | `/nodes/{nodeID}/disable` | Disable node operations | Fleet administrator |
+| POST | `/nodes/{nodeID}/certificates/revoke` | Revoke credentials | Fleet administrator |
+| DELETE | `/nodes/{nodeID}` | Remove after revocation | Fleet administrator |
+| GET | `/nodes/{nodeID}/health` | Read last heartbeat / probe result | Fleet node read |
+
+## Enrollment request
+
+`POST /enrollments` request:
+
+```json
+{
+  "requestedNodeName": "edge-linux-01",
+  "expiresInSeconds": 600
+}
+```
+
+Response (token is returned once):
+
+```json
+{
+  "data": {
+    "invitationId": "uuid",
+    "token": "<one-time-secret>",
+    "expiresAt": "RFC3339 timestamp",
+    "joinCommand": "1pctl fleet join ..."
+  }
+}
+```
+
+The database stores only the token hash. The response must be marked `Cache-Control: no-store`; the token must be redacted from application and reverse-proxy logs.
+
+## Enrollment consume request
+
+`POST /enrollments/consume` is called by the Agent over validated HTTPS:
+
+```json
+{
+  "token": "<one-time-secret>",
+  "csr": "<PEM CSR>",
+  "node": {
+    "name": "edge-linux-01",
+    "agentVersion": "...",
+    "os": "linux",
+    "arch": "amd64"
+  }
+}
+```
+
+The server validates token format/hash/expiry/unused state, CSR signature, public-key algorithm and size, requested SAN constraints, metadata length, and source rate limits. It creates a pending record; it does not grant control-plane access before approval.
+
+## Error model
+
+Use existing Core response envelopes where compatible. Fleet-specific error codes should be stable and non-sensitive:
+
+- `FLEET_INVALID_ENDPOINT`
+- `FLEET_INVITATION_INVALID`
+- `FLEET_INVITATION_EXPIRED`
+- `FLEET_INVITATION_CONSUMED`
+- `FLEET_NODE_NOT_FOUND`
+- `FLEET_NODE_PENDING_APPROVAL`
+- `FLEET_NODE_DISABLED`
+- `FLEET_NODE_REVOKED`
+- `FLEET_CERTIFICATE_INVALID`
+- `FLEET_NODE_UNAVAILABLE`
+- `FLEET_PERMISSION_DENIED`
+
+Do not reveal whether a token hash exists, whether a node name exists, or detailed certificate parsing failures to unauthenticated callers.
+
+## Remote Agent proxy
+
+Existing Agent operation paths remain unchanged. Core selects the target node from the authenticated request, resolves its registered endpoint, checks node-scoped authorization, and proxies the request over mTLS. Internal Fleet bootstrap/heartbeat/certificate routes are not eligible for generic proxying.
