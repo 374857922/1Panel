@@ -65,6 +65,9 @@ func TestMetricHistoryAndRetention(t *testing.T){
 	s.now=func()time.Time{return now}
 	items,err:=m.Metrics(ctx,n.ID,time.Time{},time.Time{},100)
 	if err!=nil||len(items)!=1||items[0].CPUPercent==nil||*items[0].CPUPercent!=cpu||items[0].NetworkBytesRecv!=67890{t.Fatalf("metric history: %+v %v",items,err)}
+	series,err:=m.MetricSeries(ctx,[]string{n.ID},1)
+	if err!=nil||len(series.Nodes)!=1||len(series.Nodes[0].Buckets)!=1||series.Nodes[0].Buckets[0].CPU==nil||*series.Nodes[0].Buckets[0].CPU!=cpu||series.Nodes[0].Buckets[0].Epoch!=now.Unix()/300*300{t.Fatalf("series %+v %v",series,err)}
+	if _,err=m.MetricSeries(ctx,[]string{n.ID,n.ID},1);!errors.Is(err,ErrInvalidInput){t.Fatalf("duplicate series %v",err)}
 	if _,err=m.Metrics(ctx,n.ID,now.Add(-15*24*time.Hour),now,100);!errors.Is(err,ErrInvalidInput){t.Fatalf("retention window accepted: %v",err)}
 	future:=now.Add(15*24*time.Hour);s.now=func()time.Time{return future}
 	n,err=m.Get(ctx,n.ID);if err!=nil{t.Fatal(err)}

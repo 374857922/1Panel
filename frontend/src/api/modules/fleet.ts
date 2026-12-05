@@ -312,3 +312,7 @@ export interface FleetAppSummary { id: number; name: string; appKey: string; app
 export interface FleetAppNode { nodeId: string; name: string; state: string; code?: string; total: number; apps: FleetAppSummary[] }
 export const fleetAppInventory = (params: { after?: string; group?: string; page?: number; q?: string }) =>
     http.get<{ nodes: FleetAppNode[]; nextAfter?: string; page: number; pageSize: number }>(prefix + '/inventory/apps', { limit: 8, ...params }, { ...cfg, timeout: 50000 });
+
+export interface FleetMetricBucket { epoch: number; samples: number; cpuPercent: number | null; memoryPercent: number | null; rootDiskPercent: number | null }
+export interface FleetMetricSeries { from: number; to: number; step: number; nodes: Array<{nodeId:string;name:string;buckets:FleetMetricBucket[]}> }
+export const fleetMetricSeries = (ids: string[], hours: number) => http.get<FleetMetricSeries>(prefix + '/inventory/metrics', { nodes: ids.join(','), hours }, cfg);

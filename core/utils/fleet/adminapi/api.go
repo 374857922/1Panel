@@ -63,6 +63,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/inventory/containers",a.containerInventory)
 	g.GET("/inventory/apps",a.appInventory)
 	g.GET("/inventory/resources",a.resourceInventory)
+	g.GET("/inventory/metrics",a.metricSeries)
 	g.GET("/inventory/certificates", a.certificateInventory)
 	g.POST("/batch/docker/action",a.batchDockerAction)
 	g.POST("/batch/native",a.batchNative)

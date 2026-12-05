@@ -11,6 +11,7 @@
                 <el-button :disabled="busy" @click="refreshAllAction">刷新数据</el-button>
                 <el-button :disabled="busy" @click="showCertificateInventory = true">{{ t('fleetDialogs.certificateInventory') }}</el-button>
                 <el-button :disabled="busy" @click="showAppCenter = true">统一应用管理</el-button>
+                <el-button :disabled="busy" @click="showMetricCenter = true">集群历史监控</el-button>
                 <el-button :disabled="busy" @click="showOperationCenter = true">运维任务中心</el-button>
                 <el-button :disabled="busy" @click="showAudit = true">{{ t('fleetDialogs.audit') }}</el-button>
                 <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openNativeBatch">多节点批量运维</el-button>
@@ -631,6 +632,7 @@
         <FleetAuditDialog v-model="showAudit" />
         <FleetOperationCenter v-model="showOperationCenter" />
         <FleetAppCenter v-model="showAppCenter" :groups="groups" :targets="selectedRows.filter(row => row.state === 'approved')" />
+        <FleetMetricCenter v-model="showMetricCenter" :nodes="resourceNodes" />
         <FleetCertificateRotationDialog
             v-if="rotationTarget"
             v-model="showRotation"
@@ -650,6 +652,7 @@ import { useI18n } from 'vue-i18n';
 import FleetAuditDialog from './FleetAuditDialog.vue';
 import FleetOperationCenter from './FleetOperationCenter.vue';
 import FleetAppCenter from './FleetAppCenter.vue';
+import FleetMetricCenter from './FleetMetricCenter.vue';
 import FleetCertificateInventoryDialog from './FleetCertificateInventoryDialog.vue';
 import FleetCertificateRotationDialog from './FleetCertificateRotationDialog.vue';
 import { downloadFleetPairing } from './pairing-download';
@@ -747,6 +750,7 @@ const certificateState = ref<'idle' | 'missing' | 'ready' | 'unavailable'>('idle
 const showAudit = ref(false);
 const showOperationCenter = ref(false);
 const showAppCenter = ref(false);
+const showMetricCenter = ref(false);
 const showCertificateInventory = ref(false);
 const showRotation = ref(false);
 const rotationTarget = ref<{ node: FleetNode; fingerprint: string }>();
@@ -1412,7 +1416,7 @@ async function copyText(value: string) {
 }
 async function refreshAutomatically() {
     if (!autoRefresh.value || busy.value || document.hidden || selectedRows.value.length ||
-        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showOperationCenter.value || showAppCenter.value || showRotation.value || showCertificateInventory.value || showNativeBatch.value || showAgentUpgrade.value || showFileTransfer.value || chosenContainers.value.length) return;
+        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showOperationCenter.value || showAppCenter.value || showMetricCenter.value || showRotation.value || showCertificateInventory.value || showNativeBatch.value || showAgentUpgrade.value || showFileTransfer.value || chosenContainers.value.length) return;
     busy.value = true;
     try {
         await Promise.all([loadNodes(), loadSummary(), loadGroups(), loadResources()]);

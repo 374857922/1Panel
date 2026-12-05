@@ -102,13 +102,31 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 			if r.Method==http.MethodGet&&r.URL.Path=="/api/v2/internal/terminal/capabilities"{w.Header().Set("Content-Type","application/json");_,_=io.WriteString(w,`{"code":200,"data":{"apiKeyLeaseVersion":1}}`);return}
 			if r.Header.Get("Cookie")!=""||r.Header.Get("Authorization")!=""||r.Header.Get("X-CSRF-Token")!=""{http.Error(w,"credential header leaked",400);return}
 			if r.Header.Get("X-Panel-User")!="admin"{http.Error(w,"audit identity missing",400);return}
+			// Separate catalog IDs on each node deliberately prevent accidental ID reuse.
+			catalogID:=uint64(17);if strings.HasPrefix(id,"b"){catalogID=29}
+			if r.Header.Get("X-Forwarded-Host")==""&&r.Method==http.MethodGet{
+				switch r.URL.Path{
+				case "/api/v2/apps/detail/node/redis/7.4":
+					_ = json.NewEncoder(w).Encode(map[string]any{"code":200,"data":map[string]any{"id":catalogID}});return
+				case "/api/v2/apps/installed/info/1":
+					_ = json.NewEncoder(w).Encode(map[string]any{"code":200,"data":map[string]any{"id":1,"name":name,"appKey":"redis","version":"7.3","env":map[string]string{"PASSWORD":"secret-test-value"}}});return
+				}
+			}
 			// Orchestrator requests intentionally carry no browser forwarding headers.
 			if r.Header.Get("X-Forwarded-Host")==""&&r.Method==http.MethodPost{
 				taskMu.Lock();defer taskMu.Unlock()
-				var req struct{TaskID string `json:"taskID"`;Name string `json:"name"`}
+				var req struct{TaskID string `json:"taskID"`;Name string `json:"name"`;AppDetailID uint64 `json:"appDetailId"`;InstallID uint64 `json:"installId"`;Operate string `json:"operate"`}
 				if json.NewDecoder(r.Body).Decode(&req)!=nil{http.Error(w,"bad task request",400);return}
 				w.Header().Set("Content-Type","application/json")
 				switch r.URL.Path{
+				case "/api/v2/apps/installed/search":
+					_ = json.NewEncoder(w).Encode(map[string]any{"code":200,"data":map[string]any{"total":1,"items":[]map[string]any{{"id":1,"name":name,"appKey":"redis","version":"7.3","status":"Running","env":map[string]string{"PASSWORD":"secret-test-value"}}}}});return
+				case "/api/v2/apps/install":
+					if req.AppDetailID!=catalogID||req.TaskID==""{http.Error(w,"wrong catalog ID",400);return}
+					tasks[req.TaskID]=0;_,_=io.WriteString(w,`{"code":200}`);return
+				case "/api/v2/apps/installed/op":
+					if req.InstallID!=1||req.Operate!="sync"{http.Error(w,"wrong app",400);return}
+					_,_=io.WriteString(w,`{"code":200}`);return
 				case "/api/v2/containers/compose/test":
 					if req.Name!=name||req.TaskID!=""{http.Error(w,"wrong preflight target",400);return}
 					_,_=io.WriteString(w,`{"code":200,"data":true}`);return
@@ -387,6 +405,34 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 			var result struct{Data batchActionResult}
 			if err:=json.Unmarshal(call("POST","/nodes/"+item.NodeID+"/operations/"+item.OperationID+"/reconcile","{}",200),&result);err!=nil||result.Data.State!="confirmed"{t.Fatalf("reconcile %+v %v",result,err)}
 			op,e:=m.Operation(ctx,item.NodeID,item.OperationID);if e!=nil||op.State!="confirmed"||op.ResourceID!=item.TaskID||op.FinishedAt==nil{t.Fatalf("stored result %+v %v",op,e)}
+		}
+	})
+
+	t.Run("application inventory and local catalog resolution",func(t *testing.T){
+		raw:=call("GET","/inventory/apps?limit=8","",200)
+		if bytes.Contains(raw,[]byte("secret-test-value")){t.Fatal("inventory leaked native environment")}
+		var page struct{Data struct{Nodes []appInventoryNode `json:"nodes"`} `json:"data"`}
+		if e:=json.Unmarshal(raw,&page);e!=nil||len(page.Data.Nodes)!=2{t.Fatalf("inventory %+v %v",page,e)}
+		for _,row:=range page.Data.Nodes{if row.State!="online"||len(row.Apps)!=1||row.Apps[0].ID!=1{t.Fatalf("app inventory %+v",row)}}
+		targets:=[]nativeBatchTarget{}
+		for _,node:=range []registry.Node{a,b}{
+			body,_:=json.Marshal(map[string]any{"appKey":"redis","version":"7.4","name":"redis-test","params":map[string]any{}})
+			targets=append(targets,nativeBatchTarget{NodeID:node.ID,Body:body})
+		}
+		var results struct{Data []batchActionResult}
+		body,_:=json.Marshal(nativeBatchRequest{Action:"app.install",Targets:targets,DryRun:true})
+		if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=2{t.Fatalf("install preview %+v %v",results,e)}
+		for _,row:=range results.Data{if row.State!="ready"||row.OperationID!=""{t.Fatalf("preflight %+v",row)}}
+		body,_=json.Marshal(nativeBatchRequest{Action:"app.install",Targets:targets,Confirm:true})
+		if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=2{t.Fatalf("install %+v %v",results,e)}
+		for _,row:=range results.Data{if row.State!="submitted"||row.TaskID==""{t.Fatalf("install dispatch %+v",row)}}
+		for _,node:=range []registry.Node{a,b}{
+			payload,_:=json.Marshal(map[string]any{"installId":1,"operate":"sync","expectedName":"stale-name"})
+			body,_=json.Marshal(nativeBatchRequest{Action:"app.operate",Targets:[]nativeBatchTarget{{NodeID:node.ID,Body:payload}},Confirm:true})
+			if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=1||results.Data[0].Code!="APP_PREFLIGHT_FAILED"||results.Data[0].OperationID!=""{t.Fatalf("stale selection %+v %v",results,e)}
+			payload,_=json.Marshal(map[string]any{"installId":1,"operate":"sync","expectedName":node.Name})
+			body,_=json.Marshal(nativeBatchRequest{Action:"app.operate",Targets:[]nativeBatchTarget{{NodeID:node.ID,Body:payload}},Confirm:true})
+			if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=1||results.Data[0].State!="confirmed"{t.Fatalf("sync %+v %v",results,e)}
 		}
 	})
 
