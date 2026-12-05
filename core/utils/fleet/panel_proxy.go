@@ -144,6 +144,7 @@ func NewLocalPanelProxy(socketPath string)http.Handler{
 		select{case sem<-struct{}{}:defer func(){<-sem}();default:http.Error(w,"panel proxy busy",http.StatusTooManyRequests);return}
 		if TerminalRoute(r.Method,r.URL){
 			if !TerminalRequestAllowed(r)||!validTerminalIdentity(r.Header,time.Now()){http.Error(w,"terminal authorization required",403);return}
+			if !supportsNativeTerminalLease(r.Context(),client){http.Error(w,"native Agent terminal lease unavailable",503);return}
 			proxyTerminal(w,r,transport,&url.URL{Scheme:"http",Host:"unix"},true)
 			return
 		}

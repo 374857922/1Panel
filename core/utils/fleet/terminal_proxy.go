@@ -3,6 +3,8 @@ package fleet
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -112,4 +114,20 @@ func proxyTerminal(w http.ResponseWriter,r *http.Request,transport http.RoundTri
 		ErrorHandler:func(w http.ResponseWriter,_ *http.Request,_ error){http.Error(w,"remote terminal unavailable",502)},
 	}
 	proxy.ServeHTTP(w,r)
+}
+
+// Query only the fixed internal Unix-socket endpoint; never expose it through
+// the remote allowlist. Older Agents that ignore leases must fail closed.
+func supportsNativeTerminalLease(ctx context.Context,client *http.Client)bool{
+	ctx,cancel:=context.WithTimeout(ctx,3*time.Second);defer cancel()
+	req,err:=http.NewRequestWithContext(ctx,http.MethodGet,"http://unix/api/v2/internal/terminal/capabilities",nil)
+	if err!=nil{return false}
+	resp,err:=client.Do(req)
+	if err!=nil{return false}
+	defer resp.Body.Close()
+	if resp.StatusCode!=200{return false}
+	raw,err:=io.ReadAll(io.LimitReader(resp.Body,4097))
+	if err!=nil||len(raw)>4096{return false}
+	var body struct{Code int `json:"code"`;Data struct{APIKeyLeaseVersion int `json:"apiKeyLeaseVersion"`} `json:"data"`}
+	return json.Unmarshal(raw,&body)==nil&&body.Code==200&&body.Data.APIKeyLeaseVersion>=1
 }

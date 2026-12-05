@@ -83,6 +83,7 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		d:=&testDocker{id:id}
 		filePath:=filepath.Join(t.TempDir(),"same-name.bin")
 		panel:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+			if r.Method==http.MethodGet&&r.URL.Path=="/api/v2/internal/terminal/capabilities"{w.Header().Set("Content-Type","application/json");_,_=io.WriteString(w,`{"code":200,"data":{"apiKeyLeaseVersion":1}}`);return}
 			if r.Header.Get("Cookie")!=""||r.Header.Get("Authorization")!=""||r.Header.Get("X-CSRF-Token")!=""{http.Error(w,"credential header leaked",400);return}
 			if r.Header.Get("X-Panel-User")!="admin"{http.Error(w,"audit identity missing",400);return}
 			if fleet.TerminalRoute(r.Method,r.URL){

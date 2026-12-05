@@ -218,3 +218,5 @@ new connections/revalidation; existing sessions are bounded by the lease, not
 guaranteed to close immediately. The test uses two synthetic WebSocket echo
 handlers, not real SSH or Docker exec. Production terminal acceptance tests,
 including logout and lost connectivity, remain required.
+
+The Fleet Agent checks the native Agent's fixed internal lease capability over the local Unix socket before every terminal operation; an older or unavailable native Agent is rejected. The capability endpoint is not exposed remotely.
