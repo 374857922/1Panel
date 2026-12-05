@@ -9,6 +9,8 @@
                 <el-button v-if="currentNode !== 'local'" :disabled="busy" @click="returnToCore">返回主控</el-button>
                 <el-switch v-model="autoRefresh" active-text="自动刷新（30秒）" />
                 <el-button :disabled="busy" @click="refreshAllAction">刷新数据</el-button>
+                <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openNativeBatch">多节点批量运维</el-button>
+                <el-button :disabled="busy || transferNodes.length < 2" @click="openFileTransfer">跨节点文件传输</el-button>
                 <el-button type="primary" :disabled="busy" @click="openEnrollment">注册服务器</el-button>
             </div>
         </div>
@@ -42,6 +44,40 @@
                 <span class="summary-hint danger-text">终态节点</span>
             </el-card>
         </div>
+
+        <el-card class="section-card">
+            <template #header>
+                <div class="section-heading">
+                    <span>跨节点容器总览</span>
+                    <div class="header-actions">
+                        <el-button size="small" :disabled="busy" @click="refreshFleetInventory">刷新容器</el-button>
+                        <el-button v-if="containerInventoryNextAfter" size="small" :disabled="busy" @click="loadMoreFleetInventory">下一页节点</el-button>
+                    </div>
+                </div>
+            </template>
+            <el-table :data="fleetInventory.nodes" row-key="nodeId" empty-text="点击刷新容器读取已启用节点">
+                <el-table-column prop="name" label="服务器" min-width="160" />
+                <el-table-column prop="state" label="采集状态" width="110" />
+                <el-table-column prop="containers" label="容器数" width="90" />
+                <el-table-column prop="code" label="说明" min-width="160" />
+            </el-table>
+            <el-table :data="fleetInventory.containers" :row-key="containerRowKey" empty-text="当前节点页没有可展示的容器">
+                <el-table-column prop="nodeName" label="服务器" min-width="130" />
+                <el-table-column label="容器" min-width="150">
+                    <template #default="{ row }">{{ (row.container.names || []).join(', ') || row.container.id.slice(0, 12) }}</template>
+                </el-table-column>
+                <el-table-column prop="container.image" label="镜像" min-width="180" show-overflow-tooltip />
+                <el-table-column prop="container.status" label="状态" min-width="110" />
+                <el-table-column label="操作" width="170">
+                    <template #default="{ row }">
+                        <el-button link :disabled="busy" @click="operateFleetContainer(row, 'start')">启动</el-button>
+                        <el-button link :disabled="busy" @click="operateFleetContainer(row, 'stop')">停止</el-button>
+                        <el-button link :disabled="busy" @click="operateFleetContainer(row, 'restart')">重启</el-button>
+                    </template>
+                </el-table-column>
+            </el-table>
+            <div class="helper-text">离线、未启用 Docker 或探测失败的节点会单独标记，不会被当作空容器列表。</div>
+        </el-card>
 
         <el-card class="section-card">
             <template #header>
@@ -367,6 +403,33 @@
                 </template>
                 <el-empty v-else description="暂无主机快照，请对节点执行探测" />
 
+                <template v-if="selected.state === 'approved' && health?.health">
+                    <div class="subsection-heading">
+                        <h3>历史资源指标（最近 24 小时）</h3>
+                        <el-button size="small" :disabled="busy" @click="refreshMetricSamples">刷新历史</el-button>
+                    </div>
+                    <el-table :data="metricSamples" row-key="id" max-height="260" empty-text="暂无历史指标；需启用周期监控并等待采样">
+                        <el-table-column label="采样时间" min-width="160">
+                            <template #default="{ row }">{{ formatTime(row.observedAt) }}</template>
+                        </el-table-column>
+                        <el-table-column label="CPU" width="80">
+                            <template #default="{ row }">{{ row.cpuPercent == null ? '—' : row.cpuPercent.toFixed(1) + '%' }}</template>
+                        </el-table-column>
+                        <el-table-column label="内存" width="90">
+                            <template #default="{ row }">{{ row.memoryPercent == null ? '—' : row.memoryPercent.toFixed(1) + '%' }}</template>
+                        </el-table-column>
+                        <el-table-column label="磁盘" width="90">
+                            <template #default="{ row }">{{ row.rootDiskPercent == null ? '—' : row.rootDiskPercent.toFixed(1) + '%' }}</template>
+                        </el-table-column>
+                        <el-table-column label="网络发送累计" min-width="115">
+                            <template #default="{ row }">{{ formatBytes(row.networkBytesSent) }}</template>
+                        </el-table-column>
+                        <el-table-column label="网络接收累计" min-width="115">
+                            <template #default="{ row }">{{ formatBytes(row.networkBytesRecv) }}</template>
+                        </el-table-column>
+                    </el-table>
+                </template>
+
                 <template v-if="selected.state === 'approved' && health?.health?.capabilities?.includes('docker')">
                     <div class="subsection-heading">
                         <h3>Docker 容器</h3>
@@ -400,6 +463,75 @@
             </div>
         </el-drawer>
 
+        <el-dialog v-model="showNativeBatch" title="多节点批量运维" width="min(720px, 96vw)" :close-on-click-modal="false">
+            <p>目标节点：{{ selectedRows.filter(row => row.state === 'approved').map(row => row.displayName || row.name).join('、') }}</p>
+            <el-form label-width="105px">
+                <el-form-item label="操作类型">
+                    <el-select v-model="nativeBatchAction" style="width: 100%">
+                        <el-option label="Compose 创建" value="compose.create" />
+                        <el-option label="Compose 启停/重启" value="compose.operate" />
+                        <el-option label="Compose 更新" value="compose.update" />
+                        <el-option label="应用安装" value="app.install" />
+                        <el-option label="已安装应用操作（更新/卸载/启停）" value="app.operate" />
+                        <el-option label="创建备份" value="backup.create" />
+                        <el-option label="恢复备份（危险操作）" value="backup.restore" />
+                    </el-select>
+                </el-form-item>
+                <el-form-item label="原生 API 参数">
+                    <el-input v-model="nativeBatchBody" type="textarea" :rows="10" placeholder="粘贴对应 1Panel 原生 API 的 JSON 请求体；本次将对所选节点使用相同参数" />
+                </el-form-item>
+                <el-form-item label="预检查">
+                    <el-switch v-model="nativeBatchDryRun" active-text="仅预检查，不执行" />
+                </el-form-item>
+                <el-form-item v-if="nativeBatchAction === 'backup.restore'" label="恢复确认">
+                    <el-checkbox v-model="nativeBatchConfirm">我已确认目标节点及备份数据，允许执行恢复</el-checkbox>
+                </el-form-item>
+            </el-form>
+            <el-alert v-if="nativeBatchAction === 'backup.restore'" type="warning" :closable="false" title="恢复操作可能覆盖目标服务器现有数据。请先执行预检查，并确保有可用的独立备份。" />
+            <el-table v-if="nativeBatchResults.length" :data="nativeBatchResults" row-key="nodeId">
+                <el-table-column prop="nodeId" label="节点 ID" min-width="180" />
+                <el-table-column prop="state" label="结果" width="110" />
+                <el-table-column prop="code" label="说明" min-width="180" />
+            </el-table>
+            <template #footer>
+                <el-button :disabled="busy" @click="showNativeBatch = false">关闭</el-button>
+                <el-button type="primary" :disabled="busy || (nativeBatchAction === 'backup.restore' && !nativeBatchDryRun && !nativeBatchConfirm)" @click="submitNativeBatch">{{ nativeBatchDryRun ? '执行预检查' : '开始批量操作' }}</el-button>
+            </template>
+        </el-dialog>
+
+        <el-dialog v-model="showFileTransfer" title="跨服务器文件传输" width="min(650px, 96vw)" :close-on-click-modal="false">
+            <el-form label-width="115px">
+                <el-form-item label="源服务器">
+                    <el-select v-model="fileTransfer.sourceNodeId" style="width: 100%">
+                        <el-option v-for="node in transferNodes" :key="node.id" :label="node.displayName || node.name" :value="node.id" />
+                    </el-select>
+                </el-form-item>
+                <el-form-item label="源文件绝对路径">
+                    <el-input v-model="fileTransfer.sourcePath" placeholder="/opt/data/archive.tar.zst" />
+                </el-form-item>
+                <el-form-item label="目标服务器">
+                    <el-select v-model="fileTransfer.destinationNodeId" style="width: 100%">
+                        <el-option v-for="node in transferNodes" :key="node.id" :label="node.displayName || node.name" :value="node.id" />
+                    </el-select>
+                </el-form-item>
+                <el-form-item label="目标目录">
+                    <el-input v-model="fileTransfer.destinationDir" placeholder="/opt/backup" />
+                </el-form-item>
+                <el-form-item label="覆盖同名文件">
+                    <el-switch v-model="fileTransfer.overwrite" />
+                </el-form-item>
+                <el-form-item label="确认执行">
+                    <el-checkbox v-model="fileTransfer.confirm">我已核对源路径、目标服务器及目标目录</el-checkbox>
+                </el-form-item>
+            </el-form>
+            <el-alert v-if="fileTransferResult" :type="fileTransferResult.state === 'confirmed' ? 'success' : 'info'" :closable="false" :title="fileTransferResult.state === 'confirmed' ? ('传输校验成功：' + fileTransferResult.fileName + ' · SHA-256 ' + fileTransferResult.sha256) : '预检查完成：节点和路径参数通过基础校验'" />
+            <template #footer>
+                <el-button :disabled="busy" @click="preflightFileTransfer">预检查</el-button>
+                <el-button :disabled="busy" @click="showFileTransfer = false">关闭</el-button>
+                <el-button type="primary" :disabled="busy || !fileTransfer.confirm" @click="executeFileTransfer">开始传输</el-button>
+            </template>
+        </el-dialog>
+
         <el-dialog v-model="showApprove" title="审批服务器注册" width="520px">
             <p>请确认目标服务器身份和 CSR 指纹均已通过独立可信渠道核验。</p>
             <el-input v-model="approvalFingerprint" placeholder="粘贴并核对 CSR SHA-256 指纹" />
@@ -426,8 +558,10 @@ import { useGlobalStore } from '@/composables/useGlobalStore';
 import {
     fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation,
     fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch, fleetBatch,
+    fleetMetrics, fleetContainerInventory, fleetBatchDockerAction, fleetBatchNative, fleetTransferFile,
     type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
     type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction, type FleetBatchAction, type FleetBatchResult,
+    type FleetMetricSample, type FleetContainerInventory, type FleetNativeAction,
 } from '@/api/modules/fleet';
 
 const { currentNode } = useGlobalStore();
@@ -504,6 +638,19 @@ const selected = ref<FleetNode>();
 const health = ref<FleetHealth>();
 const certificate = ref<FleetCertificate>();
 const containers = ref<FleetContainer[]>([]);
+const metricSamples = ref<FleetMetricSample[]>([]);
+const fleetInventory = ref<FleetContainerInventory>({ nodes: [], containers: [] });
+const containerInventoryNextAfter = ref('');
+const showNativeBatch = ref(false);
+const nativeBatchAction = ref<FleetNativeAction>('compose.operate');
+const nativeBatchBody = ref('{}');
+const nativeBatchDryRun = ref(true);
+const nativeBatchConfirm = ref(false);
+const nativeBatchResults = ref<Array<{ nodeId: string; operationId?: string; state: string; code?: string }>>([]);
+const showFileTransfer = ref(false);
+const fileTransfer = ref({ sourceNodeId: '', destinationNodeId: '', sourcePath: '', destinationDir: '', overwrite: false, confirm: false });
+const fileTransferResult = ref<{ state: string; fileName?: string; sha256?: string }>();
+const transferNodes = computed(() => nodes.value.filter(node => node.state === 'approved' && node.connectivity === 'online'));
 const operations = ref<FleetOperation[]>([]);
 const busy = ref(false);
 const error = ref('');
@@ -674,6 +821,7 @@ function clearDetailData() {
     certificate.value = undefined;
     containers.value = [];
     operations.value = [];
+    metricSamples.value = [];
     approvalFingerprint.value = '';
 }
 function openDetail(node: FleetNode) {
@@ -685,6 +833,7 @@ function openDetail(node: FleetNode) {
         selected.value = detail.data;
         health.value = status.data;
         if (node.state === 'approved') {
+            try { metricSamples.value = (await fleetMetrics(node.id)).data || []; } catch { metricSamples.value = []; }
             try { certificate.value = (await fleetCertificate(node.id)).data; }
             catch { certificate.value = undefined; }
             operations.value = (await fleetOperations(node.id)).data || [];
@@ -864,6 +1013,81 @@ function refreshContainers() {
         const node = selected.value;
         if (!node || node.state !== 'approved') return;
         containers.value = (await fleetContainers(node.id)).data || [];
+    });
+}
+function refreshMetricSamples() {
+    return run(async () => {
+        if (selected.value) metricSamples.value = (await fleetMetrics(selected.value.id)).data || [];
+    });
+}
+function containerRowKey(row: { nodeId: string; container: FleetContainer }) {
+    return row.nodeId + ':' + row.container.id;
+}
+function refreshFleetInventory() {
+    return run(async () => {
+        fleetInventory.value = (await fleetContainerInventory()).data || { nodes: [], containers: [] };
+        containerInventoryNextAfter.value = fleetInventory.value.nextAfter || '';
+    });
+}
+function loadMoreFleetInventory() {
+    return run(async () => {
+        if (!containerInventoryNextAfter.value) return;
+        const next = (await fleetContainerInventory(containerInventoryNextAfter.value)).data;
+        fleetInventory.value = {
+            nodes: [...fleetInventory.value.nodes, ...(next.nodes || [])],
+            containers: [...fleetInventory.value.containers, ...(next.containers || [])],
+        };
+        containerInventoryNextAfter.value = next.nextAfter || '';
+    });
+}
+function operateFleetContainer(row: { nodeId: string; nodeName: string; container: FleetContainer }, action: FleetAction) {
+    return run(async () => {
+        if (!window.confirm(row.nodeName + '\\n' + action + ' 容器 ' + row.container.id + '？')) return;
+        const result = (await fleetBatchDockerAction([{ nodeId: row.nodeId, containerId: row.container.id }], action)).data || [];
+        if (result[0]?.state !== 'confirmed') throw new Error('operation unconfirmed');
+        await refreshFleetInventory();
+    });
+}
+function openNativeBatch() {
+    if (busy.value || !selectedRows.value.some(row => row.state === 'approved')) return;
+    nativeBatchResults.value = [];
+    nativeBatchAction.value = 'compose.operate';
+    nativeBatchBody.value = '{}';
+    nativeBatchDryRun.value = true;
+    nativeBatchConfirm.value = false;
+    showNativeBatch.value = true;
+}
+function submitNativeBatch() {
+    return run(async () => {
+        let body: object;
+        try { body = JSON.parse(nativeBatchBody.value || '{}'); } catch { throw new Error('invalid JSON'); }
+        const targets = selectedRows.value.filter(row => row.state === 'approved').map(row => row.id);
+        nativeBatchResults.value = (await fleetBatchNative(nativeBatchAction.value, targets, body, nativeBatchDryRun.value, nativeBatchConfirm.value)).data || [];
+        if (!nativeBatchDryRun.value) await refreshAll();
+    });
+}
+function openFileTransfer() {
+    if (transferNodes.value.length < 2) return;
+    fileTransfer.value = {
+        sourceNodeId: transferNodes.value[0].id,
+        destinationNodeId: transferNodes.value[1].id,
+        sourcePath: '',
+        destinationDir: '',
+        overwrite: false,
+        confirm: false,
+    };
+    fileTransferResult.value = undefined;
+    showFileTransfer.value = true;
+}
+function preflightFileTransfer() {
+    return run(async () => {
+        fileTransferResult.value = (await fleetTransferFile({ ...fileTransfer.value, confirm: false, dryRun: true })).data;
+    });
+}
+function executeFileTransfer() {
+    return run(async () => {
+        fileTransferResult.value = (await fleetTransferFile({ ...fileTransfer.value, confirm: true, dryRun: false })).data;
+        notice.value = '跨节点文件传输完成，SHA-256 校验通过。';
     });
 }
 function refreshOperations() {
