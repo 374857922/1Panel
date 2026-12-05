@@ -81,7 +81,7 @@ Every installation has a control-plane ID. Every remote Agent receives a stable 
 
 Certificate identity uses URI SANs:
 
-- Control plane client certificate: `spiffe://<control-plane-id>/control-plane/<control-plane-id>`.
+- Per-node control plane client certificate: `spiffe://<control-plane-id>/control-plane/<control-plane-id>/node/<node-id>`. Each node gets a distinct Core client keypair retained only by Core.
 - Agent server certificate: `spiffe://<control-plane-id>/node/<node-id>` plus the registered IP SAN.
 
 Core verifies the Agent certificate chain, serverAuth EKU, URI SAN node ID, IP SAN, expiry, and revocation. Agent verifies the Core certificate chain, clientAuth EKU, and control-plane URI SAN. Certificate serials are tracked for revocation.
