@@ -11,6 +11,7 @@ import (
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 var (
@@ -29,7 +30,11 @@ type Store struct {
 	now func() time.Time
 }
 
-func New(db *gorm.DB) *Store { return &Store{db: db, now: time.Now} }
+func New(db *gorm.DB) *Store {
+	// SQL logging must not expose invitation digests or user-supplied CSR data.
+	// Structured, redacted operation audit belongs at the service boundary.
+	return &Store{db: db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}), now: time.Now}
+}
 
 type IssuedInvitation struct {
 	Invitation Invitation `json:"invitation"`

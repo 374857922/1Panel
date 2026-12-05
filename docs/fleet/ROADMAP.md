@@ -37,12 +37,14 @@ Acceptance: a test Agent can enroll using a one-time invitation, remains pending
 
 ## Stage 2 — node registry and lifecycle (P0)
 
+Implemented in the internal store: node/invitation schema and migration, bound invitations, atomic expiry/replay checks, pending-to-approved transition with CSR fingerprint confirmation, terminal revocation, and cursor-bounded read operations. No HTTP routes or certificate delivery yet. Revoked records retain unique names/endpoints; a deliberate replacement workflow is still needed.
+
 - [ ] Add Core database models and migrations for nodes, enrollment invitations, and certificate metadata.
 - [ ] Implement node create/list/detail/update/disable/delete operations.
 - [ ] Add node labels and groups, with stable UUIDs independent of display names or IP addresses.
 - [ ] Add heartbeat and health status with last-seen timestamps and stale/offline transitions.
 - [ ] Record Agent version, 1Panel version, OS, architecture, CPU, memory, and selected capabilities.
-- [ ] Add duplicate identity and duplicate endpoint handling.
+- [x] Reject duplicate node names and canonical endpoints in the database.
 
 Acceptance: a control plane can register, approve, list, disable, revoke, and remove two Linux Agents without changing the local Agent behavior.
 

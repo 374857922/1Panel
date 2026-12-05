@@ -2,7 +2,7 @@
 
 1Panel Fleet is a community-oriented multi-server management extension built on top of the 1Panel `dev-v2` codebase. It aims to let one control plane manage multiple 1Panel Agents while retaining the existing 1Panel operations UI and agent capabilities.
 
-> Status: design and security-foundation phase. The current implementation contains only endpoint-validation and enrollment-token primitives. Remote node registration, mutual-TLS transport, persistence, proxying, and UI are not implemented yet.
+> Status: certificate primitives and persistent enrollment registry implemented. No network enrollment endpoints, authenticated transport, certificate delivery or remote operation UI are enabled yet.
 
 ## Product goals
 
@@ -50,4 +50,4 @@
 - `IssueAgentCertificate` / `IssueControlPlaneClientCertificate`: issue node-bound server and per-node Core client certificates using registry-approved identity values.
 - `VerifyAgentCertificate` / `VerifyControlPlaneClientCertificate`: verify the CA chain, EKU, node/control-plane URI identity, certificate lifetime, and registered IP SAN.
 
-Persistence must store only the token hash. Expiry, single-use consumption, rate limiting, and operator approval are responsibilities of the enrollment service and database transaction; the utility package does not claim to enforce them.
+The internal `core/utils/fleet/registry` package adds SQLite/GORM migrations, name/endpoint-bound invitations, one-time consumption with rollback, CSR validation, pending approval, bounded node listing, and terminal registry revocation. Approval must match a CSR fingerprint verified out-of-band by the administrator. Approval does not issue a certificate or authorize remote access. Revocation does not yet terminate any network connections. Network admission, request limits, audit integration, certificate storage/delivery, and authorization remain required before enabling any endpoints.

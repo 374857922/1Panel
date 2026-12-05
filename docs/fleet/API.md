@@ -92,3 +92,7 @@ Do not reveal whether a token hash exists, whether a node name exists, or detail
 ## Remote Agent proxy
 
 Existing Agent operation paths remain unchanged. Core selects the target node from the authenticated request, resolves its registered endpoint, checks node-scoped authorization, and proxies the request over mTLS. Internal Fleet bootstrap/heartbeat/certificate routes are not eligible for generic proxying.
+
+## Registry implementation notes (2026-12-05)
+
+The internal store now requires the administrator to select the canonical private HTTPS endpoint and node name when issuing an invitation; enrollment cannot override them. The upcoming approval API must require the expected CSR SHA-256 fingerprint and authenticated operator identity. The fingerprint must be obtained through a trusted out-of-band channel, not merely copied from the pending node displayed by Core. Invitation TTL is limited to 60–900 seconds. None of the planned network endpoints are registered yet. Do not expose the store directly; authorization, rate limits, generic error responses, and audit policy are mandatory at the HTTP boundary.

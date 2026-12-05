@@ -54,3 +54,7 @@ The repository currently declares Go `1.27.3` in both Go modules. CI and local d
 ## First implementation slice test result
 
 The standalone Fleet utility tests for endpoint validation, enrollment-token handling, CA creation/loading, Agent CSR generation, node certificate issuance, and certificate identity verification were run with Go 1.23.2 using only the standard library. `go test -race -count=1 ./...` and `go vet ./...` passed in the isolated utility module. This is not a full Core/Agent build or an end-to-end mTLS integration test of the whole 1Panel repository.
+
+## Persistent registry tests
+
+The focused Fleet CI now includes the registry subpackage and runs race-enabled tests and vet. New tests cover idempotent schema creation, token digest storage and redaction, canonical endpoints, CSR validation, expiry boundary, revoked invitations, replay, sixteen concurrent consume attempts, rollback after duplicate endpoint, fingerprint mismatch, terminal node revocation, and bounded cursor listing. These tests use a real temporary SQLite database with one pooled connection. Multi-connection contention and full application migration/bootstrap still require separate integration tests. Check the Actions run for actual results.
