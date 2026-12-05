@@ -1,7 +1,7 @@
 package router
 
 func commonGroups() []CommonRouter {
-	return []CommonRouter{
+	return append([]CommonRouter{
 		&BaseRouter{},
 		&BackupRouter{},
 		&LogRouter{},
