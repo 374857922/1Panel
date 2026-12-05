@@ -73,6 +73,32 @@ func VerifyControlPlaneClientCertificate(certificatePEM, rootsPEM []byte, contro
 	return nil
 }
 
+// verifyControlPlaneClientCertificateLifetime validates the certificate's
+// chain and node-scoped identity at a time inside its signed validity window.
+// It is used only when loading an already-installed pairing: an expired Core
+// client certificate must not prevent the Agent from starting, because Core
+// renews it on the next authenticated management request. Live TLS handshakes
+// continue to use VerifyControlPlaneClientCertificate with the current time.
+func verifyControlPlaneClientCertificateLifetime(certificatePEM, rootsPEM []byte, controlPlaneID, nodeID string) error {
+	leaf, err := parseLeafCertificate(certificatePEM)
+	if err != nil {
+		return err
+	}
+	root, err := parseLeafCertificate(rootsPEM)
+	if err != nil || !root.IsCA {
+		return ErrInvalidCA
+	}
+	validationTime := leaf.NotBefore
+	if root.NotBefore.After(validationTime) {
+		validationTime = root.NotBefore
+	}
+	validationTime = validationTime.Add(time.Second)
+	if !validationTime.Before(leaf.NotAfter) || !validationTime.Before(root.NotAfter) {
+		return ErrInvalidCertificate
+	}
+	return VerifyControlPlaneClientCertificate(certificatePEM, rootsPEM, controlPlaneID, nodeID, validationTime)
+}
+
 func parseLeafCertificate(certificatePEM []byte) (*x509.Certificate, error) {
 	block, err := decodeSinglePEM(certificatePEM, fleetCertificatePEMType)
 	if err != nil {
