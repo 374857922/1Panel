@@ -106,6 +106,8 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 				w.Header().Set("Content-Disposition","attachment; filename=same-name.bin")
 				http.ServeContent(w,r,"same-name.bin",st.ModTime(),f);return
 			}
+			// Consume native JSON bodies before returning a response, like the real bind handlers.
+			if _,err:=io.Copy(io.Discard,r.Body);err!=nil{http.Error(w,"request read",400);return}
 			w.Header().Set("X-Op-Resolved","eyJvayI6dHJ1ZX0")
 			w.Header().Set("Content-Type","application/json")
 			_ = json.NewEncoder(w).Encode(map[string]string{"node":name,"path":r.URL.Path})
@@ -150,7 +152,9 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 			{"POST","/api/v2/logs/tasks/read"},
 			{"GET","/api/v2/logs/tasks/executing/count"},
 		}{
-			req:=httptest.NewRequest(route.method,route.path+"?q=ok&operateNode=attacker",strings.NewReader("{}"))
+			var body io.Reader
+			if route.method==http.MethodPost{body=strings.NewReader("{}")}
+			req:=httptest.NewRequest(route.method,route.path+"?q=ok&operateNode=attacker",body)
 			req.Host="panel.example";req.RemoteAddr="192.0.2.10:443"
 			req.Header.Set("Content-Type","application/json")
 			req.Header.Set("X-Forwarded-For","203.0.113.99");req.Header.Set("X-Forwarded-Host","attacker.example");req.Header.Set("X-Forwarded-Proto","https")
@@ -158,7 +162,7 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 			w:=httptest.NewRecorder()
 			if e=fleet.ProxyPanelRequest(w,req,client,endpoint);e!=nil{t.Fatalf("native proxy %s %s: %v",n.Name,route.path,e)}
 			var got struct{Node string `json:"node"`;Path string `json:"path"`}
-			if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&got)!=nil||got.Node!=n.Name||got.Path!=route.path||w.Header().Get("X-Op-Resolved")==""{t.Fatalf("native proxy node %s: status=%d body=%s",n.Name,w.Code,w.Body.String())}
+			if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&got)!=nil||got.Node!=n.Name||got.Path!=route.path||w.Header().Get("X-Op-Resolved")==""{t.Fatalf("native proxy node %s %s %s: status=%d body=%s",n.Name,route.method,route.path,w.Code,w.Body.String())}
 		}
 		client.CloseIdleConnections()
 	}

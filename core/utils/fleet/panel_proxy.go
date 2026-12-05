@@ -101,7 +101,7 @@ func ProxyPanelRequest(w http.ResponseWriter,r *http.Request,client *http.Client
 	target:=endpoint.URL()+r.URL.EscapedPath()
 	if encoded:=query.Encode();encoded!=""{target+="?"+encoded}
 	var body io.Reader
-	if r.Body!=nil{body=http.MaxBytesReader(w,r.Body,maxPanelProxyBody)}
+	if r.Body!=nil&&r.Body!=http.NoBody&&r.ContentLength!=0{body=http.MaxBytesReader(w,r.Body,maxPanelProxyBody)}
 	out,err:=http.NewRequestWithContext(r.Context(),r.Method,target,body)
 	if err!=nil{http.Error(w,"invalid remote request",http.StatusBadRequest);return err}
 	out.ContentLength=r.ContentLength
@@ -146,7 +146,7 @@ func NewLocalPanelProxy(socketPath string)http.Handler{
 		query,_:=url.ParseQuery(r.URL.RawQuery);query.Del("operateNode")
 		u:=&url.URL{Scheme:"http",Host:"unix",Path:r.URL.Path,RawQuery:query.Encode()}
 		var body io.Reader
-		if r.Body!=nil{body=http.MaxBytesReader(w,r.Body,maxPanelProxyBody)}
+		if r.Body!=nil&&r.Body!=http.NoBody&&r.ContentLength!=0{body=http.MaxBytesReader(w,r.Body,maxPanelProxyBody)}
 		req,err:=http.NewRequestWithContext(r.Context(),r.Method,u.String(),body)
 		if err!=nil{http.Error(w,"invalid request",400);return}
 		req.ContentLength=r.ContentLength
