@@ -40,9 +40,36 @@ func PanelAgentPathAllowed(method string,u *url.URL)bool{
 	// The native dashboard and OpenResty pages use separate Agent route
 	// groups. Allow their registered HTTP endpoints explicitly, not all
 	// future routes (in particular, do not expose system restart here).
-	if nativeDashboardRoute(method,clean)||nativeOpenRestyRoute(method,clean){return true}
+	if nativeDashboardRoute(method,clean)||nativeOpenRestyRoute(method,clean)||nativeRuntimeRoute(method,clean)||nativeProcessRoute(method,clean){return true}
 	for _,prefix:=range panelAgentPrefixes{if clean==prefix||strings.HasPrefix(clean,prefix+"/"){return true}}
 	return false
+}
+
+// Explicit runtime routes; cross-node push and unknown future routes are excluded.
+func nativeRuntimeRoute(method,p string)bool{
+	if method==http.MethodPost{
+		switch p{
+		case "/api/v2/runtimes","/api/v2/runtimes/search","/api/v2/runtimes/del","/api/v2/runtimes/update","/api/v2/runtimes/sync","/api/v2/runtimes/operate","/api/v2/runtimes/node/package","/api/v2/runtimes/node/modules","/api/v2/runtimes/node/modules/operate","/api/v2/runtimes/php/extensions/search","/api/v2/runtimes/php/extensions/detail","/api/v2/runtimes/php/extensions/import","/api/v2/runtimes/php/extensions","/api/v2/runtimes/php/extensions/update","/api/v2/runtimes/php/extensions/del","/api/v2/runtimes/php/extensions/install","/api/v2/runtimes/php/extensions/uninstall","/api/v2/runtimes/php/config","/api/v2/runtimes/php/update","/api/v2/runtimes/php/file","/api/v2/runtimes/php/fpm/config","/api/v2/runtimes/php/container/update","/api/v2/runtimes/supervisor/process","/api/v2/runtimes/supervisor/process/file","/api/v2/runtimes/remark":return true
+		}
+	}
+	if method!=http.MethodGet&&method!=http.MethodHead{return false}
+	if !strings.HasPrefix(p,"/api/v2/runtimes/"){return false}
+	parts:=strings.Split(strings.TrimPrefix(p,"/api/v2/runtimes/"),"/")
+	switch len(parts){
+	case 1:return positivePathID(parts[0])
+	case 3:return (parts[0]=="php"&&((parts[1]=="config"||parts[1]=="container")&&positivePathID(parts[2])||positivePathID(parts[1])&&parts[2]=="extensions"))||(parts[0]=="supervisor"&&parts[1]=="process"&&positivePathID(parts[2]))
+	case 4:return positivePathID(parts[3])&&((parts[0]=="php"&&parts[1]=="fpm"&&(parts[2]=="config"||parts[2]=="status"))||(parts[0]=="installed"&&parts[1]=="delete"&&parts[2]=="check"))
+	}
+	return false
+}
+func positivePathID(v string)bool{
+	if len(v)==0||len(v)>20||v[0]=='0'{return false}
+	for _,r:=range v{if r<'0'||r>'9'{return false}}
+	return true
+}
+func nativeProcessRoute(method,p string)bool{
+	if method==http.MethodPost{return p=="/api/v2/process/snapshot"||p=="/api/v2/process/stop"||p=="/api/v2/process/listening"}
+	return (method==http.MethodGet||method==http.MethodHead)&&strings.HasPrefix(p,"/api/v2/process/")&&positivePathID(strings.TrimPrefix(p,"/api/v2/process/"))
 }
 
 func nativeDashboardRoute(method,p string)bool{
@@ -126,6 +153,9 @@ func ProxyPanelRequest(w http.ResponseWriter,r *http.Request,client *http.Client
 	}
 	defer resp.Body.Close()
 	copyAllowedHeaders(w.Header(),resp.Header,panelResponseHeaders)
+	// The same browser URL can refer to different nodes via CurrentNode.
+	// Never allow a shared HTTP cache to reuse a remote response.
+	w.Header().Set("Cache-Control","no-store")
 	w.WriteHeader(resp.StatusCode)
 	_,copyErr:=io.Copy(w,resp.Body)
 	if copyErr!=nil{return ErrPanelProxyUnavailable}
@@ -172,6 +202,7 @@ func NewLocalPanelProxy(socketPath string)http.Handler{
 		}
 		defer resp.Body.Close()
 		copyAllowedHeaders(w.Header(),resp.Header,panelResponseHeaders)
+		w.Header().Set("Cache-Control","no-store")
 		w.WriteHeader(resp.StatusCode)
 		_,_=io.Copy(w,resp.Body)
 	})

@@ -1,6 +1,8 @@
 package v2
 
 import (
+	"errors"
+	"net/http"
 	"github.com/1Panel-dev/1Panel/agent/app/api/v2/helper"
 	"github.com/1Panel-dev/1Panel/agent/app/dto/request"
 	websocket2 "github.com/1Panel-dev/1Panel/agent/utils/websocket"
@@ -26,6 +28,20 @@ func (b *BaseApi) ProcessWs(c *gin.Context) {
 	wsClient := websocket2.NewWsClient("processClient", ws)
 	go wsClient.Read()
 	go wsClient.Write()
+}
+
+// ProcessSnapshot provides an HTTP polling alternative for remote Fleet
+// nodes. Bound input size and reuse the existing native collector timeouts.
+func (b *BaseApi) ProcessSnapshot(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer,c.Request.Body,16<<10)
+	var req websocket2.WsInput
+	if err:=c.ShouldBindJSON(&req);err!=nil{helper.BadRequest(c,err);return}
+	if len(req.Name)>256||len(req.Username)>256||len(req.LoginUser)>256||len(req.LoginIP)>256||len(req.ProcessName)>256||len(req.Keys)>0{
+		helper.BadRequest(c,errors.New("invalid process snapshot filter"));return
+	}
+	data,err:=websocket2.ProcessSnapshot(req)
+	if err!=nil{helper.BadRequest(c,err);return}
+	helper.SuccessWithData(c,data)
 }
 
 // @Tags Process

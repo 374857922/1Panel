@@ -142,6 +142,17 @@ func ProcessData(c *Client, inputMsg []byte) {
 
 }
 
+// ProcessSnapshot reuses native process collectors without granting generic
+// WebSocket access or allowing the wget cache command through this endpoint.
+func ProcessSnapshot(input WsInput)(json.RawMessage,error){
+	switch input.Type{
+	case "ps":return getProcessData(input.PsProcessConfig)
+	case "net":return getNetConnections(input.NetConfig)
+	case "ssh":return getSSHSessions(input.SSHSessionConfig)
+	default:return nil,fmt.Errorf("unsupported process snapshot type")
+	}
+}
+
 func getDownloadProcess(progress DownloadProgress) (res []byte, err error) {
 	var result []files.Process
 	for _, k := range progress.Keys {

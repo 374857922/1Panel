@@ -5,6 +5,9 @@ on:
     branches:
       - "feat/fleet-*"
     paths:
+      - "agent/utils/websocket/**"
+      - "agent/app/api/v2/process.go"
+      - "agent/router/ro_process.go"
       - "core/utils/fleet/**"
       - "core/utils/xpack/helper/multi_node*.go"
       - "scripts/fleet-agent/**"
@@ -18,6 +21,9 @@ on:
       - ".github/workflows/fleet-foundation.yml"
   pull_request:
     paths:
+      - "agent/utils/websocket/**"
+      - "agent/app/api/v2/process.go"
+      - "agent/router/ro_process.go"
       - "core/utils/fleet/**"
       - "core/utils/xpack/helper/multi_node*.go"
       - "scripts/fleet-agent/**"
@@ -135,6 +141,37 @@ jobs:
       - name: Test Core router authorization and compile migrations
         working-directory: core
         run: go test -run '^(TestFleetAdminSessionBoundary|TestFleetRouterRegistered)$' ./router ./init/migration ./server
+
+  fleet-agent-native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache: true
+          cache-dependency-path: agent/go.sum
+      - name: Compile native process collector and API
+        working-directory: agent
+        run: go test -run '^TestFleetProcessSnapshotRejectsUnsupported    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      # Vite generates the upstream auto-import declaration files.
+      - name: Build actual frontend and generate declarations
+        working-directory: frontend
+        run: npm run build:pro
+      - name: Type check generated frontend
+        working-directory: frontend
+        run: npm run type-check
+ ./utils/websocket ./app/api/v2 ./router
 
   fleet-frontend:
     runs-on: ubuntu-latest

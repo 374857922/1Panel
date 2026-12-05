@@ -294,6 +294,7 @@ const search = () => {
 };
 
 const stop = async (row: any) => {
+    const targetNode = currentNode.value;
     opRef.value.acceptParams({
         title: i18n.global.t('process.stopProcess'),
         names: [row.name],
@@ -301,7 +302,10 @@ const stop = async (row: any) => {
             i18n.global.t('menu.process'),
             i18n.global.t('process.stopProcess'),
         ]),
-        api: stopProcess,
+        api: (params) => {
+            if (currentNode.value !== targetNode) return Promise.reject(new Error('节点已切换，请重新选择进程'));
+            return stopProcess(params, targetNode);
+        },
         params: { PID: row.PID },
         successMsg: i18n.global.t('commons.msg.operationSuccess'),
     });

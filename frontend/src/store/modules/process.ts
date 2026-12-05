@@ -4,6 +4,8 @@ import { defineStore } from 'pinia';
 import { ref, reactive, toRef } from 'vue';
 import { MsgError } from '@/utils/message';
 import { checkStreamAuth } from '@/utils/stream-auth';
+import { getProcessSnapshot } from '@/api/modules/process';
+import GlobalStore from '@/store/modules/global';
 
 export interface PsSearch {
     type: 'ps';
@@ -24,6 +26,9 @@ export const ProcessStore = defineStore('ProcessStore', () => {
     let pollingTimer: ReturnType<typeof setInterval> | null = null;
     let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let initWebSocketToken = 0;
+    let connectedNode = '';
+    let snapshotController: AbortController | undefined;
+    const useSnapshot = () => !!connectedNode && connectedNode !== 'local' && !GlobalStore().isXpackOrEE;
 
     let connectionRefCount = 0;
 
@@ -68,7 +73,7 @@ export const ProcessStore = defineStore('ProcessStore', () => {
     const activePollingType = ref<'ps' | 'net' | null>(null);
 
     const isWsOpen = () => {
-        return websocket && websocket.readyState === WebSocket.OPEN;
+        return useSnapshot() ? isConnected.value : websocket && websocket.readyState === WebSocket.OPEN;
     };
 
     const onOpen = () => {
@@ -77,6 +82,10 @@ export const ProcessStore = defineStore('ProcessStore', () => {
     };
 
     const doSendMessage = (type: 'ps' | 'net') => {
+        if (useSnapshot()) {
+            void fetchSnapshot(type);
+            return;
+        }
         pendingRequestType = type;
 
         if (type === 'ps') {
@@ -100,6 +109,42 @@ export const ProcessStore = defineStore('ProcessStore', () => {
                 searchParams.port = Number(searchParams.port);
             }
             websocket!.send(JSON.stringify(searchParams));
+        }
+    };
+
+    const fetchSnapshot = async (type: 'ps' | 'net') => {
+        if (snapshotController) { queuedRequestType = type; return; }
+        const node = connectedNode;
+        const controller = new AbortController();
+        snapshotController = controller;
+        pendingRequestType = type;
+        const loading = type === 'ps' ? psLoading : netLoading;
+        const fetching = type === 'ps' ? isPsFetching : isNetFetching;
+        const rows = type === 'ps' ? psData : netData;
+        loading.value = rows.value.length === 0;
+        fetching.value = true;
+        const params = type === 'ps' ? { ...psSearch, pid: Number(psSearch.pid) || undefined } :
+            { ...netSearch, processID: Number(netSearch.processID) || undefined, port: Number(netSearch.port) || undefined };
+        try {
+            const res = await getProcessSnapshot(params, node, controller.signal);
+            if (snapshotController === controller && connectedNode === node && activePollingType.value === type) {
+                rows.value = Array.isArray(res.data) ? res.data : [];
+            }
+        } catch {
+            if (snapshotController === controller && connectedNode === node) {
+                rows.value = [];
+                if (!controller.signal.aborted) MsgError('远程进程数据读取失败，请检查节点连接和 Agent 版本。');
+            }
+        } finally {
+            if (snapshotController === controller) {
+                snapshotController = undefined;
+                pendingRequestType = null;
+                fetching.value = false;
+                loading.value = false;
+                const queued = queuedRequestType;
+                queuedRequestType = null;
+                if (queued && activePollingType.value === queued && connectedNode === node) void fetchSnapshot(queued);
+            }
         }
     };
 
@@ -170,16 +215,25 @@ export const ProcessStore = defineStore('ProcessStore', () => {
             isConnecting.value = false;
             return;
         }
-        websocket = new WebSocket(url);
-        websocket.onopen = onOpen;
-        websocket.onmessage = onMessage;
-        websocket.onerror = onError;
-        websocket.onclose = onClose;
+        const socket = new WebSocket(url);
+        websocket = socket;
+        socket.onopen = () => { if (websocket === socket) onOpen(); };
+        socket.onmessage = event => { if (websocket === socket) onMessage(event); };
+        socket.onerror = () => { if (websocket === socket) onError(); };
+        socket.onclose = () => { if (websocket === socket) onClose(); };
     };
 
     const closeWebSocket = () => {
         initWebSocketToken++;
         stopPolling();
+        snapshotController?.abort();
+        snapshotController = undefined;
+        pendingRequestType = null;
+        queuedRequestType = null;
+        isPsFetching.value = false;
+        isNetFetching.value = false;
+        psLoading.value = false;
+        netLoading.value = false;
 
         if (websocket) {
             websocket.close();
@@ -196,8 +250,17 @@ export const ProcessStore = defineStore('ProcessStore', () => {
             disconnectTimer = null;
         }
 
+        if (connectedNode !== currentNode) {
+            closeWebSocket();
+            psData.value = [];
+            netData.value = [];
+            connectedNode = currentNode;
+        }
         connectionRefCount++;
-
+        if (useSnapshot()) {
+            isConnected.value = true;
+            return;
+        }
         if (!websocket && !isConnecting.value) {
             initWebSocket(currentNode);
         }
@@ -210,6 +273,9 @@ export const ProcessStore = defineStore('ProcessStore', () => {
             disconnectTimer = setTimeout(() => {
                 if (connectionRefCount === 0) {
                     closeWebSocket();
+                    psData.value = [];
+                    netData.value = [];
+                    connectedNode = '';
                 }
             }, 500);
         }
@@ -253,7 +319,9 @@ export const ProcessStore = defineStore('ProcessStore', () => {
         stopPolling();
         activePollingType.value = type;
 
+        const node = connectedNode;
         const sendInitial = () => {
+            if (node !== connectedNode || activePollingType.value !== type) return;
             if (type === 'ps') {
                 sendPsMessage();
             } else {

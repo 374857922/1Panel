@@ -28,11 +28,14 @@ import { useSearchState } from '@/utils/search-reset';
 import FireRouter from '@/views/host/ssh/index.vue';
 import { toRef, ref, onMounted, onUnmounted, reactive } from 'vue';
 import i18n from '@/lang';
-import { stopProcess } from '@/api/modules/process';
+import { stopProcess, getProcessSnapshot } from '@/api/modules/process';
 import { MsgError, MsgSuccess } from '@/utils/message';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 import { checkStreamAuth } from '@/utils/stream-auth';
-const { currentNode: globalCurrentNode } = useGlobalStore();
+const { currentNode: globalCurrentNode, isXpackOrEE } = useGlobalStore();
+const targetNode = globalCurrentNode.value;
+const useSnapshot = targetNode !== 'local' && !isXpackOrEE.value;
+let snapshot: AbortController | undefined;
 
 const sshSearch = reactive({
     type: 'ssh',
@@ -89,6 +92,7 @@ const onClose = () => {
 
 const initProcess = async () => {
     const token = ++initProcessToken;
+    if (useSnapshot) { search(); sendMsg(); return; }
     let href = window.location.href;
     let protocol = href.split('//')[0] === 'http:' ? 'ws' : 'wss';
     let ipLocal = href.split('//')[1].split('/')[0];
@@ -122,6 +126,22 @@ const sendMsg = () => {
 };
 
 const search = () => {
+    if (useSnapshot) {
+        if (snapshot || globalCurrentNode.value !== targetNode) return;
+        const controller = new AbortController();
+        snapshot = controller;
+        void getProcessSnapshot({ ...sshSearch }, targetNode, controller.signal).then(res => {
+            if (snapshot === controller && globalCurrentNode.value === targetNode) data.value = Array.isArray(res.data) ? res.data : [];
+        }).catch(() => {
+            if (snapshot === controller && !controller.signal.aborted) {
+                data.value = [];
+                MsgError('远程 SSH 会话读取失败，请检查节点连接和 Agent 版本。');
+            }
+        }).finally(() => {
+            if (snapshot === controller) { snapshot = undefined; loading.value = false; }
+        });
+        return;
+    }
     if (isWsOpen()) {
         processSocket.send(JSON.stringify(sshSearch));
     }
@@ -135,7 +155,8 @@ const stop = async (PID: number) => {
     })
         .then(async () => {
             try {
-                await stopProcess({ PID: PID });
+                if (globalCurrentNode.value !== targetNode) throw new Error('节点已切换，请重新选择会话');
+                await stopProcess({ PID: PID }, targetNode);
                 data.value = data.value.filter((item: any) => item.PID !== PID);
                 search();
                 MsgSuccess(i18n.global.t('commons.msg.operationSuccess'));
@@ -152,6 +173,8 @@ onMounted(() => {
 
 onUnmounted(() => {
     initProcessToken++;
+    snapshot?.abort();
+    snapshot = undefined;
     closeSocket();
 });
 </script>
