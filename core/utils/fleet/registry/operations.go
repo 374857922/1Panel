@@ -40,7 +40,7 @@ func(m *Management)BeginOperation(ctx context.Context,actor string,node Node,a f
 			Actor: actor,
 			Action: "docker."+a.Action+".started",
 			TargetID: node.ID,
-			ResourceType: "docker",
+			ResourceType: "container",
 			ResourceID: a.ID,
 			OperationID: op.ID,
 			Outcome: "started",

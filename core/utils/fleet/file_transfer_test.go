@@ -3,7 +3,6 @@ package fleet
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -46,5 +45,4 @@ func TestRemoteFileCopyStreamsAndVerifiesChecksum(t *testing.T){
 	got,err:=RemoteFileCopy(context.Background(),src,srcEndpoint,dst,dstEndpoint,"admin","/opt/archive.tar.zst","/var/backups",false)
 	if err!=nil{t.Fatal(err)}
 	if !bytes.Equal(stored,payload)||got.Size!=int64(len(payload))||got.FileName!="archive.tar.zst"||len(got.SHA256)!=64{t.Fatalf("copy result %+v",got)}
-	var _ = json.Valid
 }
