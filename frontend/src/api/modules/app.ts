@@ -3,6 +3,8 @@ import { ResPage } from '../interface';
 import { App } from '../interface/app';
 import { TimeoutEnum } from '@/enums/http-enum';
 import { resolveAppIconUrl } from '@/utils/app-icon';
+import { GlobalStore } from '@/store';
+import { getOperateNodeOverride } from '@/utils/operate-node';
 
 export const syncApp = (req: App.AppStoreSync) => {
     return http.post('apps/sync/remote', req);
@@ -138,7 +140,10 @@ export const getCurrentNodeCustomAppConfig = () => {
 
 export function getAppIconUrl(appKey: string, node?: string, icon = ''): string {
     const baseURL = import.meta.env.VITE_API_URL as string;
-    return resolveAppIconUrl(appKey, node, icon, baseURL);
+    // Image requests do not pass through the Axios CurrentNode interceptor.
+    // Preserve explicit node overrides and otherwise use the selected Agent.
+    const target = node || getOperateNodeOverride() || GlobalStore().currentNode;
+    return resolveAppIconUrl(appKey, target === 'local' ? undefined : target, icon, baseURL);
 }
 
 export const installAppToNodes = (param: App.InstallAppToNodes) => {
