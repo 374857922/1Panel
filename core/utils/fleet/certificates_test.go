@@ -64,17 +64,20 @@ func TestFleetCertificateLifecycle(t *testing.T) {
 		t.Fatal("VerifyAgentCertificate() accepted an expired certificate")
 	}
 
-	coreCertPEM, coreKeyPEM, err := loadedCA.IssueControlPlaneClientCertificate(testControlPlaneID, now, 90*24*time.Hour)
+	coreCertPEM, coreKeyPEM, err := loadedCA.IssueControlPlaneClientCertificate(testControlPlaneID, testNodeID, now, 90*24*time.Hour)
 	if err != nil {
 		t.Fatalf("IssueControlPlaneClientCertificate() error = %v", err)
 	}
 	if len(coreKeyPEM) == 0 {
 		t.Fatal("Core client private key was not generated")
 	}
-	if err := VerifyControlPlaneClientCertificate(coreCertPEM, ca.CertificatePEM(), testControlPlaneID, now); err != nil {
+	if err := VerifyControlPlaneClientCertificate(coreCertPEM, ca.CertificatePEM(), testControlPlaneID, testNodeID, now); err != nil {
 		t.Fatalf("VerifyControlPlaneClientCertificate() error = %v", err)
 	}
-	if err := VerifyControlPlaneClientCertificate(coreCertPEM, ca.CertificatePEM(), testOtherNodeID, now); err == nil {
+	if err := VerifyControlPlaneClientCertificate(coreCertPEM, ca.CertificatePEM(), testControlPlaneID, testOtherNodeID, now); err == nil {
+		t.Fatal("VerifyControlPlaneClientCertificate() accepted the wrong node ID")
+	}
+	if err := VerifyControlPlaneClientCertificate(coreCertPEM, ca.CertificatePEM(), testOtherNodeID, testNodeID, now); err == nil {
 		t.Fatal("VerifyControlPlaneClientCertificate() accepted the wrong control-plane ID")
 	}
 }
@@ -147,7 +150,11 @@ func TestFleetCertificateRejectsInvalidInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyControlPlaneClientCertificate(ca.CertificatePEM(), otherCA.CertificatePEM(), testControlPlaneID, now); err == nil {
+	clientCert, _, err := ca.IssueControlPlaneClientCertificate(testControlPlaneID, testNodeID, now, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyControlPlaneClientCertificate(clientCert, otherCA.CertificatePEM(), testControlPlaneID, testNodeID, now); err == nil {
 		t.Fatal("VerifyControlPlaneClientCertificate() accepted an untrusted CA")
 	}
 }

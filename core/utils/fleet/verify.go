@@ -44,9 +44,12 @@ func VerifyAgentCertificate(certificatePEM, rootsPEM []byte, controlPlaneID, nod
 
 // VerifyControlPlaneClientCertificate validates the mTLS client identity that
 // an Agent accepts from its paired Core installation.
-func VerifyControlPlaneClientCertificate(certificatePEM, rootsPEM []byte, controlPlaneID string, now time.Time) error {
+func VerifyControlPlaneClientCertificate(certificatePEM, rootsPEM []byte, controlPlaneID, nodeID string, now time.Time) error {
 	if !isFleetUUID(controlPlaneID) {
 		return ErrInvalidControlPlaneID
+	}
+	if !isFleetUUID(nodeID) {
+		return ErrInvalidNodeID
 	}
 	if now.IsZero() {
 		return ErrInvalidCertificate
@@ -62,7 +65,7 @@ func VerifyControlPlaneClientCertificate(certificatePEM, rootsPEM []byte, contro
 	if err := verifyCertificateChain(leaf, roots, x509.ExtKeyUsageClientAuth, "", now); err != nil {
 		return err
 	}
-	expectedURI := "spiffe://" + controlPlaneID + "/control-plane/" + controlPlaneID
+	expectedURI := "spiffe://" + controlPlaneID + "/control-plane/" + controlPlaneID + "/node/" + nodeID
 	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != expectedURI ||
 		len(leaf.IPAddresses) != 0 || len(leaf.DNSNames) != 0 || len(leaf.EmailAddresses) != 0 {
 		return ErrInvalidCertificate

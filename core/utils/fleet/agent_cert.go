@@ -92,9 +92,12 @@ func (ca *CertificateAuthority) IssueAgentCertificate(csrPEM []byte, controlPlan
 
 // IssueControlPlaneClientCertificate creates a Core client certificate used
 // by Agents to authenticate the paired control plane over mTLS.
-func (ca *CertificateAuthority) IssueControlPlaneClientCertificate(controlPlaneID string, now time.Time, validity time.Duration) (certificatePEM, privateKeyPEM []byte, err error) {
+func (ca *CertificateAuthority) IssueControlPlaneClientCertificate(controlPlaneID, nodeID string, now time.Time, validity time.Duration) (certificatePEM, privateKeyPEM []byte, err error) {
 	if !isFleetUUID(controlPlaneID) {
 		return nil, nil, ErrInvalidControlPlaneID
+	}
+	if !isFleetUUID(nodeID) {
+		return nil, nil, ErrInvalidNodeID
 	}
 	if now.IsZero() || validity < minimumNodeCertValidity || validity > maximumNodeCertValidity {
 		return nil, nil, ErrInvalidCertificate
@@ -116,10 +119,10 @@ func (ca *CertificateAuthority) IssueControlPlaneClientCertificate(controlPlaneI
 	if notBefore.Before(ca.certificate.NotBefore) || notAfter.After(ca.certificate.NotAfter) {
 		return nil, nil, ErrInvalidCertificate
 	}
-	identityURI := &url.URL{Scheme: "spiffe", Host: controlPlaneID, Path: "/control-plane/" + controlPlaneID}
+	identityURI := &url.URL{Scheme: "spiffe", Host: controlPlaneID, Path: "/control-plane/" + controlPlaneID + "/node/" + nodeID}
 	template := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "1Panel Fleet Control Plane " + controlPlaneID},
+		Subject:      pkix.Name{CommonName: "1Panel Fleet Control Plane " + controlPlaneID + " for " + nodeID},
 		NotBefore:    notBefore,
 		NotAfter:     notAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
