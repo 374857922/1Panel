@@ -32,7 +32,7 @@
                     </template>
                 </el-input>
                 <span class="input-help">{{ $t('networkManage.operationRisk') }}</span>
-                <el-alert v-if="!isXpackOrEE && currentNode !== 'local'" type="warning" :closable="false" title="远程变更将等待新连接确认；未收到确认时 Agent 尝试在 90 秒后回滚。Agent 重启或外部配置变更可能导致回滚失败，请保留控制台通道。" />
+                <el-alert v-if="!isXpackOrEE && currentNode !== 'local'" type="warning" :closable="false" title="远程变更等待新连接确认，超时尝试回滚。Netplan、networkd、ifupdown 静态路由变更记录可在 Agent 重启后恢复；IP 地址与 NetworkManager 仍依赖进程内回滚。外部配置冲突可能阻止恢复，请保留控制台。" />
             </div>
         </div>
         <template #footer>

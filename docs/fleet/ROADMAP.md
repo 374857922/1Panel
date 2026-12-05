@@ -148,3 +148,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Mixed real-host acceptance runner with required architectures/distros, optional environment and cached-image probes, sanitized JSON evidence; local SELinux label diagnostics without disabling enforcement. Actual lab run and provider-specific firewall/SELinux policy work pending.
 
 - [x] Read-only native firewall rollback-plan preview on existing rule edits, reuses stale-instance, whitelist and provider rule validation plus native inverse compiler for UFW/firewalld/iptables/nftables. No commands executed or exposed; mutation remains disabled pending guarded apply/confirm, conflict detection, watchdog and real fault-injection tests.
+
+- [x] Durable write-ahead route rollback for Netplan, networkd and ifupdown static route changes; secure journal, exclusive create, configuration and interface identity checks, startup recovery and fail-closed network mutations. NetworkManager and address changes retain process-local leases; independent watchdog and actual reboot/disconnect tests remain pending.

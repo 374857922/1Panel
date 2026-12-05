@@ -31,7 +31,7 @@ func (s *HostNetworkService) UpdateAddressGuarded(change dto.HostNetworkAddressC
 func (s *HostNetworkService) updateAddress(change dto.HostNetworkAddressChange, remove bool,token string) error {
 	hostNetworkMu.Lock()
 	defer hostNetworkMu.Unlock()
-	if networkGuard.pending!=nil{return errors.New("a network change is awaiting confirmation or rollback")}
+	if err:=ensureNetworkGuardIdle();err!=nil{return err}
 	if _, err := hostNetworkPersistenceSupport(); err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func (s *HostNetworkService) UpdateRouteGuarded(change dto.HostNetworkRouteChang
 func (s *HostNetworkService) updateRoute(change dto.HostNetworkRouteChange, remove bool,token string) error {
 	hostNetworkMu.Lock()
 	defer hostNetworkMu.Unlock()
-	if networkGuard.pending!=nil{return errors.New("a network change is awaiting confirmation or rollback")}
+	if err:=ensureNetworkGuardIdle();err!=nil{return err}
 	if _, err := hostNetworkPersistenceSupport(); err != nil {
 		return err
 	}
@@ -181,6 +181,17 @@ func (s *HostNetworkService) updateRoute(change dto.HostNetworkRouteChange, remo
 	plan, err := hostnetwork.PreparePersistentNetwork(req.Interface, delta)
 	if err != nil {
 		return hostNetworkSystemError(err)
+	}
+	if token!=""{
+		durable,e:=hostnetwork.PrepareRouteRollback(plan,delta,token)
+		if e!=nil{return hostNetworkSystemError(e)}
+		if durable{
+			if e=applySystemNetworkChange(plan,delta);e!=nil{
+				return hostNetworkSystemError(errors.Join(e,hostnetwork.RecoverRouteRollback(token)))
+			}
+			networkGuard.arm(token,func()error{return hostnetwork.RecoverRouteRollback(token)},func()error{return hostnetwork.CommitRouteRollback(token)})
+			return nil
+		}
 	}
 	err = applySystemNetworkChange(plan, delta,func(undo func()error){
 		if token!=""{networkGuard.arm(token,undo)}

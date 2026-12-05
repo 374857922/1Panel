@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/1Panel-dev/1Panel/agent/app/repo"
+	"github.com/1Panel-dev/1Panel/agent/app/service"
 	"github.com/1Panel-dev/1Panel/agent/cron"
 	"github.com/1Panel-dev/1Panel/agent/global"
 	"github.com/1Panel-dev/1Panel/agent/i18n"
@@ -97,6 +98,9 @@ func Start() {
 	viper.Init()
 	dir.Init()
 	log.Init()
+	if global.IsMaster {
+		if err:=service.RecoverPendingHostNetworkChange();err!=nil{global.LOG.Errorf("pending Fleet route rollback requires local review: %v",err)}
+	}
 	if err := files.CleanupInterruptedDownloads(); err != nil {
 		global.LOG.Warnf("clean interrupted remote downloads: %s", err)
 	}
