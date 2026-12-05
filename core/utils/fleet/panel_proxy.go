@@ -71,7 +71,7 @@ func ProxyPanelRequest(w http.ResponseWriter,r *http.Request,client *http.Client
 	clientIP:=r.RemoteAddr
 	if host,_,splitErr:=net.SplitHostPort(r.RemoteAddr);splitErr==nil{clientIP=host}
 	if clientIP!=""{out.Header.Set("X-Forwarded-For",clientIP)}
-	if r.Host!=""{out.Header.Set("X-Forwarded-Host",r.Host);out.Host=r.Host}
+	if r.Host!=""{out.Header.Set("X-Forwarded-Host",r.Host)}
 	proto:="http";if r.TLS!=nil{proto="https"};out.Header.Set("X-Forwarded-Proto",proto)
 	out.Header.Set("User-Agent","1Panel-Fleet-Proxy/1")
 	resp,err:=client.Do(out)
@@ -90,9 +90,10 @@ func ProxyPanelRequest(w http.ResponseWriter,r *http.Request,client *http.Client
 }
 
 func NewLocalPanelProxy(socketPath string)http.Handler{
-	dialer:=&net.Dialer{Timeout:3*time.Second}
+	sem:=make(chan struct{},16)
+	dialer:&net.Dialer{Timeout:3*time.Second}
 	transport:=&http.Transport{
-		DisableKeepAlives:true,DisableCompression:true,MaxResponseHeaderBytes:64<<10,ResponseHeaderTimeout:60*time.Second,
+		DisableKeepAlives:true,DisableCompression:true,MaxResponseHeaderBytes:64<<10,ResponseHeaderTimeout:10*time.Minute,
 		DialContext:func(ctx context.Context,network,address string)(net.Conn,error){
 			if address!="unix:80"{return nil,ErrPanelProxyUnavailable}
 			st,err:=os.Lstat(socketPath)
@@ -102,6 +103,7 @@ func NewLocalPanelProxy(socketPath string)http.Handler{
 	}
 	client:=&http.Client{Transport:transport,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		select{case sem<-struct{}{}:defer func(){<-sem}();default:http.Error(w,"panel proxy busy",http.StatusTooManyRequests);return}
 		if !PanelAgentRequestAllowed(r.Method,r.URL,r.Header){http.NotFound(w,r);return}
 		query,_:=url.ParseQuery(r.URL.RawQuery);query.Del("operateNode")
 		u:=&url.URL{Scheme:"http",Host:"unix",Path:r.URL.Path,RawQuery:query.Encode()}

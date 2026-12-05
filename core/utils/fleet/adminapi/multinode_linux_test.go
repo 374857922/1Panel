@@ -77,7 +77,7 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		panel:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			if r.Header.Get("Cookie")!=""||r.Header.Get("Authorization")!=""||r.Header.Get("X-CSRF-Token")!=""{http.Error(w,"credential header leaked",400);return}
 			if r.Header.Get("X-Panel-User")!="admin"{http.Error(w,"audit identity missing",400);return}
-			if r.Header.Get("X-Forwarded-Host")!="panel.example"||r.Header.Get("X-Forwarded-Proto")!="http"||r.Header.Get("X-Forwarded-For")!="192.0.2.10"||r.Host!="panel.example"{http.Error(w,"forwarding metadata missing or incorrect",400);return}
+			if r.Header.Get("X-Forwarded-Host")!="panel.example"||r.Header.Get("X-Forwarded-Proto")!="http"||r.Header.Get("X-Forwarded-For")!="192.0.2.10"{http.Error(w,"forwarding metadata missing or incorrect",400);return}
 			if r.URL.Query().Get("operateNode")!=""{http.Error(w,"routing query leaked",400);return}
 			w.Header().Set("X-Op-Resolved","eyJvayI6dHJ1ZX0")
 			w.Header().Set("Content-Type","application/json")
