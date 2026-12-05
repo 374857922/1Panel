@@ -124,3 +124,9 @@ export const operateFirewallIPv6 = (enabled: boolean) =>
     http.post<Firewall.FilterChainOperationResult>('/hosts/firewall/settings/ipv6', {
         status: enabled ? 'Enable' : 'Disable',
     });
+
+export const previewFirewallRollback = (target: Firewall.RuleTarget, rule: Firewall.Rule, node: string, fleetID: string) =>
+    http.post<{provider:string;scope:string;forwardCommands:number;rollbackCommands:number;planAvailable:boolean;mutationEnabled:boolean}>(
+        '/hosts/firewall/rules/rollback-preview', {...target,rule}, TimeoutEnum.T_60S,
+        {CurrentNode:node,'X-Fleet-Node-ID':fleetID}
+    );

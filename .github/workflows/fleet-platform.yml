@@ -96,7 +96,7 @@ jobs:
       - name: Compile native Agent and run guarded network tests
         working-directory: agent
         run: |
-          go test -run '^(TestFleetProcessSnapshotRejectsUnsupported|TestNetworkChangeGuard|TestFleetLocalImagePlatform)$' ./utils/websocket ./app/api/v2 ./app/service ./router
+          go test -run '^(TestFleetProcessSnapshotRejectsUnsupported|TestNetworkChangeGuard|TestFleetLocalImagePlatform|TestFirewallRollbackPreview)$' ./utils/websocket ./app/api/v2 ./app/service ./router
           CGO_ENABLED=0 go build -o /tmp/fleet-ci-native-agent ./cmd/server
       - name: Smoke test Fleet on mainstream distribution userspaces
         env:

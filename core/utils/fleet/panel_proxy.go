@@ -55,7 +55,7 @@ func PanelAgentPathAllowed(method string,u *url.URL)bool{
 		case http.MethodGet,http.MethodHead:
 			switch clean{case "/api/v2/hosts/firewall/settings","/api/v2/hosts/firewall/rules/backups","/api/v2/hosts/firewall/docker/ports","/api/v2/hosts/firewall/docker/endpoints":return true}
 		case http.MethodPost:
-			switch clean{case "/api/v2/hosts/firewall/base","/api/v2/hosts/firewall/forward/base","/api/v2/hosts/firewall/forward/search","/api/v2/hosts/firewall/rules/search","/api/v2/hosts/firewall/rules/native/detail":return true}
+			switch clean{case "/api/v2/hosts/firewall/base","/api/v2/hosts/firewall/forward/base","/api/v2/hosts/firewall/forward/search","/api/v2/hosts/firewall/rules/search","/api/v2/hosts/firewall/rules/native/detail","/api/v2/hosts/firewall/rules/rollback-preview":return true}
 		}
 		return false
 	}

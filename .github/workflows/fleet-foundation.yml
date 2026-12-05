@@ -13,6 +13,9 @@ on:
       - "agent/router/ro_host.go"
       - "agent/router/ro_container.go"
       - "agent/app/api/v2/fleet_image_platform*.go"
+      - "agent/app/api/v2/firewall*.go"
+      - "agent/app/service/firewall*.go"
+      - "agent/utils/firewall/**"
       - "agent/utils/hostnetwork/**"
       - "agent/router/ro_process.go"
       - "frontend/tests/**"
@@ -38,6 +41,9 @@ on:
       - "agent/router/ro_host.go"
       - "agent/router/ro_container.go"
       - "agent/app/api/v2/fleet_image_platform*.go"
+      - "agent/app/api/v2/firewall*.go"
+      - "agent/app/service/firewall*.go"
+      - "agent/utils/firewall/**"
       - "agent/utils/hostnetwork/**"
       - "agent/router/ro_process.go"
       - "frontend/tests/**"
@@ -177,7 +183,7 @@ jobs:
           test -f utils/vm/helper/bin/1panel-kvm-amd64 || touch utils/vm/helper/bin/1panel-kvm-amd64
       - name: Compile native process collector and API
         working-directory: agent
-        run: go test -run '^(TestFleetProcessSnapshotRejectsUnsupported|TestNetworkChangeGuard|TestFleetLocalImagePlatform)$' ./utils/websocket ./app/api/v2 ./app/service ./router
+        run: go test -run '^(TestFleetProcessSnapshotRejectsUnsupported|TestNetworkChangeGuard|TestFleetLocalImagePlatform|TestFirewallRollbackPreview)$' ./utils/websocket ./app/api/v2 ./app/service ./router
 
   fleet-frontend:
     runs-on: ubuntu-latest

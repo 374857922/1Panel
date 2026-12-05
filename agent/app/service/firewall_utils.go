@@ -2590,7 +2590,11 @@ func saveFirewallDescription(ctx context.Context, observed filter.ObservedRule, 
 	return settingRepo.UpdateDescription(existing.ID, map[string]interface{}{"description": description})
 }
 
-func (s *FirewallService) updateObservedRule(ctx context.Context, request dto.FirewallRuleUpdate) error {
+// Optional preview compiles exactly the same provider-native rule change,
+// but returns before executing commands, persisting rules or saving metadata.
+func (s *FirewallService) updateObservedRule(ctx context.Context, request dto.FirewallRuleUpdate, preview ...func(filter.Adapter,filter.RuleSet,[]filter.RuleChange)error) error {
+	readOnly:=len(preview)>0
+	if readOnly&&(request.Rule==nil||preview[0]==nil){return filter.ErrInvalidRule}
 	metadata := request.Description != nil || request.OrderIndex != nil || request.Priority != nil
 	if (request.Rule != nil) == metadata || request.OrderIndex != nil && request.Priority != nil {
 		return filter.ErrInvalidRule
@@ -2662,6 +2666,7 @@ func (s *FirewallService) updateObservedRule(ctx context.Context, request dto.Fi
 	}
 	if beforeKey == afterKey {
 		if after.OrderIndex == nil || observed.Locator.Position != nil && *after.OrderIndex == int64(*observed.Locator.Position) {
+			if readOnly{return errors.New("no native firewall rule change to preview")}
 			if request.Rule != nil {
 				return saveFirewallDescription(ctx, observed, request.Rule.Description)
 			}
@@ -2721,9 +2726,11 @@ func (s *FirewallService) updateObservedRule(ctx context.Context, request dto.Fi
 	if request.Description != nil {
 		description = *request.Description
 	}
-	plan, err := applyFirewallChanges(runtime, ctx, snapshot, []filter.RuleChange{{
+	changes:=[]filter.RuleChange{{
 		Operation: operation, Before: &before, After: &after, Locator: &observed.Locator, PreviousMarker: observed.Marker,
-	}})
+	}}
+	if readOnly{return preview[0](runtime,snapshot,changes)}
+	plan, err := applyFirewallChanges(runtime, ctx, snapshot, changes)
 	if err != nil {
 		return err
 	}

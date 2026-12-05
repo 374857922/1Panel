@@ -107,8 +107,8 @@
             <el-button :disabled="loading" @click="drawerVisible = false">
                 {{ $t('commons.button.cancel') }}
             </el-button>
-            <el-button type="primary" :disabled="loading" @click="onSubmit">
-                {{ $t('commons.button.submit') }}
+            <el-button type="primary" :disabled="loading || (remotePreview && (mode !== 'edit' || editAccess !== 'rule'))" @click="onSubmit">
+                {{ remotePreview ? '只读回滚预检查' : $t('commons.button.submit') }}
             </el-button>
         </template>
     </DrawerPro>
@@ -116,7 +116,8 @@
 
 <script lang="ts" setup>
 import { Firewall } from '@/api/interface/firewall';
-import { createFirewallRules, updateFirewallRule } from '@/api/modules/firewall';
+import { createFirewallRules, updateFirewallRule, previewFirewallRollback } from '@/api/modules/firewall';
+import { useGlobalStore } from '@/composables/useGlobalStore';
 import { Rules } from '@/global/form-rules';
 import i18n from '@/lang';
 import { MsgError, MsgSuccess } from '@/utils/message';
@@ -132,6 +133,9 @@ import {
     splitTagValues,
 } from '@/views/host/firewall/utils/validation';
 
+const { currentNode,currentFleetNodeID,isXpackOrEE }=useGlobalStore();
+const pinnedNode=ref('local'),pinnedFleetID=ref('');
+const remotePreview=computed(()=>!isXpackOrEE.value&&pinnedNode.value!=='local');
 const provider = ref<Firewall.Provider>('iptables');
 const mode = ref<'create' | 'edit'>('create');
 const editingTarget = ref<Firewall.RuleTarget>();
@@ -328,6 +332,8 @@ const acceptParams = (
     ranges: Partial<Record<Firewall.Family, Firewall.PositionRange>> = {},
     supportsExplicitPriority = true,
 ) => {
+    pinnedNode.value=currentNode.value;
+    pinnedFleetID.value=currentFleetNodeID.value;
     provider.value = value;
     firewalldPrioritySupported.value = supportsExplicitPriority;
     positionRanges.value = ranges;
@@ -561,6 +567,15 @@ const onSubmit = async () => {
     if (loading.value) return;
     loading.value = true;
     try {
+        if(remotePreview.value){
+            if(!pinnedFleetID.value||currentNode.value!==pinnedNode.value||currentFleetNodeID.value!==pinnedFleetID.value){
+                MsgError('节点身份已变更，请重新打开规则。');return;
+            }
+            if(mode.value!=='edit'||editAccess.value!=='rule'||!editingTarget.value||!(await prepareRulesFromForm()))return;
+            const result=(await previewFirewallRollback(editingTarget.value,previewRules.value[0],pinnedNode.value,pinnedFleetID.value)).data;
+            await ElMessageBox.alert(result.planAvailable ? '已生成原生变更与逆向计划：'+result.provider+'；变更命令 '+result.forwardCommands+' 项、逆向命令 '+result.rollbackCommands+' 项。未执行任何修改，远程实际提交仍禁用。' : '无法验证逆向计划，未执行修改。','回滚预检查',{type:'info'});
+            return;
+        }
         if (mode.value === 'create') {
             await submitCreateTask();
         } else if (
