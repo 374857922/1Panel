@@ -1145,7 +1145,7 @@ func writeResumableUploadChunk(chunk resumableUploadChunk, chunkData []byte) err
 		return statErr
 	}
 
-	part, err := os.OpenFile(partFile, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, fileMode)
+	part, err := os.OpenFile(partFile, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}
@@ -1168,6 +1168,7 @@ func writeResumableUploadChunk(chunk resumableUploadChunk, chunkData []byte) err
 			return err
 		}
 	}
+	if err=part.Chmod(0600);err!=nil{return err}
 	if _, err = part.WriteAt(chunkData, chunk.Offset); err != nil {
 		return err
 	}
@@ -1202,9 +1203,10 @@ func writeResumableUploadChunk(chunk resumableUploadChunk, chunkData []byte) err
 	if err = finalizeActiveChunkUpload(chunk.UploadID, partFile, dstFile, chunk.Overwrite); err != nil {
 		return err
 	}
-	markChunkUploadCompleted(chunk.UploadID, upload)
 	deleteActiveChunkUpload(chunk.UploadID)
-	return syncChunkDirectory(dstDir)
+	if err=syncChunkDirectory(dstDir);err!=nil{return err}
+	markChunkUploadCompleted(chunk.UploadID, upload)
+	return nil
 }
 
 func mergeChunks(fileName string, fileDir string, dstDir string, chunkCount int, overwrite bool) error {
