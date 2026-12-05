@@ -183,7 +183,7 @@ jobs:
           test -f utils/vm/helper/bin/1panel-kvm-amd64 || touch utils/vm/helper/bin/1panel-kvm-amd64
       - name: Compile native process collector and API
         working-directory: agent
-        run: go test -run '^(TestFleetProcessSnapshotRejectsUnsupported|TestNetworkChangeGuard|TestFleetLocalImagePlatform|TestFirewallRollbackPreview|TestDurableRouteFileConflict|TestDurableRouteIdentity)$' ./utils/websocket ./utils/hostnetwork ./app/api/v2 ./app/service ./router
+        run: go test -run '^(TestFleetProcessSnapshotRejectsUnsupported|TestNetworkChangeGuard|TestNetworkChangeGuardCommitFailure|TestFleetLocalImagePlatform|TestFirewallRollbackPreview|TestDurableRouteFileConflict|TestDurableRouteIdentity)$' ./utils/websocket ./utils/hostnetwork ./app/api/v2 ./app/service ./router
 
   fleet-frontend:
     runs-on: ubuntu-latest

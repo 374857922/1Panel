@@ -10,6 +10,24 @@ spec.loader.exec_module(snap)
 
 
 class ColdSnapshotTest(unittest.TestCase):
+    def test_committed_wal_is_included(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, target = root / "wal.db", root / "snapshot.db"
+            conn = sqlite3.connect(source)
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA wal_autocheckpoint=0")
+                conn.execute("CREATE TABLE example(value TEXT)")
+                conn.execute("INSERT INTO example VALUES ('wal-only')")
+                conn.commit()
+                self.assertTrue(Path(str(source) + "-wal").exists())
+                snap.sqlite_snapshot(source, target)
+                with sqlite3.connect(target) as copied:
+                    self.assertEqual(copied.execute("SELECT value FROM example").fetchall(), [("wal-only",)])
+            finally:
+                conn.close()
+
     def test_snapshot_and_refusal(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

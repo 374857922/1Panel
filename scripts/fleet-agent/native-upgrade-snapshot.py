@@ -16,6 +16,8 @@ import sqlite3
 import stat
 import subprocess
 import tempfile
+import time
+from contextlib import closing
 from pathlib import Path
 
 SERVICES = ("fleet-agent.service", "1panel-core.service", "1panel-agent.service")
@@ -57,9 +59,16 @@ def sqlite_snapshot(source, target):
         sidecar = Path(str(source) + suffix)
         if sidecar.exists() or sidecar.is_symlink():
             regular(sidecar)
-    with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=5) as src:
-        with sqlite3.connect(target, timeout=5) as dst:
-            src.backup(dst)
+    deadline = time.monotonic() + 300
+
+    def progress(status, remaining, total):
+        if time.monotonic() > deadline:
+            raise TimeoutError("SQLite backup exceeded the allowed time")
+
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=5)) as src:
+        with closing(sqlite3.connect(target, timeout=5)) as dst:
+            src.backup(dst, pages=128, progress=progress, sleep=0.1)
+            dst.commit()
             result = dst.execute("PRAGMA quick_check").fetchall()
             if result != [("ok",)]:
                 raise ValueError("SQLite snapshot integrity check failed")
