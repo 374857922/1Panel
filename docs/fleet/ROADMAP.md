@@ -27,13 +27,15 @@ Acceptance: a clean feature branch, documented design decisions, and determinist
 
 - [ ] Add a Fleet-specific private CA lifecycle in Core. CA private key is file-backed, permission-restricted, and never returned by an API.
 - [ ] Add Agent-side key generation and CSR creation; private keys are generated and retained on the managed host.
-- [ ] Add short-lived, one-time enrollment invitations. Store only a cryptographic hash; enforce expiry, one-time.
-- [] Require explicit administrator approval before a pending node becomes active.
+- [ ] Add short-lived, one-time enrollment invitations. Store only a cryptographic hash; enforce expiry, one-time consumption, rate limits, and atomic consumption.
+- [ ] Require explicit administrator approval before a pending node becomes active.
 - [ ] Issue node-specific certificates with URI identity and IP SANs; validate issuer, EKU, URI identity, expiry, and revocation.
 - [ ] Remove all `InsecureSkipVerify` use from Fleet transport. Do not reuse community XPack placeholder certificate validation.
 - [ ] Add certificate renewal, rotation, revocation, and CA backup/restore design.
 
-## Stage 2 — word registry and lifecycle (P0)
+Acceptance: a test Agent can enroll using a one-time invitation, remains pending until approved, and can establish authenticated mTLS only after approval. Expired, replayed, revoked, wrong-CA, wrong-node, and wrong-control-plane certificates are rejected.
+
+## Stage 2 — node registry and lifecycle (P0)
 
 - [ ] Add Core database models and migrations for nodes, enrollment invitations, and certificate metadata.
 - [ ] Implement node create/list/detail/update/disable/delete operations.
@@ -41,6 +43,8 @@ Acceptance: a clean feature branch, documented design decisions, and determinist
 - [ ] Add heartbeat and health status with last-seen timestamps and stale/offline transitions.
 - [ ] Record Agent version, 1Panel version, OS, architecture, CPU, memory, and selected capabilities.
 - [ ] Add duplicate identity and duplicate endpoint handling.
+
+Acceptance: a control plane can register, approve, list, disable, revoke, and remove two Linux Agents without changing the local Agent behavior.
 
 ## Stage 3 — remote request routing (P0)
 
@@ -53,6 +57,8 @@ Acceptance: a clean feature branch, documented design decisions, and determinist
 - [ ] Add connection pooling, bounded timeouts, per-node concurrency limits, circuit breaking, and clear 502/504 errors.
 - [ ] Ensure node-scoped authorization is checked before proxying; initially restrict node administration to authorized administrators.
 
+Acceptance: switching between local and two remote Linux nodes runs read-only operations against the intended Agent; invalid IDs, unauthorized nodes, spoofed headers, and unregistered endpoints cannot cause requests to another host.
+
 ## Stage 4 — unified node UI (P1)
 
 - [ ] Add a community Fleet node list and overview, independent of `isXpackOrEE` gating.
@@ -61,7 +67,9 @@ Acceptance: a clean feature branch, documented design decisions, and determinist
 - [ ] Add node switcher while preserving local-node behavior and existing page components.
 - [ ] Display clear stale/offline, version mismatch, certificate expiry, and permission states.
 
-## Stage 5 — operational workflows (P1)
+Acceptance: a user can onboard and operate a node without manually editing local storage or request headers.
+
+## Stage 5 — yoperational workflows (P1)
 
 - [ ] Add typed batch operations for service status, Docker containers, Compose projects, and application deployment.
 - [ ] Add asynchronous task queue with per-node status, progress, logs, retry policy, cancellation, and idempotency keys.
@@ -96,7 +104,7 @@ Acceptance: documented test evidence, reproducible build artifacts, upgrade/roll
 The first usable milestone is deliberately narrow:
 
 1. Core runs on the control-plane Linux server.
-2. Two additional Linux servers run Agent with a private-network mTLS port.
+2. Two additional Linux servers run Agent with a private-network mTLS listener.
 3. An administrator issues one-time invitations, enrolls, and approves both nodes.
 4. The UI can switch among local and remote nodes.
 5. Dashboard, host information, Docker read-only queries, and file listing route to the selected Agent.
