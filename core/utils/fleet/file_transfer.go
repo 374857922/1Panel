@@ -36,18 +36,22 @@ func fileRequest(ctx context.Context,client *http.Client,endpoint AgentEndpoint,
 	req.Header.Set("X-Panel-User",actor);req.Header.Set("User-Agent","1Panel-Fleet-FileCopy/1")
 	return client.Do(req)
 }
-func readFileRange(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,sourcePath,lastModified string,start,end,total int64)([]byte,error){
-	q:=url.Values{"path":[]string{sourcePath}}
-	resp,err:=fileRequest(ctx,client,endpoint,actor,http.MethodGet,"/api/v2/files/download?"+q.Encode(),nil)
-	if err!=nil{return nil,err}
-	resp.Body.Close()
-	_ = lastModified
-	_ = start;_ = end;_ = total
-	return nil,errors.New("range reader not initialized")
+func fileRangeRequest(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,route,rangeHeader,lastModified string)(*http.Response,error){
+	u,err:=url.ParseRequestURI(route);if err!=nil||!PanelAgentRequestAllowed(http.MethodGet,u,http.Header{}){return nil,ErrPeerDenied}
+	req,err:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint.URL()+u.EscapedPath()+"?"+u.RawQuery,nil);if err!=nil{return nil,err}
+	req.Header.Set("X-Panel-User",actor);req.Header.Set("User-Agent","1Panel-Fleet-FileCopy/1");req.Header.Set("Range",rangeHeader)
+	if lastModified!=""{req.Header.Set("If-Range",lastModified)}
+	return client.Do(req)
+}
+func fileMultipartRequest(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,route,contentType string,body io.Reader)(*http.Response,error){
+	u,err:=url.ParseRequestURI(route);if err!=nil||!PanelAgentRequestAllowed(http.MethodPost,u,http.Header{}){return nil,ErrPeerDenied}
+	req,err:=http.NewRequestWithContext(ctx,http.MethodPost,endpoint.URL()+u.EscapedPath(),body);if err!=nil{return nil,err}
+	req.Header.Set("X-Panel-User",actor);req.Header.Set("User-Agent","1Panel-Fleet-FileCopy/1");req.Header.Set("Content-Type",contentType)
+	return client.Do(req)
 }
 func getSourceChunk(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,sourcePath,lastModified string,start,end,total int64)([]byte,error){
 	q:=url.Values{"path":[]string{sourcePath}}
-	resp,err:=fileRequest(ctx,client,endpoint,actor,http.MethodGet,"/api/v2/files/download?"+q.Encode(),nil)
+	resp,err:=fileRangeRequest(ctx,client,endpoint,actor,"/api/v2/files/download?"+q.Encode(),fmt.Sprintf("bytes=%d-%d",start,end),lastModified)
 	if err!=nil{return nil,err}
 	defer resp.Body.Close()
 	expected:=end-start+1
@@ -71,7 +75,7 @@ func uploadFileChunk(ctx context.Context,client *http.Client,endpoint AgentEndpo
 		part,err:=form.CreateFormFile("chunk",filename);if err!=nil{return err}
 		if _,err=part.Write(chunk);err!=nil{return err}
 		if err=form.Close();err!=nil{return err}
-		resp,err:=fileRequest(ctx,client,endpoint,actor,http.MethodPost,"/api/v2/files/chunkupload",bytes.NewReader(body.Bytes()))
+		resp,err:=fileMultipartRequest(ctx,client,endpoint,actor,"/api/v2/files/chunkupload",form.FormDataContentType(),bytes.NewReader(body.Bytes()))
 		if err!=nil{last=err;continue}
 		raw,readErr:=io.ReadAll(io.LimitReader(resp.Body,64<<10));resp.Body.Close()
 		if readErr!=nil{last=readErr;continue}
@@ -90,7 +94,7 @@ func uploadEmptyFile(ctx context.Context,client *http.Client,endpoint AgentEndpo
 	part,err:=form.CreateFormFile("file",filename);if err!=nil{return err}
 	_ = part
 	if err=form.Close();err!=nil{return err}
-	resp,err:=fileRequest(ctx,client,endpoint,actor,http.MethodPost,"/api/v2/files/upload",bytes.NewReader(body.Bytes()))
+	resp,err:=fileMultipartRequest(ctx,client,endpoint,actor,"/api/v2/files/upload",form.FormDataContentType(),bytes.NewReader(body.Bytes()))
 	if err!=nil{return err};defer resp.Body.Close()
 	raw,err:=io.ReadAll(io.LimitReader(resp.Body,64<<10));if err!=nil||resp.StatusCode<200||resp.StatusCode>=300{return errors.New("destination empty-file upload failed")}
 	var envelope struct{Code int `json:"code"`};if json.Unmarshal(raw,&envelope)!=nil||envelope.Code!=200{return errors.New("destination Agent did not confirm empty-file upload")}
