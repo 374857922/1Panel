@@ -91,6 +91,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import type { Setting } from '@/api/interface/setting';
 import { clearOperateNodeOverride } from '@/utils/operate-node';
 import bus from '@/global/bus';
+import { isFleetDestination } from '@/utils/fleet-navigation';
 import { logOutApi } from '@/api/modules/auth';
 import { submitSAML2Navigation } from '@/utils/saml2';
 import router from '@/routers';
@@ -198,10 +199,9 @@ const localNodeOption = (): Setting.NodeItem => ({
 
 // Both the native selector and Fleet shortcuts enter this same switch flow.
 // Destinations are existing 1Panel routes, not a new set of remote APIs.
-const fleetRoutes = new Set(['home', 'File', 'ContainerItem', 'Website', 'MySQL', 'AppInstalled', 'AppAll', 'FirewallPort', 'CronjobItem', 'FleetManagement']);
 const changeNode = async (command: string, destination = 'home', forceNavigate = false) => {
     if (switchingNode.value || (currentNode.value === command && !forceNavigate)) return;
-    if (!fleetRoutes.has(destination)) return;
+    if (!isFleetDestination(destination, command) || !router.hasRoute(destination)) return;
     switchingNode.value = true;
     emit('nodeSwitching', true);
     try {
@@ -337,7 +337,7 @@ const changeUserInfo = () => {
 defineExpose({ openUserInfo: changeUserInfo, logout });
 
 const openFleetNode = (request: { name: string; route: string }) => {
-    if (isXpackOrEE.value || !isAdmin.value || !request || !fleetRoutes.has(request.route)) return;
+    if (isXpackOrEE.value || !isAdmin.value || !request || !isFleetDestination(request.route, request.name)) return;
     popoverVisible.value = false;
     nodeDrawerVisible.value = false;
     void changeNode(request.name, request.route, true);

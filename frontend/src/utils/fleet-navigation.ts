@@ -1,0 +1,45 @@
+// Shared allowlist for Fleet shortcuts and node switching. Only existing
+// parameter-free native routes backed by the Agent bridge belong here.
+// Core-owned account, security and upgrade settings are intentionally excluded.
+export const fleetNavigationGroups = [
+    { label: '主机管理', entries: [
+        { label: '服务器首页', route: 'home' },
+        { label: '监控', route: 'Monitorx' },
+        { label: '文件管理', route: 'File' },
+        { label: '磁盘管理', route: 'Disk' },
+        { label: '网络管理', route: 'NetworkManage' },
+        { label: '进程管理', route: 'Process' },
+        { label: 'SSH 管理', route: 'SSH' },
+        { label: '防火墙', route: 'FirewallPort' },
+    ] },
+    { label: '容器与应用', entries: [
+        { label: '容器', route: 'ContainerItem' },
+        { label: 'Compose', route: 'Compose' },
+        { label: '镜像', route: 'Image' },
+        { label: '容器网络', route: 'Network' },
+        { label: '存储卷', route: 'Volume' },
+        { label: '镜像仓库', route: 'Repo' },
+        { label: '应用商店', route: 'AppAll' },
+        { label: '已安装应用', route: 'AppInstalled' },
+    ] },
+    { label: '网站与数据库', entries: [
+        { label: '网站', route: 'Website' },
+        { label: 'SSL 证书', route: 'SSL' },
+        { label: 'PHP 运行环境', route: 'PHP' },
+        { label: 'MySQL', route: 'MySQL' },
+        { label: 'PostgreSQL', route: 'PostgreSQL' },
+        { label: 'Redis', route: 'Redis' },
+        { label: 'MongoDB', route: 'MongoDB' },
+    ] },
+    { label: '日常运维', entries: [
+        { label: '计划任务 / 定时备份', route: 'CronjobItem' },
+        { label: '系统日志', route: 'HostSystemLog' },
+        { label: 'SSH 登录日志', route: 'SSHLog' },
+        { label: '任务日志', route: 'Task' },
+    ] },
+] as const;
+
+export const fleetNativeRoutes = new Set<string>(fleetNavigationGroups.flatMap(group => group.entries.map(entry => entry.route)));
+export function isFleetDestination(route: string, node: string): boolean {
+    return fleetNativeRoutes.has(route) || (route === 'FleetManagement' && node === 'local');
+}

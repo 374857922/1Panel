@@ -44,6 +44,16 @@
         <div class="main-container" v-else>
             <mobile-header v-if="classObj.mobile" />
             <Tabs v-if="classObj.openMenuTabs" />
+            <div v-if="!isXpackOrEE && globalStore.isAdmin && currentNode !== 'local'" class="fleet-node-banner">
+                <div><el-tag type="warning">远程节点</el-tag> <strong>{{ currentNode }}</strong>
+                    <span class="fleet-address">{{ currentNodeAddr }}</span>
+                    <span>当前原生管理操作面向此节点</span>
+                </div>
+                <div class="fleet-banner-actions">
+                    <el-button size="small" @click="openFleetOverview">节点管理</el-button>
+                    <el-button size="small" type="primary" plain @click="returnFleetCore">返回主控</el-button>
+                </div>
+            </div>
             <app-main :key="currentNode" :keep-alive="classObj.openMenuTabs ? tabsStore.keepAliveTabs : null" class="app-main" />
             <Footer class="app-footer" v-if="!isFullScreen" />
         </div>
@@ -62,7 +72,7 @@ import TerminalDock from '@/components/terminal/dock/index.vue';
 import useResize from './hooks/useResize';
 import { MenuStore, TabsStore } from '@/store';
 import { getSystemAvailable } from '@/api/modules/setting';
-import { openMenu } from '@/utils/router';
+import { openMenu, routerToName } from '@/utils/router';
 import { loadMasterProductProFromDB, loadProductProFromDB } from '@/utils/xpack';
 import { useTheme } from '@/global/use-theme';
 import TaskList from '@/components/task-list/index.vue';
@@ -95,6 +105,10 @@ const openTask = () => {
     if (isMobile.value) {
         menuStore.setCollapse();
     }
+};
+const openFleetOverview = () => { void routerToName('FleetManagement'); };
+const returnFleetCore = () => {
+    bus.emit('fleet:open-node', { name: 'local', route: 'FleetManagement' });
 };
 const openFleetTasks = (node: string) => {
     if (isXpackOrEE.value || !globalStore.isAdmin || typeof node !== 'string' || !node) return;
@@ -247,6 +261,14 @@ onMounted(() => {
     background-color: var(--panel-main-bg-color-9);
     overflow-x: hidden;
 }
+.fleet-node-banner {
+    display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+    gap:8px; padding:8px 20px; background:var(--el-color-warning-light-9);
+    color:var(--el-text-color-primary); border-bottom:1px solid var(--el-color-warning-light-5);
+}
+.fleet-node-banner > div { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
+.fleet-address { overflow-wrap:anywhere; color:var(--el-text-color-secondary); }
+.fleet-banner-actions :deep(.el-button) { margin:0; }
 .app-main {
     padding: 7px 20px;
     flex: 1;

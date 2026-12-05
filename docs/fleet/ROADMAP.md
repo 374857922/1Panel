@@ -66,7 +66,8 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Node display-name/group/remark editing, batch health probe and revoked-node cleanup.
 - [x] Fleet overview counters, server-side search, lifecycle/connectivity/group filters, invitation history and revoke.
 - [x] Node detail drawer with host resource snapshot, approval metadata and lifecycle actions.
-- [ ] Real-world UX validation and per-node capability display.
+- [x] Node-first management list, grouped native host/container/site/database/maintenance shortcuts and persistent remote-node context banner.
+- [ ] Real-world UX validation, route-by-route real-host compatibility and per-node capability display.
 - [ ] Localized UI and accessible keyboard interaction.
 - [ ] Real multi-node user acceptance testing.
 
