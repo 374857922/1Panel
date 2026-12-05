@@ -128,7 +128,7 @@ jobs:
       - name: Validate Fleet Agent deployment scripts
         run: |
           set -eu
-          for script in scripts/fleet-agent/bootstrap.sh scripts/fleet-agent/install.sh scripts/fleet-agent/enable-docker.sh scripts/fleet-agent/rollback.sh; do
+          for script in scripts/fleet-agent/*.sh; do
             sh -n "$script"
           done
 

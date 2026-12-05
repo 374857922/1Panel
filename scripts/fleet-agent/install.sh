@@ -33,7 +33,7 @@ if [ "$(wc -c < "$PAIRING")" -gt 262144 ]; then
 fi
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/platform.sh"
-fleet_require_tools uname id od tr install chmod mktemp rm wc
+fleet_require_tools uname id od tr install chmod mktemp rm wc sha256sum mv sleep
 fleet_require_systemd
 
 INSTALL_BIN=/usr/local/sbin/fleet-agent
@@ -52,12 +52,16 @@ if [ ! -S /etc/1panel/agent.sock ]; then
     exit 1
 fi
 if [ -e "$CONFIG_DIR/agent-pairing.json" ]; then
-    echo "An Agent pairing already exists. Refusing to overwrite it; use the rotation workflow." >&2
+    echo "An Agent pairing already exists. Use activate.sh to retry service startup or rotate the certificate explicitly." >&2
     exit 1
 fi
-if [ ! -f "$SERVICE_SOURCE" ]; then
-    echo "Missing service unit: $SERVICE_SOURCE" >&2
+if [ ! -f "$SERVICE_SOURCE" ] || [ -L "$SERVICE_SOURCE" ] || [ ! -f "$SCRIPT_DIR/activate.sh" ]; then
+    echo "Incomplete trusted installation package." >&2
     exit 1
+fi
+if [ -e "$SERVICE_DEST" ] || [ -L "$SERVICE_DEST" ]; then
+    [ -f "$SERVICE_DEST" ] && [ ! -L "$SERVICE_DEST" ] && fleet_same_binary "$SERVICE_SOURCE" "$SERVICE_DEST" ||
+        { echo "Existing service unit differs; review it before importing the pairing." >&2; exit 1; }
 fi
 
 install -d -o root -g root -m 0700 "$CONFIG_DIR"
@@ -69,7 +73,4 @@ install -o root -g root -m 0600 "$PAIRING" "$TEMP_PAIRING"
 rm -f "$TEMP_PAIRING"
 trap - EXIT HUP INT TERM
 
-install -o root -g root -m 0644 "$SERVICE_SOURCE" "$SERVICE_DEST"
-systemctl daemon-reload
-systemctl enable --now fleet-agent.service
-systemctl --no-pager --full status fleet-agent.service
+sh "$SCRIPT_DIR/activate.sh"

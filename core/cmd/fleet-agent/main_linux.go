@@ -30,7 +30,7 @@ func run()error{
 	updateKeyFile:=flag.String("update-pubkey-file","/etc/1panel/fleet-agent/update.pub","optional Ed25519 public key for signed Fleet Agent self-updates")
 	updateBinary:=flag.String("update-binary","/usr/local/sbin/fleet-agent","Fleet Agent executable path for atomic signed updates")
 	flag.Parse()
-	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] [-docker] [-panel-proxy] init|csr|install|rotate|serve|platform|environment")}
+	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] [-docker] [-panel-proxy] init|csr|install|rotate|serve|platform|environment|check-pairing")}
 	switch flag.Arg(0){
 	case "platform":
 		return json.NewEncoder(os.Stdout).Encode(fleet.CurrentPlatform())
@@ -59,6 +59,15 @@ func run()error{
 		if err=fleet.InstallAgentPairing(*dir,p,*caFP,time.Now());err!=nil{return err}
 		fmt.Println("Fleet pairing installed")
 		return nil
+	case "check-pairing":
+		// Verify stored certificates and matching local private key without
+		// exposing credentials or starting a listener.
+		p,_,err:=fleet.LoadAgentPairing(*dir,time.Now())
+		if err!=nil{return err}
+		if _,err=fleet.PinnedCoreAuthorizer(p);err!=nil{return err}
+		if _,err=fleet.ParseAgentEndpoint(p.Endpoint);err!=nil{return err}
+		if _,err=os.Lstat(filepath.Join(*dir,"core-revoked"));!os.IsNotExist(err){return errors.New("Fleet pairing locally revoked or revocation status unavailable")}
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"nodeId":p.NodeID,"endpoint":p.Endpoint,"state":"valid"})
 	case "serve":
 		p,key,err:=fleet.LoadAgentPairing(*dir,time.Now())
 		if err!=nil{return err}

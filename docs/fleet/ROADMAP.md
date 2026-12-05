@@ -136,3 +136,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Mixed-architecture upgrade dialog reads the ELF architecture before submission, snapshots selected node identities, and filters eligible nodes by architecture. Core still verifies the signature and each target's Linux/CPU platform. Upgrade different architectures in separate signed batches.
 
 - [x] Read-only deployment preflight and node environment inventory for package managers, firewall/network tools, systemd and SELinux visibility; RPM minimal-image compatibility; CentOS Stream and openEuler userspace smoke targets. Actual package installation, SELinux policy deployment and active provider verification remain pending.
+
+- [x] Separate retryable systemd activation from immutable pairing import; validate stored pairing without returning secrets, retain credentials after service failures and refuse overwriting custom service units. Expanded distro smoke loop including Anolis OS 23.4; independent VM service startup acceptance pending.

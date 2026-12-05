@@ -103,9 +103,10 @@ jobs:
           TARGET: ${{ matrix.arch }}
         run: |
           set -eu
+          failed=0
           while read -r image distro; do
             echo "::group::$image ($TARGET)"
-            docker run --rm --network none \
+            if docker run --rm --network none \
               -v "$PWD/build/fleet/linux-$TARGET:/fleet:ro" \
               -v "$PWD/scripts/fleet-agent:/scripts:ro" \
               --entrypoint /bin/sh "$image" -ec '
@@ -124,11 +125,20 @@ jobs:
                 fleet_same_binary "$dir/csr.json" "$dir/csr2.json"
                 /fleet/fleet-agent environment
                 # The installer must refuse a container without systemd.
-                if sh /scripts/preflight.sh /fleet/fleet-agent; then
+                if result=$(sh /scripts/preflight.sh /fleet/fleet-agent 2>&1); then
                   echo "Unexpected install-ready result in a non-systemd container" >&2; exit 1
                 fi
+                printf "%s\n" "$result"
+                printf "%s" "$result" | grep -F "A running systemd system instance is required"
+                # Missing pairing must fail without generating new credentials.
+                if /fleet/fleet-agent -dir "$dir" check-pairing; then exit 1; fi
                 rm -rf "$dir"
-              ' sh "$TARGET" "$distro"
+              ' sh "$TARGET" "$distro"; then
+              echo "PASS $image ($TARGET)"
+            else
+              echo "::error::Compatibility smoke failed for $image ($TARGET)"
+              failed=1
+            fi
             echo "::endgroup::"
           done <<'IMAGES'
           ubuntu:22.04 ubuntu
@@ -141,7 +151,9 @@ jobs:
           opensuse/leap:15.6 opensuse-leap
           quay.io/centos/centos:stream9 centos
           openeuler/openeuler:24.03-lts-sp4 openeuler
+          openanolis/anolisos:23.4 anolis
           IMAGES
+          test "$failed" -eq 0
       # Only standalone binaries are published. Core/Agent compile fixtures
       # are never uploaded or used as production packages.
       - name: Package standalone Fleet utilities
