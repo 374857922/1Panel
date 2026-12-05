@@ -37,7 +37,45 @@ func PanelAgentPathAllowed(method string,u *url.URL)bool{
 	clean:=path.Clean(p)
 	if clean!=p&&clean!=strings.TrimSuffix(p,"/"){return false}
 	for _,blocked:=range []string{"/api/v2/hosts/terminal","/api/v2/terminal","/api/v2/containers/terminal","/api/v2/containers/exec","/api/v2/containers/console","/api/v2/internal/"}{if clean==blocked||strings.HasPrefix(clean,blocked+"/"){return false}}
+	// The native dashboard and OpenResty pages use separate Agent route
+	// groups. Allow their registered HTTP endpoints explicitly, not all
+	// future routes (in particular, do not expose system restart here).
+	if nativeDashboardRoute(method,clean)||nativeOpenRestyRoute(method,clean){return true}
 	for _,prefix:=range panelAgentPrefixes{if clean==prefix||strings.HasPrefix(clean,prefix+"/"){return true}}
+	return false
+}
+
+func nativeDashboardRoute(method,p string)bool{
+	switch method{
+	case http.MethodGet,http.MethodHead:
+		switch p{
+		case "/api/v2/dashboard/base/os","/api/v2/dashboard/quick/option","/api/v2/dashboard/quick/directory","/api/v2/dashboard/app/launcher","/api/v2/dashboard/current/node","/api/v2/dashboard/current/top/cpu","/api/v2/dashboard/current/top/mem":
+			return true
+		}
+		parts:=strings.Split(strings.TrimPrefix(p,"/"),"/")
+		return len(parts)==6&&parts[0]=="api"&&parts[1]=="v2"&&parts[2]=="dashboard"&&(parts[3]=="base"||parts[3]=="current")
+	case http.MethodPost:
+		switch p{
+		case "/api/v2/dashboard/quick/change","/api/v2/dashboard/quick/directory","/api/v2/dashboard/quick/directory/update","/api/v2/dashboard/quick/directory/del","/api/v2/dashboard/app/launcher/show","/api/v2/dashboard/app/launcher/option":
+			return true
+		}
+	}
+	return false
+}
+
+func nativeOpenRestyRoute(method,p string)bool{
+	switch method{
+	case http.MethodGet,http.MethodHead:
+		switch p{
+		case "/api/v2/openresty","/api/v2/openresty/status","/api/v2/openresty/modules","/api/v2/openresty/https":
+			return true
+		}
+	case http.MethodPost:
+		switch p{
+		case "/api/v2/openresty/scope","/api/v2/openresty/update","/api/v2/openresty/file","/api/v2/openresty/build","/api/v2/openresty/modules/update","/api/v2/openresty/https":
+			return true
+		}
+	}
 	return false
 }
 
