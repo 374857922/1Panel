@@ -53,6 +53,7 @@
             <el-button v-if="selected.state === 'disabled'" :disabled="busy" @click="lifecycle('enable')">恢复</el-button>
             <el-button v-if="selected.state !== 'revoked'" type="danger" plain :disabled="busy" @click="lifecycle('revoke')">吊销</el-button>
             <p v-if="health">最后在线：{{ health.lastSeenAt || '—' }} · 延迟：{{ health.latencyMs }} ms</p>
+            <p v-if="health?.health">Agent 能力：{{ health.health.capabilities?.join('、') || '未上报' }}</p>
             <p v-if="health?.health">主机：{{ health.health.hostname }} · {{ health.health.cpus }} CPU · {{ health.health.arch }}</p>
             <p v-if="health?.health?.resources">CPU：{{ health.health.resources.cpuPercent?.toFixed(1) ?? '—' }}%</p>
             <p>启用 Docker 管理需要 Agent 显式使用 -docker 参数；停止或重启网络服务可能中断管理连接。</p>
@@ -136,7 +137,17 @@ function clearNode() {
     operations.value = [];
     fingerprint.value = '';
 }
-function refreshNodes() { return run(loadNodes); }
+function refreshNodes() {
+    return run(async () => {
+        await loadNodes();
+        if (!selected.value || selected.value.state !== 'approved') {
+            health.value = undefined;
+            return;
+        }
+        try { health.value = (await fleetHealth(selected.value.id)).data; }
+        catch { health.value = undefined; }
+    });
+}
 function probeAll() {
     return run(async () => {
         const targets = nodes.value.filter(n => n.state === 'approved');
