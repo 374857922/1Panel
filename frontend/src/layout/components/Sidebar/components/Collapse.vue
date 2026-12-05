@@ -219,8 +219,8 @@ const changeNode = async (command: string) => {
                     MsgError(i18n.global.t('xpack.node.nodeUnhealthyHelper'));
                     return;
                 }
-                const remoteSettings = await loadGlobalSetting(command);
-                if (!remoteSettings?.systemVersion || props.version != remoteSettings.systemVersion) {
+                const remoteSettings = await getAgentSettingInfo(command);
+                if (!remoteSettings?.data?.systemVersion || props.version != remoteSettings.data.systemVersion) {
                     MsgError(i18n.global.t('setting.versionNotSame'));
                     return;
                 }

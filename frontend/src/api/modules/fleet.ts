@@ -36,6 +36,7 @@ export interface FleetHealth {
         hostname: string;
         cpus: number;
         arch: string;
+        capabilities?: string[];
         resources?: {
             cpuPercent?: number;
             memoryTotal: number;

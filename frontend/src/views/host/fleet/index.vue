@@ -31,7 +31,7 @@
                 <el-form-item label="Agent CSR"><el-input v-model="csr" type="textarea" :rows="4" /></el-form-item>
                 <el-form-item><el-button :disabled="busy || !token || !csr" @click="consume">提交注册申请</el-button></el-form-item>
             </el-form>
-            <p>先在目标服务器运行 fleet-agent init 获取 CSR 和指纹；仅通过可信渠道核对指纹。令牌不保存到浏览器存储。</p>
+            <p>先在目标服务器运行 scripts/fleet-agent/bootstrap.sh 生成 CSR；复制输出 JSON 中的 csr 字段。CSR 指纹必须通过可信渠道独立核对。令牌不保存到浏览器存储。</p>
         </el-card>
         <el-card v-if="selected">
             <template #header>当前节点：{{ selected.name }} · {{ selected.endpoint }}</template>
@@ -46,7 +46,7 @@
                 <el-button :disabled="busy" @click="issueCertificate">签发证书</el-button>
                 <el-button :disabled="busy" @click="exportPairing">导出配对 JSON</el-button>
                 <el-button :disabled="busy" @click="probe">连通性检测</el-button>
-                <el-button :disabled="busy" @click="refreshContainers">读取容器</el-button>
+                <el-button v-if="health?.health?.capabilities?.includes('docker')" :disabled="busy" @click="refreshContainers">读取容器</el-button>
                 <el-button :disabled="busy" @click="lifecycle('disable')">禁用</el-button>
             </div>
             <el-button v-if="selected.state === 'disabled'" :disabled="busy" @click="lifecycle('enable')">恢复</el-button>
@@ -55,7 +55,8 @@
             <p v-if="health?.health">主机：{{ health.health.hostname }} · {{ health.health.cpus }} CPU · {{ health.health.arch }}</p>
             <p v-if="health?.health?.resources">CPU：{{ health.health.resources.cpuPercent?.toFixed(1) ?? '—' }}%</p>
             <p>启用 Docker 管理需要 Agent 显式使用 -docker 参数；停止或重启网络服务可能中断管理连接。</p>
-            <el-table :data="containers" row-key="id">
+            <p v-if="health?.health && !health.health.capabilities?.includes('docker')">此节点未启用独立 Docker 接口；可切换到该节点的原生容器管理页面进行完整管理</p>
+            <el-table v-if="health?.health?.capabilities?.includes('docker')" :data="containers" row-key="id">
                 <el-table-column label="容器" min-width="160">
                     <template #default="{ row }">{{ (row.names || []).join(', ') || row.id.slice(0, 12) }}</template>
                 </el-table-column>
