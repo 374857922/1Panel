@@ -102,3 +102,38 @@ func(m *Management)Metrics(ctx context.Context,nodeID string,from,to time.Time,l
 	for i,j:=0,len(items)-1;i<j;i,j=i+1,j-1{items[i],items[j]=items[j],items[i]}
 	return items,err
 }
+
+type ResourceNode struct {
+	NodeID string `json:"nodeId"`
+	Name string `json:"name"`
+	Group string `json:"group"`
+	Connectivity string `json:"connectivity"`
+	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`
+	LatencyMS int64 `json:"latencyMs"`
+	CPUs int `json:"cpus,omitempty"`
+	Arch string `json:"arch,omitempty"`
+	Resources *fleet.Resources `json:"resources,omitempty"`
+}
+type ResourceInventory struct {
+	Nodes []ResourceNode `json:"nodes"`
+	NextAfter string `json:"nextAfter,omitempty"`
+}
+// Read one bounded registry page without a network fan-out or N+1 query.
+// Never aggregate stale/offline observations into current utilization.
+func(m *Management) ResourceInventory(ctx context.Context,after,group string,limit int)(ResourceInventory,error){
+	nodes,err:=m.List(ctx,Search{After:after,Group:group,State:Approved,Limit:limit})
+	out:=ResourceInventory{Nodes:make([]ResourceNode,0,len(nodes))}
+	if err!=nil{return out,err}
+	for _,n:=range nodes{
+		name:=n.DisplayName;if name==""{name=n.Name}
+		item:=ResourceNode{NodeID:n.ID,Name:name,Group:n.Group,Connectivity:n.Connectivity,LastSeenAt:n.LastSeenAt,LatencyMS:n.ProbeLatencyMs}
+		var health fleet.Health
+		if n.Connectivity=="online"&&json.Unmarshal([]byte(n.HealthJSON),&health)==nil&&health.NodeID==n.ID{
+			item.CPUs=health.CPUs;item.Arch=health.Arch
+			if health.Resources!=nil&&health.Resources.Valid(){item.Resources=health.Resources}
+		}
+		out.Nodes=append(out.Nodes,item)
+	}
+	if len(nodes)==limit{out.NextAfter=nodes[len(nodes)-1].ID}
+	return out,nil
+}

@@ -60,6 +60,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/nodes/:id/operations/:operation/reconcile",a.reconcileNativeTask)
 	g.GET("/nodes/:id/metrics",a.metrics)
 	g.GET("/inventory/containers",a.containerInventory)
+	g.GET("/inventory/resources",a.resourceInventory)
 	g.GET("/inventory/certificates", a.certificateInventory)
 	g.POST("/batch/docker/action",a.batchDockerAction)
 	g.POST("/batch/native",a.batchNative)

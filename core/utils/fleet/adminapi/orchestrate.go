@@ -69,22 +69,51 @@ func(a API)containerInventory(c *gin.Context){
 
 type batchDockerTarget struct {NodeID string `json:"nodeId"`;ContainerID string `json:"containerId"`}
 type batchDockerRequest struct {Action string `json:"action"`;Targets []batchDockerTarget `json:"targets"`;DryRun bool `json:"dryRun"`}
-type batchActionResult struct {NodeID string `json:"nodeId"`;OperationID string `json:"operationId,omitempty"`;TaskID string `json:"taskId,omitempty"`;State string `json:"state"`;Code string `json:"code,omitempty"`}
+type batchActionResult struct {NodeID string `json:"nodeId"`;OperationID string `json:"operationId,omitempty"`;ContainerID string `json:"containerId,omitempty"`;TaskID string `json:"taskId,omitempty"`;State string `json:"state"`;Code string `json:"code,omitempty"`}
 func(a API)batchDockerAction(c *gin.Context){
 	var req batchDockerRequest;if !read(c,&req){return}
 	if len(req.Targets)==0||len(req.Targets)>registry.MaxBatchNodes{fail(c,400,"FLEET_INVALID_INPUT");return}
-	seen:=map[string]bool{};for _,t:=range req.Targets{if seen[t.NodeID]||!(fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}).Valid(){fail(c,400,"FLEET_INVALID_INPUT");return};seen[t.NodeID]=true}
+	seen:=map[string]bool{}
+	groups:=map[string][]int{}
+	for i,t:=range req.Targets{
+		id,e:=uuid.Parse(t.NodeID)
+		key:=t.NodeID+":"+t.ContainerID
+		if e!=nil||id==uuid.Nil||id.String()!=t.NodeID||seen[key]||!(fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}).Valid(){fail(c,400,"FLEET_INVALID_INPUT");return}
+		seen[key]=true;groups[t.NodeID]=append(groups[t.NodeID],i)
+	}
 	out:=make([]batchActionResult,len(req.Targets));var wg sync.WaitGroup;sem:=make(chan struct{},4)
-	for i,target:=range req.Targets{wg.Add(1);go func(i int,t batchDockerTarget){defer wg.Done();res:=batchActionResult{NodeID:t.NodeID,State:"rejected"}
-		n,_,err:=a.eligibleNode(c.Request.Context(),t.NodeID,"docker");if err!=nil{res.Code="NODE_UNAVAILABLE";out[i]=res;return}
-		if req.DryRun{res.State="ready";out[i]=res;return}
-		select{case sem<-struct{}{}:case <-c.Request.Context().Done():res.State="not_attempted";res.Code="REQUEST_CANCELLED";out[i]=res;return};defer func(){<-sem}()
-		client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{res.Code="FLEET_CLIENT_UNAVAILABLE";out[i]=res;return};defer client.CloseIdleConnections()
-		action:=fleet.ContainerAction{ID:t.ContainerID,Action:req.Action};op,err:=a.Store.BeginOperation(c.Request.Context(),actor(c),n,action);if err!=nil{res.Code="OPERATION_NOT_RECORDED";out[i]=res;return};res.OperationID=op.ID
-		watch,stop:=client.watch(c.Request.Context());defer stop()
-		ctx,cancel:=context.WithTimeout(watch,35*time.Second);err=fleet.RemoteDockerAction(ctx,client.Client,endpoint,action);cancel()
-		state:="confirmed";if err!=nil{state="unknown";res.Code="OPERATION_UNCONFIRMED"};finish,cancelFinish:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second);_ = a.Store.FinishOperation(finish,op.ID,state);cancelFinish();res.State=state;out[i]=res
-	}(i,target)}
+	ctx:=c.Request.Context();who:=actor(c)
+	// One worker per node; multiple containers on that node execute
+	// sequentially because the existing Agent has a single Docker mutation slot.
+	for _,indices:=range groups{wg.Add(1);go func(indices []int){defer wg.Done()
+		for _,i:=range indices{t:=req.Targets[i];out[i]=batchActionResult{NodeID:t.NodeID,ContainerID:t.ContainerID,State:"rejected"}}
+		select{case sem<-struct{}{}:case <-ctx.Done():for _,i:=range indices{out[i].State="not_attempted";out[i].Code="REQUEST_CANCELLED"};return}
+		defer func(){<-sem}()
+		n,_,err:=a.eligibleNode(ctx,req.Targets[indices[0]].NodeID,"docker")
+		if err!=nil{for _,i:=range indices{out[i].Code="NODE_UNAVAILABLE"};return}
+		client,endpoint,err:=a.clientForNode(ctx,n)
+		if err!=nil{for _,i:=range indices{out[i].Code="FLEET_CLIENT_UNAVAILABLE"};return};defer client.CloseIdleConnections()
+		watch,stop:=client.watch(ctx);defer stop()
+		query,cancel:=context.WithTimeout(watch,12*time.Second)
+		containers,err:=fleet.RemoteDockerList(query,client.Client,endpoint);cancel()
+		if err!=nil{for _,i:=range indices{out[i].Code="DOCKER_INVENTORY_UNAVAILABLE"};return}
+		present:=map[string]bool{};for _,item:=range containers{present[item.ID]=true}
+		for _,i:=range indices{
+			t:=req.Targets[i];res:=&out[i]
+			if watch.Err()!=nil{res.State="not_attempted";res.Code="REQUEST_CANCELLED";continue}
+			if !present[t.ContainerID]{res.Code="CONTAINER_NOT_FOUND";continue}
+			if req.DryRun{res.State="ready";continue}
+			action:=fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}
+			op,err:=a.Store.BeginOperation(watch,who,n,action);if err!=nil{res.Code="OPERATION_NOT_RECORDED";continue};res.OperationID=op.ID
+			call,done:=context.WithTimeout(watch,35*time.Second)
+			err=fleet.RemoteDockerAction(call,client.Client,endpoint,action);done()
+			state:="confirmed";if err!=nil{state="unknown";res.Code="OPERATION_UNCONFIRMED"}
+			finish,cancelFinish:=context.WithTimeout(context.WithoutCancel(ctx),3*time.Second)
+			if e:=a.Store.FinishOperation(finish,op.ID,state);e!=nil{state="unknown";res.Code="OPERATION_AUDIT_UNCONFIRMED"};cancelFinish()
+			res.State=state
+		}
+	}(indices)}
+
 	wg.Wait();ok(c,out)
 }
 

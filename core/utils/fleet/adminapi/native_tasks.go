@@ -29,7 +29,9 @@ func prepareNativeBody(action string,raw json.RawMessage,confirm bool)(json.RawM
 	// Compatibility with the old two-phase payload: only submit create.
 	// Native CreateCompose already runs UpWithTask.
 	if action=="compose.deploy"&&m["create"]!=nil{
-		if json.Unmarshal(m["create"],&m)!=nil||m==nil{return nil,bad}
+		var create map[string]json.RawMessage
+		if json.Unmarshal(m["create"],&create)!=nil||create==nil{return nil,bad}
+		m=create
 	}
 	name:=strings.TrimSpace(stringField(m,"name"))
 	switch action{
@@ -61,7 +63,7 @@ func prepareNativeBody(action string,raw json.RawMessage,confirm bool)(json.RawM
 		}
 	case "backup.create","backup.restore":
 		switch stringField(m,"type"){
-		case "app","mysql","mariadb","mongodb","postgresql","website","redis","container","compose":
+		case "app","mysql","mariadb","mongodb","postgresql","website","redis","container","compose","mysql-cluster","postgresql-cluster","redis-cluster":
 		default:return nil,bad
 		}
 		if name==""{return nil,bad}

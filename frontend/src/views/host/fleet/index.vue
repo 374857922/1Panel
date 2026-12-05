@@ -51,6 +51,42 @@
         <el-card class="section-card">
             <template #header>
                 <div class="section-heading">
+                    <span>服务器资源总览</span>
+                    <div class="header-actions">
+                        <el-select v-model="resourceGroup" clearable placeholder="全部分组" :disabled="busy" @change="refreshResources">
+                            <el-option v-for="group in groups" :key="group" :label="group" :value="group" />
+                        </el-select>
+                        <el-button :disabled="busy" @click="refreshResources">刷新</el-button>
+                        <el-button v-if="resourceAfter" :disabled="busy" @click="moreResources">加载更多</el-button>
+                    </div>
+                </div>
+            </template>
+            <div class="summary-grid">
+                <el-statistic title="已加载在线 CPU 核数" :value="resourceTotals.cpus" />
+                <el-statistic title="在线内存容量（GiB）" :value="resourceTotals.memory / 1073741824" :precision="1" />
+                <el-statistic title="在线根分区容量（GiB）" :value="resourceTotals.disk / 1073741824" :precision="1" />
+                <el-statistic title="有资源样本的节点" :value="resourceTotals.samples" />
+            </div>
+            <el-table :data="resourceNodes" row-key="nodeId" max-height="440">
+                <el-table-column prop="name" label="节点" min-width="140" />
+                <el-table-column prop="group" label="分组" min-width="100" />
+                <el-table-column prop="connectivity" label="连接" width="110" />
+                <el-table-column label="CPU" min-width="120">
+                    <template #default="{ row }">{{ row.resources?.cpuPercent == null ? '—' : row.resources.cpuPercent.toFixed(1) + '%' }}</template>
+                </el-table-column>
+                <el-table-column label="内存" min-width="160">
+                    <template #default="{ row }">{{ row.resources ? formatBytes(row.resources.memoryTotal - row.resources.memoryAvailable) + ' / ' + formatBytes(row.resources.memoryTotal) : '—' }}</template>
+                </el-table-column>
+                <el-table-column label="根分区" min-width="160">
+                    <template #default="{ row }">{{ row.resources ? formatBytes(row.resources.rootDiskTotal - row.resources.rootDiskFree) + ' / ' + formatBytes(row.resources.rootDiskTotal) : '—' }}</template>
+                </el-table-column>
+                <el-table-column prop="lastSeenAt" label="上次成功采样" min-width="180" />
+            </el-table>
+            <div class="helper-text">仅统计已加载的在线节点；离线、过期或没有指标的节点不参与容量汇总。根分区不是全盘容量。</div>
+        </el-card>
+        <el-card class="section-card">
+            <template #header>
+                <div class="section-heading">
                     <span>跨节点容器总览</span>
                     <div class="header-actions">
                         <el-button size="small" :disabled="busy" @click="refreshFleetInventory">刷新容器</el-button>
@@ -64,7 +100,18 @@
                 <el-table-column prop="containers" label="容器数" width="90" />
                 <el-table-column prop="code" label="说明" min-width="160" />
             </el-table>
-            <el-table :data="fleetInventory.containers" :row-key="containerRowKey" empty-text="当前节点页没有可展示的容器">
+            <div class="filter-bar">
+                <span>已选择 {{ chosenContainers.length }} 个容器（最多 50 个）</span>
+                <el-button v-for="action in containerActions" :key="action" :disabled="busy || !chosenContainers.length || chosenContainers.length > 50" @click="batchSelectedContainers(action)">{{ action }}</el-button>
+            </div>
+            <el-table v-if="dockerBatchResults.length" :data="dockerBatchResults" :row-key="row => row.nodeId + ':' + row.containerId">
+                <el-table-column prop="nodeId" label="节点 ID" min-width="160" />
+                <el-table-column prop="containerId" label="容器 ID" min-width="180" show-overflow-tooltip />
+                <el-table-column prop="state" label="执行结果" />
+                <el-table-column prop="code" label="结果代码" />
+            </el-table>
+            <el-table :data="fleetInventory.containers" :row-key="containerRowKey" @selection-change="onContainerSelection" empty-text="当前节点页没有可展示的容器">
+                <el-table-column type="selection" width="45" />
                 <el-table-column prop="nodeName" label="服务器" min-width="130" />
                 <el-table-column label="容器" min-width="150">
                     <template #default="{ row }">{{ (row.container.names || []).join(', ') || row.container.id.slice(0, 12) }}</template>
@@ -586,10 +633,10 @@ import { useGlobalStore } from '@/composables/useGlobalStore';
 import {
     fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation,
     fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch, fleetBatch,
-    fleetMetrics, fleetContainerInventory, fleetBatchDockerAction, fleetBatchNative, fleetReconcileNativeTask, fleetTransferFile, fleetBatchAgentUpgrade,
+    fleetMetrics, fleetContainerInventory, fleetResourceInventory, fleetBatchDockerAction, fleetBatchNative, fleetReconcileNativeTask, fleetTransferFile, fleetBatchAgentUpgrade,
     type FleetPairing, type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
     type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction, type FleetBatchAction, type FleetBatchResult,
-    type FleetMetricSample, type FleetContainerInventory, type FleetNativeAction, type FleetBatchOperationResult,
+    type FleetMetricSample, type FleetContainerInventory, type FleetResourceNode, type FleetInventoryContainer, type FleetNativeAction, type FleetBatchOperationResult,
 } from '@/api/modules/fleet';
 
 const { currentNode } = useGlobalStore();
@@ -674,6 +721,48 @@ const rotationTarget = ref<{ node: FleetNode; fingerprint: string }>();
 const containers = ref<FleetContainer[]>([]);
 const metricSamples = ref<FleetMetricSample[]>([]);
 const fleetInventory = ref<FleetContainerInventory>({ nodes: [], containers: [] });
+const resourceNodes = ref<FleetResourceNode[]>([]);
+const resourceAfter = ref('');
+const resourceGroup = ref('');
+const resourceTotals = computed(() => resourceNodes.value.reduce((sum, node) => {
+    if (node.connectivity !== 'online') return sum;
+    sum.cpus += node.cpus || 0;
+    if (node.resources) {
+        sum.samples++;
+        sum.memory += node.resources.memoryTotal;
+        sum.disk += node.resources.rootDiskTotal;
+    }
+    return sum;
+}, { cpus: 0, samples: 0, memory: 0, disk: 0 }));
+const chosenContainers = ref<FleetInventoryContainer[]>([]);
+const dockerBatchResults = ref<FleetBatchOperationResult[]>([]);
+const containerActions: FleetAction[] = ['start','stop','restart'];
+function onContainerSelection(rows: FleetInventoryContainer[]) { chosenContainers.value = rows; }
+async function loadResources(append = false) {
+    const page = (await fleetResourceInventory(append ? resourceAfter.value : '', resourceGroup.value)).data;
+    resourceNodes.value = append ? [...resourceNodes.value, ...page.nodes] : page.nodes;
+    resourceAfter.value = page.nextAfter || '';
+}
+function refreshResources() { return run(() => loadResources()); }
+function moreResources() { return run(() => loadResources(true)); }
+function batchSelectedContainers(action: FleetAction) {
+    return run(async () => {
+        const rows = [...chosenContainers.value];
+        if (!rows.length || rows.length > 50) return;
+        const targets = rows.map(row => ({ nodeId: row.nodeId, containerId: row.container.id }));
+        const checks = (await fleetBatchDockerAction(targets, action, true)).data || [];
+        dockerBatchResults.value = checks;
+        if (checks.length !== targets.length || checks.some(item => item.state !== 'ready')) return;
+        if (!window.confirm('对已核验的 ' + targets.length + ' 个容器执行 ' + action + '？')) return;
+        try {
+            dockerBatchResults.value = (await fleetBatchDockerAction(targets, action)).data || [];
+        } catch {
+            dockerBatchResults.value = targets.map(item => ({ ...item, state: 'unknown', code: 'REQUEST_UNCONFIRMED' }));
+        }
+        fleetInventory.value = (await fleetContainerInventory()).data;
+        containerInventoryNextAfter.value = fleetInventory.value.nextAfter || '';
+    });
+}
 const containerInventoryNextAfter = ref('');
 const showNativeBatch = ref(false);
 const nativeBatchAction = ref<FleetNativeAction>('compose.operate');
@@ -1283,7 +1372,7 @@ async function refreshAutomatically() {
     }
 }
 onMounted(() => {
-    void refreshAllAction();
+    void run(async () => { await refreshAll(); await loadResources(); });
     refreshTimer = window.setInterval(() => { void refreshAutomatically(); }, 30000);
 });
 onUnmounted(() => { if (refreshTimer !== undefined) window.clearInterval(refreshTimer); });

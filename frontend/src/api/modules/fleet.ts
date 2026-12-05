@@ -194,6 +194,7 @@ export interface FleetBatchOperationResult {
     nodeId: string;
     operationId?: string;
     taskId?: string;
+    containerId?: string;
     state: 'confirmed' | 'rejected' | 'unknown' | 'not_attempted' | 'ready' | 'submitted' | 'started';
     code?: string;
 }
@@ -236,7 +237,7 @@ export const fleetBatchDockerAction = (
     targets: Array<{ nodeId: string; containerId: string }>,
     action: FleetAction,
     dryRun = false,
-) => http.postWithConfig<FleetBatchOperationResult[]>(prefix + '/batch/docker/action', { targets, action, dryRun }, { ...cfg, timeout: 90000 });
+) => http.postWithConfig<FleetBatchOperationResult[]>(prefix + '/batch/docker/action', { targets, action, dryRun }, { ...cfg, timeout: 1800000 });
 export const fleetBatchNative = (
     action: FleetNativeAction,
     targets: Array<{ nodeId: string; body: object }>,
@@ -287,3 +288,11 @@ export const fleetBatchAgentUpgrade = (
 };
 
 export const fleetReconcileNativeTask = (id: string, operation: string) => http.postWithConfig<FleetBatchOperationResult>(nodePath(id) + '/operations/' + encodeURIComponent(operation) + '/reconcile', {}, { ...cfg, timeout: 45000 });
+
+export interface FleetResourceNode {
+    nodeId: string; name: string; group: string; connectivity: string; lastSeenAt?: string;
+    latencyMs: number; cpus?: number; arch?: string;
+    resources?: { cpuPercent?: number; memoryPercent?: number; rootDiskPercent?: number; memoryTotal: number; memoryAvailable: number; rootDiskTotal: number; rootDiskFree: number };
+}
+export interface FleetResourceInventory { nodes: FleetResourceNode[]; nextAfter?: string }
+export const fleetResourceInventory = (after = '', group = '') => http.get<FleetResourceInventory>(prefix + '/inventory/resources', { after, group, limit: 50 }, cfg);

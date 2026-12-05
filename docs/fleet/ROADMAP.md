@@ -77,11 +77,11 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Large request/response streaming.
 - [x] Cross-node file transfer with SHA-256 verification.
 - [ ] Resumable transfer and progress reporting.
-- [ ] Safe bulk operations with concurrency caps, dry-run and per-node results.
-- [ ] Centralized deployment/app orchestration.
+- [x] Safe bulk operations with concurrency caps, dry-run and per-node results (basic implementation).
+- [x] Native deployment/app orchestration with per-node payloads and native task reconciliation (real-host validation pending).
 - [ ] Firewall rule preview and rollback guard for remote nodes.
 - [x] Reference checks on approved nodes before deleting a public backup account.
-- [ ] Coordinated multi-node backup and restore.
+- [x] Native multi-node backup and restore dispatch with explicit per-node payloads (real restore validation pending).
 
 ## Stage 6 — Operational resilience **Partial**
 
