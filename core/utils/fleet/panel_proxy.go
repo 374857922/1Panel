@@ -47,7 +47,7 @@ func PanelAgentRequestAllowed(method string,u *url.URL,headers http.Header)bool{
 	return true
 }
 
-var panelRequestHeaders=[]string{"Accept","Accept-Encoding","Content-Type","Content-Encoding","Range","If-Range","If-Modified-Since","If-None-Match","If-Match","If-Unmodified-Since","X-Panel-User","X-Need-Op-Resolve"}
+var panelRequestHeaders=[]string{"Accept","Accept-Encoding","Content-Type","Content-Encoding","Range","If-Range","If-Modified-Since","If-None-Match","If-Match","If-Unmodified-Since","X-Panel-User","X-Need-Op-Resolve","X-Forwarded-For","X-Forwarded-Host","X-Forwarded-Proto"}
 var panelResponseHeaders=[]string{"Accept-Ranges","Cache-Control","Content-Disposition","Content-Encoding","Content-Length","Content-Range","Content-Type","ETag","Last-Modified","X-Op-Resolved"}
 
 func copyAllowedHeaders(dst,src http.Header,names []string){
@@ -68,6 +68,11 @@ func ProxyPanelRequest(w http.ResponseWriter,r *http.Request,client *http.Client
 	if err!=nil{http.Error(w,"invalid remote request",http.StatusBadRequest);return err}
 	out.ContentLength=r.ContentLength
 	copyAllowedHeaders(out.Header,r.Header,panelRequestHeaders)
+	clientIP:=r.RemoteAddr
+	if host,_,splitErr:=net.SplitHostPort(r.RemoteAddr);splitErr==nil{clientIP=host}
+	if clientIP!=""{out.Header.Set("X-Forwarded-For",clientIP)}
+	if r.Host!=""{out.Header.Set("X-Forwarded-Host",r.Host);out.Host=r.Host}
+	proto:="http";if r.TLS!=nil{proto="https"};out.Header.Set("X-Forwarded-Proto",proto)
 	out.Header.Set("User-Agent","1Panel-Fleet-Proxy/1")
 	resp,err:=client.Do(out)
 	if err!=nil{
@@ -106,6 +111,7 @@ func NewLocalPanelProxy(socketPath string)http.Handler{
 		if err!=nil{http.Error(w,"invalid request",400);return}
 		req.ContentLength=r.ContentLength
 		copyAllowedHeaders(req.Header,r.Header,panelRequestHeaders)
+		if forwardedHost:=r.Header.Get("X-Forwarded-Host");forwardedHost!=""{req.Host=forwardedHost}
 		req.Header.Set("User-Agent","1Panel-Fleet-Agent/1")
 		resp,err:=client.Do(req)
 		if err!=nil{

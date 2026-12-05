@@ -77,6 +77,7 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		panel:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			if r.Header.Get("Cookie")!=""||r.Header.Get("Authorization")!=""||r.Header.Get("X-CSRF-Token")!=""{http.Error(w,"credential header leaked",400);return}
 			if r.Header.Get("X-Panel-User")!="admin"{http.Error(w,"audit identity missing",400);return}
+			if r.Header.Get("X-Forwarded-Host")!="panel.example"||r.Header.Get("X-Forwarded-Proto")!="http"||r.Header.Get("X-Forwarded-For")!="192.0.2.10"||r.Host!="panel.example"{http.Error(w,"forwarding metadata missing or incorrect",400);return}
 			if r.URL.Query().Get("operateNode")!=""{http.Error(w,"routing query leaked",400);return}
 			w.Header().Set("X-Op-Resolved","eyJvayI6dHJ1ZX0")
 			w.Header().Set("Content-Type","application/json")
@@ -95,6 +96,8 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		k:=keys[n.ID]
 		client,e:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),k.cert,k.key,cp,n.ID,endpoint,m.AuthorizeAgentPeer);if e!=nil{t.Fatal(e)}
 		req:=httptest.NewRequest("GET","/api/v2/files/search?q=ok&operateNode=attacker",nil)
+		req.Host="panel.example";req.RemoteAddr="192.0.2.10:443"
+		req.Header.Set("X-Forwarded-For","203.0.113.99");req.Header.Set("X-Forwarded-Host","attacker.example");req.Header.Set("X-Forwarded-Proto","https")
 		req.Header.Set("Cookie","session=secret");req.Header.Set("Authorization","Bearer secret");req.Header.Set("X-CSRF-Token","secret");req.Header.Set("X-Panel-User","admin")
 		w:=httptest.NewRecorder()
 		if e=fleet.ProxyPanelRequest(w,req,client,endpoint);e!=nil{t.Fatalf("native proxy %s: %v",n.Name,e)}
