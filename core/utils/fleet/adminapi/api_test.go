@@ -1,0 +1,69 @@
+package adminapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func TestAdminRegistration(t *testing.T){
+	gin.SetMode(gin.TestMode)
+	db,err:=gorm.Open(sqlite.Open(filepath.Join(t.TempDir(),"test.db")),&gorm.Config{Logger:logger.Default.LogMode(logger.Silent)})
+	if err!=nil{t.Fatal(err)}
+	raw,err:=db.DB();if err!=nil{t.Fatal(err)};raw.SetMaxOpenConns(1);defer raw.Close()
+	for _,migrate:=range []func(*gorm.DB)error{registry.Migrate,registry.MigrateCredentials,registry.MigrateManagement}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
+	r:=gin.New()
+	API{Store:registry.NewManagement(db),Authorize:func(c *gin.Context)(string,error){if c.GetHeader("Test-Admin")!="yes"{return "",errors.New("denied")};return "admin",nil}}.Register(r.Group("/fleet"))
+	call:=func(method,path,body string,admin,secure bool,status int)[]byte{
+		t.Helper()
+		scheme:="http://";if secure{scheme="https://"}
+		req:=httptest.NewRequest(method,scheme+"panel.invalid/fleet"+path,strings.NewReader(body))
+		req.Header.Set("Content-Type","application/json")
+		if admin{req.Header.Set("Test-Admin","yes")}
+		w:=httptest.NewRecorder();r.ServeHTTP(w,req)
+		if w.Code!=status{t.Fatalf("%s %s: %d want %d: %s",method,path,w.Code,status,w.Body.String())}
+		if w.Header().Get("Cache-Control")!="no-store"{t.Fatal("cache header missing")}
+		return w.Body.Bytes()
+	}
+	issue:=`{"name":"edge","endpoint":"https://10.0.0.2:9443","expiresInSeconds":600}`
+	call("POST","/enrollments",issue,false,true,403)
+	call("POST","/enrollments",issue,true,false,403)
+	call("POST","/enrollments",`{"unknown":true}`,true,true,400)
+	call("POST","/enrollments",issue+" {}",true,true,400)
+	call("POST","/enrollments",`{"name":"`+strings.Repeat("x",100<<10)+`"}`,true,true,400)
+	var i struct{Data registry.IssuedInvitation `json:"data"`}
+	if err:=json.Unmarshal(call("POST","/enrollments",issue,true,true,200),&i);err!=nil||i.Data.Token==""{t.Fatal("missing token")}
+	_,csr,err:=fleet.GenerateAgentKeyAndCSR();if err!=nil{t.Fatal(err)}
+	body,_:=json.Marshal(map[string]string{"token":i.Data.Token,"csr":string(csr)})
+	var node struct{Data registry.Node `json:"data"`}
+	if err:=json.Unmarshal(call("POST","/enrollments/consume",string(body),true,true,200),&node);err!=nil||node.Data.ID==""{t.Fatal("missing node")}
+	id:=node.Data.ID
+	call("POST","/enrollments/consume",string(body),true,true,409)
+	call("POST","/nodes/"+id+"/approve",`{"fingerprint":"`+strings.Repeat("0",64)+`"}`,true,true,409)
+	call("POST","/nodes/"+id+"/approve",`{"fingerprint":"`+node.Data.CSRFingerprint+`"}`,true,true,200)
+	call("PATCH","/nodes/"+id,`{"displayName":"US A","group":"US","remark":""}`,true,true,200)
+	list:=call("GET","/nodes?group=US&state=approved","",true,true,200)
+	if !bytes.Contains(list,[]byte("US A"))||bytes.Contains(list,csr){t.Fatal("list metadata or redaction")}
+	call("POST","/nodes/"+id+"/certificate","",true,true,503)
+	call("POST","/nodes/"+id+"/disable","",true,true,200)
+	call("POST","/nodes/"+id+"/enable","",true,true,200)
+	call("DELETE","/nodes/"+id,"",true,true,409)
+	call("POST","/nodes/"+id+"/revoke","",true,true,200)
+	call("DELETE","/nodes/"+id,"",true,true,200)
+	call("GET","/nodes/"+id,"",true,true,404)
+	audit:=call("GET","/audit","",true,true,200)
+	if bytes.Contains(audit,[]byte(i.Data.Token)){t.Fatal("token leaked")}
+	_ = http.MethodGet
+}

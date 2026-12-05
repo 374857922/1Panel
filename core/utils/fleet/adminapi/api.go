@@ -1,0 +1,164 @@
+// Package adminapi exposes the administrator-mediated Fleet management API.
+// No anonymous registration or Agent transport endpoints are installed here.
+package adminapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
+	"github.com/gin-gonic/gin"
+)
+
+type Authorize func(*gin.Context) (string,error)
+type LoadCA func() (string,*fleet.CertificateAuthority,error)
+
+type API struct {
+	Store *registry.Management
+	Authorize Authorize
+	LoadCA LoadCA
+}
+
+func (a API) Register(g *gin.RouterGroup){
+	g.Use(a.guard)
+	g.POST("/enrollments",a.issue)
+	g.GET("/enrollments",a.invitations)
+	g.POST("/enrollments/consume",a.consume)
+	g.POST("/enrollments/:id/revoke",a.revokeInvitation)
+	g.GET("/nodes",a.list)
+	g.GET("/nodes/:id",a.detail)
+	g.POST("/nodes/:id/approve",a.approve)
+	g.PATCH("/nodes/:id",a.metadata)
+	g.POST("/nodes/:id/disable",a.disable)
+	g.POST("/nodes/:id/enable",a.enable)
+	g.POST("/nodes/:id/revoke",a.revoke)
+	g.DELETE("/nodes/:id",a.remove)
+	g.POST("/nodes/:id/certificate",a.issueCert)
+	g.GET("/nodes/:id/certificate",a.certificate)
+	g.GET("/audit",a.audit)
+}
+
+func (a API) guard(c *gin.Context){
+	c.Header("Cache-Control","no-store")
+	c.Header("X-Content-Type-Options","nosniff")
+	if a.Authorize==nil || a.Store==nil{fail(c,503,"FLEET_UNAVAILABLE");return}
+	actor,err:=a.Authorize(c)
+	if err!=nil||actor==""{fail(c,403,"FLEET_PERMISSION_DENIED");return}
+	// Registration secrets and administrative actions require actual TLS
+	// at Core. Untrusted forwarded-proto headers do not establish TLS.
+	if c.Request.Method!=http.MethodGet && c.Request.TLS==nil{
+		fail(c,403,"FLEET_HTTPS_REQUIRED");return
+	}
+	if c.Request.Method!=http.MethodGet && c.Request.URL.RawQuery!=""{fail(c,400,"FLEET_INVALID_INPUT");return}
+	c.Set("fleet.actor",actor)
+	ctx,cancel:=context.WithTimeout(c.Request.Context(),10*time.Second)
+	defer cancel()
+	c.Request=c.Request.WithContext(ctx)
+	c.Next()
+}
+
+func actor(c *gin.Context)string{return c.GetString("fleet.actor")}
+func ok(c *gin.Context,data any){c.JSON(200,gin.H{"code":200,"data":data})}
+func fail(c *gin.Context,status int,code string){c.AbortWithStatusJSON(status,gin.H{"code":status,"message":code})}
+func result(c *gin.Context,data any,err error){
+	switch {
+	case err==nil:ok(c,data)
+	case errors.Is(err,registry.ErrInvalidInput),errors.Is(err,fleet.ErrInvalidCSR),errors.Is(err,fleet.ErrInvalidCertificate):fail(c,400,"FLEET_INVALID_INPUT")
+	case errors.Is(err,registry.ErrInvitationUnavailable):fail(c,409,"FLEET_INVITATION_UNAVAILABLE")
+	case errors.Is(err,registry.ErrStateConflict):fail(c,409,"FLEET_STATE_CONFLICT")
+	case errors.Is(err,registry.ErrNotFound):fail(c,404,"FLEET_NOT_FOUND")
+	default:fail(c,500,"FLEET_INTERNAL_ERROR")
+	}
+}
+
+func read(c *gin.Context,dst any)bool{
+	mt,_,err:=mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if err!=nil||mt!="application/json"{fail(c,415,"FLEET_JSON_REQUIRED");return false}
+	c.Request.Body=http.MaxBytesReader(c.Writer,c.Request.Body,96<<10)
+	dec:=json.NewDecoder(c.Request.Body)
+	dec.DisallowUnknownFields()
+	if err:=dec.Decode(dst);err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return false}
+	var extra any
+	if err:=dec.Decode(&extra);err!=io.EOF{fail(c,400,"FLEET_INVALID_INPUT");return false}
+	return true
+}
+func limit(c *gin.Context)(int,bool){
+	s:=c.DefaultQuery("limit","50")
+	n,err:=strconv.Atoi(s)
+	if err!=nil||n<1||n>100{fail(c,400,"FLEET_INVALID_INPUT");return 0,false}
+	return n,true
+}
+
+func (a API) issue(c *gin.Context){
+	var v struct{Name string `json:"name"`;Endpoint string `json:"endpoint"`;ExpiresInSeconds int `json:"expiresInSeconds"`}
+	if !read(c,&v){return}
+	if v.ExpiresInSeconds<60||v.ExpiresInSeconds>900{fail(c,400,"FLEET_INVALID_INPUT");return}
+	i,err:=a.Store.Issue(c.Request.Context(),actor(c),v.Name,v.Endpoint,time.Duration(v.ExpiresInSeconds)*time.Second)
+	result(c,i,err)
+}
+func (a API) invitations(c *gin.Context){
+	n,yes:=limit(c);if !yes{return}
+	v,err:=a.Store.ListInvitations(c.Request.Context(),c.Query("after"),n)
+	result(c,v,err)
+}
+func (a API) consume(c *gin.Context){
+	var v struct{Token string `json:"token"`;CSR string `json:"csr"`}
+	if !read(c,&v){return}
+	n,err:=a.Store.Consume(c.Request.Context(),actor(c),v.Token,[]byte(v.CSR))
+	result(c,n,err)
+}
+func (a API) revokeInvitation(c *gin.Context){result(c,nil,a.Store.RevokeInvitation(c.Request.Context(),actor(c),c.Param("id")))}
+func (a API) list(c *gin.Context){
+	n,yes:=limit(c);if !yes{return}
+	v,err:=a.Store.List(c.Request.Context(),registry.Search{After:c.Query("after"),State:c.Query("state"),Group:c.Query("group"),Limit:n})
+	result(c,v,err)
+}
+func (a API) detail(c *gin.Context){v,err:=a.Store.Get(c.Request.Context(),c.Param("id"));result(c,v,err)}
+func (a API) approve(c *gin.Context){
+	var v struct{Fingerprint string `json:"fingerprint"`}
+	if !read(c,&v){return}
+	result(c,nil,a.Store.Approve(c.Request.Context(),actor(c),c.Param("id"),v.Fingerprint))
+}
+func (a API) metadata(c *gin.Context){
+	var v registry.Metadata
+	if !read(c,&v){return}
+	result(c,nil,a.Store.UpdateMetadata(c.Request.Context(),actor(c),c.Param("id"),v))
+}
+func (a API) disable(c *gin.Context){result(c,nil,a.Store.SetEnabled(c.Request.Context(),actor(c),c.Param("id"),false))}
+func (a API) enable(c *gin.Context){result(c,nil,a.Store.SetEnabled(c.Request.Context(),actor(c),c.Param("id"),true))}
+func (a API) revoke(c *gin.Context){result(c,nil,a.Store.Revoke(c.Request.Context(),actor(c),c.Param("id")))}
+func (a API) remove(c *gin.Context){result(c,nil,a.Store.DeleteRevoked(c.Request.Context(),actor(c),c.Param("id")))}
+func (a API) issueCert(c *gin.Context){
+	if a.LoadCA==nil{fail(c,503,"FLEET_CA_UNAVAILABLE");return}
+	id,ca,err:=a.LoadCA()
+	if err!=nil||ca==nil{fail(c,503,"FLEET_CA_UNAVAILABLE");return}
+	cert,err:=a.Store.IssueCertificate(c.Request.Context(),actor(c),c.Param("id"),id,ca,90*24*time.Hour)
+	if err!=nil{result(c,nil,err);return}
+	ok(c,gin.H{"certificate":string(cert),"ca":string(ca.CertificatePEM()),"controlPlaneId":id})
+}
+func (a API) certificate(c *gin.Context){
+	if a.LoadCA==nil{fail(c,503,"FLEET_CA_UNAVAILABLE");return}
+	id,ca,err:=a.LoadCA()
+	if err!=nil||ca==nil{fail(c,503,"FLEET_CA_UNAVAILABLE");return}
+	v,err:=a.Store.GetCertificate(c.Request.Context(),c.Param("id"))
+	if err!=nil{result(c,nil,err);return}
+	node,err:=a.Store.Get(c.Request.Context(),c.Param("id"))
+	if err!=nil{result(c,nil,err);return}
+	target,err:=fleet.ParseAgentEndpoint(node.Endpoint)
+	if err!=nil||fleet.VerifyAgentCertificate(v.Certificate,ca.CertificatePEM(),id,node.ID,target.Address(),time.Now())!=nil{fail(c,409,"FLEET_CERTIFICATE_INVALID");return}
+	ok(c,gin.H{"certificate":string(v.Certificate),"ca":string(ca.CertificatePEM()),"controlPlaneId":id,"fingerprint":v.Fingerprint,"notAfter":v.NotAfter})
+}
+func (a API) audit(c *gin.Context){
+	n,yes:=limit(c);if !yes{return}
+	after,err:=strconv.ParseUint(c.DefaultQuery("after","0"),10,63)
+	if err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return}
+	v,err:=a.Store.Audit(c.Request.Context(),after,n)
+	result(c,v,err)
+}

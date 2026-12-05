@@ -96,3 +96,27 @@ Existing Agent operation paths remain unchanged. Core selects the target node fr
 ## Registry implementation notes (2026-12-05)
 
 The internal store now requires the administrator to select the canonical private HTTPS endpoint and node name when issuing an invitation; enrollment cannot override them. The upcoming approval API must require the expected CSR SHA-256 fingerprint and authenticated operator identity. The fingerprint must be obtained through a trusted out-of-band channel, not merely copied from the pending node displayed by Core. Invitation TTL is limited to 60–900 seconds. None of the planned network endpoints are registered yet. Do not expose the store directly; authorization, rate limits, generic error responses, and audit policy are mandatory at the HTTP boundary.
+
+## Implemented administrator API (Linux community)
+
+All paths below are relative to /api/v2/core/fleet. Session super-admin only, CSRF for mutations, direct Core HTTPS for mutations; no bearer-token or anonymous endpoint is enabled.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | /enrollments | name, endpoint, expiresInSeconds (60–900) |
+| GET | /enrollments | after, limit; redacted history |
+| POST | /enrollments/consume | token and CSR PEM string; administrator-mediated |
+| POST | /enrollments/:id/revoke | revoke unused invitation |
+| GET | /nodes | after, limit, state, group |
+| GET | /nodes/:id | node detail |
+| POST | /nodes/:id/approve | fingerprint (out-of-band verified CSR digest) |
+| PATCH | /nodes/:id | displayName, group, remark (full metadata replacement) |
+| POST | /nodes/:id/disable | approved to disabled |
+| POST | /nodes/:id/enable | disabled to approved |
+| POST | /nodes/:id/revoke | terminal revocation |
+| DELETE | /nodes/:id | remove revoked node only |
+| POST | /nodes/:id/certificate | issue initial 90-day Agent certificate from configured CA |
+| GET | /nodes/:id/certificate | export approved, valid public certificate and CA |
+| GET | /audit | after (numeric audit ID), limit |
+
+Responses use code/data or code/message with actual HTTP status. All management responses are no-store. Successful writes and audit records commit atomically. No online state or remote operation is implied by approval. No network enrollment endpoint, renewal, active connection teardown or full UI is available yet.

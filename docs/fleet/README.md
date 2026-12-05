@@ -2,7 +2,7 @@
 
 1Panel Fleet is a community-oriented multi-server management extension built on top of the 1Panel `dev-v2` codebase. It aims to let one control plane manage multiple 1Panel Agents while retaining the existing 1Panel operations UI and agent capabilities.
 
-> Status: certificate primitives, persistent enrollment registry, Linux CA storage and isolated mTLS transport implemented. Transport is not wired into Core/Agent startup or management routes; no network enrollment or remote operation UI is enabled.
+> Status: certificate primitives, persistent enrollment registry, Linux CA storage and isolated mTLS transport implemented. Transport is not wired into Core/Agent startup or management routes; administrator-assisted management routes are available on Linux community Core; no anonymous Agent enrollment or remote operation UI is enabled.
 
 ## Product goals
 
@@ -59,3 +59,18 @@ The Core-side Fleet package includes TLS 1.3 configuration for both peers, per-n
 ## Node management
 
 The internal management service adds invitation history, audited administrator-assisted registration, node metadata/grouping, reversible disable/enable, terminal revocation and removal of revoked records. Successful mutations and redacted audit events share a transaction. Removal retains consumed invitations and audit history. Connectivity and lifecycle state are distinct; approved is not online. No remote management port is opened by this service.
+
+## Administrator-mediated enrollment API
+
+Linux community Core registers `/api/v2/core/fleet` under its existing session/password/CSRF middleware. Only the panel super administrator may use it; API keys, local request bypasses, MCP identities and demo mode are denied. Mutations require direct TLS at Core (reverse-proxy forwarded headers are not trusted). The administrator creates an invitation, transfers a locally generated Agent CSR through a trusted channel, consumes the invitation, verifies the CSR fingerprint out of band, and approves the node. Certificate signing is optional until a local Fleet CA is explicitly provisioned. The server certificate is public; no private key is returned.
+
+Provision the CA locally with a stable UUID, trusted parent directory and a 0700 directory owned by the Core service user:
+
+```sh
+cd core
+go build -o fleet-ca ./cmd/fleet-ca
+./fleet-ca -dir /absolute/trusted/fleet -control-plane-id YOUR-UUID init
+./fleet-ca -dir /absolute/trusted/fleet -control-plane-id YOUR-UUID check
+```
+
+Set `1PANEL_FLEET_CA_DIR` and `1PANEL_FLEET_CONTROL_PLANE_ID` in the Core service environment. Never regenerate a missing CA automatically. Back up the bundle securely. Agent listener, automatic enrollment, client credential provisioning, online health checks and proxying remain unimplemented; lifecycle states are not connectivity states.

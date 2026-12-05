@@ -7,11 +7,15 @@ on:
     paths:
       - "core/utils/fleet/**"
       - "core/init/migration/**"
+      - "core/router/**"
+      - "core/cmd/fleet-ca/**"
       - ".github/workflows/fleet-foundation.yml"
   pull_request:
     paths:
       - "core/utils/fleet/**"
       - "core/init/migration/**"
+      - "core/router/**"
+      - "core/cmd/fleet-ca/**"
       - ".github/workflows/fleet-foundation.yml"
   workflow_dispatch:
 
@@ -43,3 +47,11 @@ jobs:
       - name: Vet Fleet security primitives
         working-directory: core
         run: go vet ./utils/fleet/...
+
+      - name: Compile Fleet CA utility
+        working-directory: core
+        run: go test ./cmd/fleet-ca
+
+      - name: Compile Core router and migrations
+        working-directory: core
+        run: go test -run '^$' ./router ./init/migration
