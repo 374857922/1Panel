@@ -30,6 +30,9 @@ func (FleetRouter) InitRouter(group *gin.RouterGroup){
 			return fleet.PrepareCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second))
 		},
 		LoadClient:func(cp,node string,roots []byte)([]byte,[]byte,error){
+			_,ca,err:=loadFleetCA()
+			if err!=nil{return nil,nil,err}
+			if _,err=fleet.PrepareCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second));err!=nil{return nil,nil,err}
 			return fleet.LoadCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,roots,time.Now())
 		},
 	}.Register(r)
