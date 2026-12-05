@@ -69,7 +69,7 @@ Acceptance: switching between local and two remote Linux nodes runs read-only op
 
 Acceptance: a user can onboard and operate a node without manually editing local storage or request headers.
 
-## Stage 5 — yoperational workflows (P1)
+## Stage 5 — operational workflows (P1)
 
 - [ ] Add typed batch operations for service status, Docker containers, Compose projects, and application deployment.
 - [ ] Add asynchronous task queue with per-node status, progress, logs, retry policy, cancellation, and idempotency keys.
