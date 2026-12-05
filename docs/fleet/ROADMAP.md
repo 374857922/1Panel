@@ -121,3 +121,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [ ] Real-host end-to-end acceptance of the complete Fleet workflow.
 
 - [x] Native proxy enrollment UUID verification for selected-node Axios requests and terminal reconnects; deny legacy name-only routing after name reuse; scope persisted page cache by enrollment ID. Remaining explicit cross-node/native stream callers must be migrated for re-enrolled nodes.
+
+- [x] Optional persistent file-copy queue (Fleet monitor enabled), atomic paired operation/audit records, bounded single worker lane, queued cancellation, queue expiry and unknown outcome on interrupted dispatch. No automatic replay of ambiguous writes; Agent-side durable chunk resume remains pending.

@@ -89,5 +89,6 @@ func coreMigrations() []*gormigrate.Migration {
 		migrations.AddFleetFileProgress,
 		migrations.AddFleetMetrics,
 		migrations.AddFleetMenu,
+		migrations.AddFleetFileJobs,
 	}
 }

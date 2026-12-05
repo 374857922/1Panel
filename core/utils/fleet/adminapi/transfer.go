@@ -21,11 +21,13 @@ type fileTransferRequest struct {
 	Overwrite bool `json:"overwrite"`
 	Confirm bool `json:"confirm"`
 	DryRun bool `json:"dryRun"`
+	Background bool `json:"background"`
 }
 func validTransferPath(v string)bool{return v!=""&&len(v)<=4096&&strings.HasPrefix(v,"/")&&path.Clean(v)==v&&!strings.ContainsRune(v,0)&&v!="/"&&!strings.Contains(v,"/../")}
 func(a API)transferFile(c *gin.Context){
 	var req fileTransferRequest;if !read(c,&req){return}
 	if req.SourceNodeID==req.DestinationNodeID||!validTransferPath(req.SourcePath)||!validTransferPath(req.DestinationDir)||!req.DryRun&&!req.Confirm{fail(c,400,"FLEET_INVALID_INPUT");return}
+	if req.Background&&!req.DryRun&&!a.FileJobsEnabled{fail(c,503,"FLEET_FILE_WORKER_DISABLED");return}
 	src,_,err:=a.eligibleNode(c.Request.Context(),req.SourceNodeID,"panel-proxy");if err!=nil{fail(c,409,"FLEET_SOURCE_NODE_UNAVAILABLE");return}
 	dst,_,err:=a.eligibleNode(c.Request.Context(),req.DestinationNodeID,"panel-proxy");if err!=nil{fail(c,409,"FLEET_DESTINATION_NODE_UNAVAILABLE");return}
 	srcClient,srcEndpoint,err:=a.clientForNode(c.Request.Context(),src);if err!=nil{fail(c,503,"FLEET_SOURCE_UNAVAILABLE");return};defer srcClient.CloseIdleConnections()
@@ -46,6 +48,12 @@ func(a API)transferFile(c *gin.Context){
 		return
 	}
 	if req.DryRun{ok(c,gin.H{"state":"ready","sourceNodeId":src.ID,"destinationNodeId":dst.ID,"fileName":preview.FileName,"size":preview.Size,"destinationExists":preview.DestinationExists});return}
+	if req.Background{
+		job,err:=a.Store.EnqueueFileJob(watch,actor(c),src,dst,req.SourcePath,req.DestinationDir,req.Overwrite,preview.Size)
+		if err!=nil{result(c,nil,err);return}
+		ok(c,gin.H{"state":job.State,"jobId":job.ID,"sourceOperationId":job.SourceOperationID,"destinationOperationId":job.DestinationOperationID,"fileName":preview.FileName,"size":preview.Size})
+		return
+	}
 	outOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),src,"file","copy-out","");if err!=nil{result(c,nil,err);return}
 	inOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),dst,"file","copy-in","");if err!=nil{finishOperation(a.Store,c,outOp.ID,"rejected");result(c,nil,err);return}
 	ctx,cancel:=context.WithTimeout(watch,30*time.Minute)
@@ -63,3 +71,6 @@ func(a API)transferFile(c *gin.Context){
 	ok(c,gin.H{"state":"confirmed","sourceOperationId":outOp.ID,"destinationOperationId":inOp.ID,"fileName":copied.FileName,"size":copied.Size,"sha256":copied.SHA256})
 }
 func finishOperation(store *registry.Management,c *gin.Context,id,state string){ctx,cancel:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second);defer cancel();_ = store.FinishOperation(ctx,id,state)}
+
+func(a API)fileJob(c *gin.Context){job,err:=a.Store.FileJob(c.Request.Context(),c.Param("id"));result(c,job,err)}
+func(a API)cancelFileJob(c *gin.Context){result(c,nil,a.Store.CancelFileJob(c.Request.Context(),c.Param("id")))}

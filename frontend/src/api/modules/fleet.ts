@@ -261,8 +261,10 @@ export const fleetTransferFile = (request: {
     overwrite: boolean;
     confirm: boolean;
     dryRun: boolean;
+    background?: boolean;
 }) => http.postWithConfig<{
     state: string;
+    jobId?: string;
     sourceOperationId?: string;
     destinationOperationId?: string;
     fileName?: string;
@@ -320,3 +322,5 @@ export interface FleetMetricSeries { from: number; to: number; step: number; nod
 export const fleetMetricSeries = (ids: string[], hours: number) => http.get<FleetMetricSeries>(prefix + '/inventory/metrics', { nodes: ids.join(','), hours }, cfg);
 
 export const fleetHealthAlerts = (before?: number, limit = 50) => http.get<FleetAuditEvent[]>(prefix + '/health/alerts', { before, limit }, cfg);
+
+export const fleetCancelFileJob = (id: string) => http.postWithConfig<void>(prefix + '/transfer/file/jobs/' + encodeURIComponent(id) + '/cancel', {}, cfg);

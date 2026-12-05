@@ -26,7 +26,7 @@ func (FleetRouter) InitRouter(group *gin.RouterGroup){
 	if global.DB==nil{return}
 	r:=group.Group("fleet")
 	r.Use(middleware.SessionAuth(),middleware.PasswordExpired())
-	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,OnHealthEvent:helper.ReportFleetHealth,
+	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,OnHealthEvent:helper.ReportFleetHealth,FileJobsEnabled:os.Getenv("1PANEL_FLEET_MONITOR")=="true",
 		PrepareClient:func(cp,node string,ca *fleet.CertificateAuthority)([]byte,error){
 			return fleet.PrepareCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second))
 		},

@@ -24,6 +24,7 @@ type LoadCA func() (string,*fleet.CertificateAuthority,error)
 
 type API struct {
 	Store *registry.Management
+	FileJobsEnabled bool
 	Authorize Authorize
 	LoadCA LoadCA
 	OnHealthEvent func(string,string,time.Time)
@@ -71,6 +72,8 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/batch/native",a.batchNative)
 	g.POST("/batch/agent/upgrade",a.batchAgentUpgrade)
 	g.POST("/transfer/file",a.transferFile)
+	g.GET("/transfer/file/jobs/:id",a.fileJob)
+	g.POST("/transfer/file/jobs/:id/cancel",a.cancelFileJob)
 }
 
 func (a API) guard(c *gin.Context){

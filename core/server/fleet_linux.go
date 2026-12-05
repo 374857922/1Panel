@@ -32,5 +32,7 @@ func startFleetMonitor(ctx context.Context){
 		},
 	}
 	go m.Run(ctx,30*time.Second,func(error){global.LOG.Warnf("Fleet monitoring sweep failed")})
-	go (adminapi.API{Store:m.Store,LoadCA:m.LoadCA,LoadClient:m.LoadClient}).RunNativeReconciler(ctx,func(error){global.LOG.Warnf("Fleet native task reconciliation failed")})
+	a:=adminapi.API{Store:m.Store,LoadCA:m.LoadCA,LoadClient:m.LoadClient}
+	go a.RunNativeReconciler(ctx,func(error){global.LOG.Warnf("Fleet native task reconciliation failed")})
+	go a.RunFileWorker(ctx,func(error){global.LOG.Warnf("Fleet file job worker failed")})
 }

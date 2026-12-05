@@ -631,11 +631,14 @@
                 <el-form-item label="覆盖同名文件">
                     <el-switch v-model="fileTransfer.overwrite" />
                 </el-form-item>
+                <el-form-item label="后台执行">
+                    <el-checkbox v-model="fileTransfer.background">提交后可关闭页面（需启用 Fleet monitor）</el-checkbox>
+                </el-form-item>
                 <el-form-item label="确认执行">
                     <el-checkbox v-model="fileTransfer.confirm">我已核对源路径、目标服务器及目标目录</el-checkbox>
                 </el-form-item>
             </el-form>
-            <el-alert v-if="fileTransferResult" :type="fileTransferResult.state === 'confirmed' ? 'success' : 'info'" :closable="false" :title="fileTransferResult.state === 'confirmed' ? ('传输校验成功：' + fileTransferResult.fileName + ' · SHA-256 ' + fileTransferResult.sha256) : ('源文件：' + fileTransferResult.fileName + ' · ' + formatBytes(fileTransferResult.size) + (fileTransferResult.destinationExists ? ' · 目标同名文件已存在，将覆盖' : ' · 目标目录可访问，未发现同名文件'))" />
+            <el-alert v-if="fileTransferResult" :type="fileTransferResult.state === 'confirmed' ? 'success' : 'info'" :closable="false" :title="fileTransferResult.state === 'queued' ? ('已进入后台队列：' + fileTransferResult.fileName + '，请在任务中心查看进度') : fileTransferResult.state === 'confirmed' ? ('传输校验成功：' + fileTransferResult.fileName + ' · SHA-256 ' + fileTransferResult.sha256) : ('源文件：' + fileTransferResult.fileName + ' · ' + formatBytes(fileTransferResult.size) + (fileTransferResult.destinationExists ? ' · 目标同名文件已存在，将覆盖' : ' · 目标目录可访问，未发现同名文件'))" />
             <template #footer>
                 <el-button :disabled="busy" @click="preflightFileTransfer">预检查</el-button>
                 <el-button :disabled="busy" @click="showFileTransfer = false">关闭</el-button>
@@ -837,7 +840,7 @@ const agentArtifact = ref<File>();
 const agentUpgradeDryRun = ref(true);
 const agentUpgradeConfirm = ref(false);
 const agentUpgradeResults = ref<FleetBatchOperationResult[]>([]);
-const fileTransfer = ref({ sourceNodeId: '', destinationNodeId: '', sourcePath: '', destinationDir: '', overwrite: false, confirm: false });
+const fileTransfer = ref({ sourceNodeId: '', destinationNodeId: '', sourcePath: '', destinationDir: '', overwrite: false, confirm: false, background: false });
 const fileTransferResult = ref<{ state: string; fileName?: string; sha256?: string; size?: number; destinationExists?: boolean }>();
 const transferNodes = computed(() => nodes.value.filter(node => node.state === 'approved' && node.connectivity === 'online'));
 const operations = ref<FleetOperation[]>([]);
@@ -1350,6 +1353,7 @@ function openFileTransfer() {
         destinationDir: '',
         overwrite: false,
         confirm: false,
+        background: false,
     };
     fileTransferResult.value = undefined;
     showFileTransfer.value = true;
@@ -1364,7 +1368,7 @@ function executeFileTransfer() {
     return run(async () => {
         fileTransferResult.value = undefined;
         fileTransferResult.value = (await fleetTransferFile({ ...fileTransfer.value, confirm: true, dryRun: false })).data;
-        notice.value = '跨节点文件传输完成，SHA-256 校验通过。';
+        notice.value = fileTransferResult.value.state === 'queued' ? '已提交后台文件传输，请在任务中心查看。' : '跨节点文件传输完成，SHA-256 校验通过。';
     });
 }
 function reconcileHistory(row: FleetOperation) {

@@ -40,6 +40,7 @@
             </el-table-column>
             <el-table-column label="操作" width="165">
                 <template #default="{ row }">
+                    <el-button v-if="row.resourceType === 'file' && row.state === 'queued' && row.resourceId" link type="danger" :disabled="busy" @click="cancelCopy(row)">取消排队</el-button>
                     <el-button v-if="canReconcile(row)" link type="primary" :disabled="busy" @click="reconcile(row)">核对任务</el-button>
                     <el-button v-if="hasTask(row) && row.nodeName" link :disabled="busy" @click="openLog(row)">原生日志</el-button>
                 </template>
@@ -65,7 +66,7 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount } from 'vue';
 import TaskLog from '@/components/log/task/index.vue';
-import { fleetOperationPage, fleetReconcileNativeTask, fleetNodeDetail, type FleetOperationRow } from '@/api/modules/fleet';
+import { fleetOperationPage, fleetReconcileNativeTask, fleetNodeDetail, fleetCancelFileJob, type FleetOperationRow } from '@/api/modules/fleet';
 
 const visible = defineModel<boolean>({ required: true });
 const items = ref<FleetOperationRow[]>([]);
@@ -77,7 +78,7 @@ const resourceType = ref('');
 const nodeId = ref('');
 const taskLog = ref<InstanceType<typeof TaskLog>>();
 const states = [
-    {value: 'started', label: '已记录意图'}, {value: 'submitted', label: '已提交'},
+    {value: 'queued', label: '排队中'}, {value: 'started', label: '已记录意图 / 执行中'}, {value: 'submitted', label: '已提交'},
     {value: 'confirmed', label: '已确认'}, {value: 'rejected', label: '失败 / 拒绝'},
     {value: 'unknown', label: '结果未知'},
 ];
@@ -134,6 +135,14 @@ async function reconcile(row: FleetOperationRow) {
     finally { busy.value = false; }
     if (!error.value) await load(true);
 }
+async function cancelCopy(row: FleetOperationRow) {
+    if (busy.value || row.state !== 'queued' || !row.resourceId) return;
+    busy.value = true; error.value = '';
+    try { await fleetCancelFileJob(row.resourceId); }
+    catch { error.value = '无法取消，任务可能已经开始执行。'; }
+    finally { busy.value = false; }
+    if (!error.value) await load(true);
+}
 async function openLog(row: FleetOperationRow) {
     if (busy.value || !hasTask(row)) return;
     busy.value = true; error.value = '';
@@ -142,7 +151,7 @@ async function openLog(row: FleetOperationRow) {
         if (node.id !== row.nodeId || node.name !== row.nodeName || node.state !== 'approved' || node.connectivity !== 'online') {
             error.value = '原节点已不可用，不能读取任务日志。'; return;
         }
-        taskLog.value?.openWithTaskID(row.resourceId!, canReconcile(row), node.name);
+        taskLog.value?.openWithTaskID(row.resourceId!, canReconcile(row), node.name, node.id);
     } catch { error.value = '原节点不可用，不能读取日志。'; }
     finally { busy.value = false; }
 }
