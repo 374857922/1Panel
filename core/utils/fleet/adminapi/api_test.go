@@ -71,6 +71,15 @@ func TestAdminRegistration(t *testing.T){
 	call("PATCH","/nodes/"+id,`{"displayName":"US A","group":"US","remark":""}`,true,true,200)
 	list:=call("GET","/nodes?group=US&state=approved","",true,true,200)
 	if !bytes.Contains(list,[]byte("US A"))||bytes.Contains(list,csr){t.Fatal("list metadata or redaction")}
+	batchBody:=`{"ids":["`+id+`"],"action":"group","group":"Batch"}`
+	call("POST","/batch",batchBody,false,true,403)
+	call("POST","/batch",batchBody,true,false,403)
+	call("POST","/batch",`{"ids":["`+id+`","`+id+`"],"action":"disable"}`,true,true,400)
+	call("POST","/batch",`{"ids":["`+id+`"],"action":"group"}`,true,true,400)
+	call("POST","/batch",`{"ids":["`+id+`"],"action":"unknown"}`,true,true,400)
+	var batch struct{Data []registry.BatchResult `json:"data"`}
+	if err:=json.Unmarshal(call("POST","/batch",batchBody,true,true,200),&batch);err!=nil||len(batch.Data)!=1||batch.Data[0].State!="confirmed"{t.Fatalf("batch result: %+v %v",batch,err)}
+	if data:=call("GET","/nodes/"+id,"",true,true,200);!bytes.Contains(data,[]byte(`"group":"Batch"`))||!bytes.Contains(data,[]byte("US A")){t.Fatal("group mutation lost metadata")}
 	call("POST","/nodes/"+id+"/certificate","",true,true,503)
 	caReady=true
 	signed:=call("POST","/nodes/"+id+"/certificate","",true,true,200)
