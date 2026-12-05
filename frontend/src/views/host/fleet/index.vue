@@ -561,7 +561,7 @@ import {
     fleetMetrics, fleetContainerInventory, fleetBatchDockerAction, fleetBatchNative, fleetTransferFile,
     type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
     type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction, type FleetBatchAction, type FleetBatchResult,
-    type FleetMetricSample, type FleetContainerInventory, type FleetNativeAction,
+    type FleetMetricSample, type FleetContainerInventory, type FleetNativeAction, type FleetBatchOperationResult,
 } from '@/api/modules/fleet';
 
 const { currentNode } = useGlobalStore();
@@ -646,7 +646,7 @@ const nativeBatchAction = ref<FleetNativeAction>('compose.operate');
 const nativeBatchBody = ref('{}');
 const nativeBatchDryRun = ref(true);
 const nativeBatchConfirm = ref(false);
-const nativeBatchResults = ref<Array<{ nodeId: string; operationId?: string; state: string; code?: string }>>([]);
+const nativeBatchResults = ref<FleetBatchOperationResult[]>([]);
 const showFileTransfer = ref(false);
 const fileTransfer = ref({ sourceNodeId: '', destinationNodeId: '', sourcePath: '', destinationDir: '', overwrite: false, confirm: false });
 const fileTransferResult = ref<{ state: string; fileName?: string; sha256?: string }>();
@@ -1045,7 +1045,8 @@ function operateFleetContainer(row: { nodeId: string; nodeName: string; containe
         if (!window.confirm(row.nodeName + '\\n' + action + ' 容器 ' + row.container.id + '？')) return;
         const result = (await fleetBatchDockerAction([{ nodeId: row.nodeId, containerId: row.container.id }], action)).data || [];
         if (result[0]?.state !== 'confirmed') throw new Error('operation unconfirmed');
-        await refreshFleetInventory();
+        fleetInventory.value = (await fleetContainerInventory()).data || { nodes: [], containers: [] };
+        containerInventoryNextAfter.value = fleetInventory.value.nextAfter || '';
     });
 }
 function openNativeBatch() {

@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -23,7 +24,7 @@ func(a API)clientForNode(ctx context.Context,n registry.Node)(*http.Client,fleet
 }
 func(a API)dockerClient(c *gin.Context)(*http.Client,fleet.AgentEndpoint,registry.Node,bool){
 	n,err:=a.Store.Get(c.Request.Context(),c.Param("id"));if err!=nil{result(c,nil,err);return nil,fleet.AgentEndpoint{},n,false}
-	client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return nil,endpoint,n,false}
+	client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{if errors.Is(err,registry.ErrStateConflict){result(c,nil,err)}else{fail(c,503,"FLEET_CLIENT_UNAVAILABLE")};return nil,endpoint,n,false}
 	return client,endpoint,n,true
 }
 func(a API)containers(c *gin.Context){

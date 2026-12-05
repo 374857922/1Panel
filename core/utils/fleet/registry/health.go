@@ -12,7 +12,7 @@ import (
 const FreshFor=3*time.Minute
 const MetricRetention=14*24*time.Hour
 
-func MigrateHealth(db *gorm.DB)error{return db.AutoMigrate(&Node{})}
+func MigrateHealth(db *gorm.DB)error{return db.AutoMigrate(&Node{},&MetricSample{})}
 
 type MetricSample struct {
 	ID uint64 `gorm:"primaryKey;autoIncrement" json:"id"`

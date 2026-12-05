@@ -29,7 +29,7 @@ func MigrateNativeOperations(db *gorm.DB)error{return db.AutoMigrate(&Operation{
 // revoked or changed-generation node cannot start a new operation.
 func(m *Management)BeginOperation(ctx context.Context,actor string,node Node,a fleet.ContainerAction)(Operation,error){
 	if !validActor(actor)||!validID(node.ID)||!a.Valid(){return Operation{},ErrInvalidInput}
-	op:=Operation{ID:uuid.NewString(),NodeID:node.ID,ContainerID:a.ID,ResourceType:"docker",ResourceID:a.ID,Actor:actor,Action:a.Action,State:"started",CreatedAt:m.store.now().UTC()}
+	op:=Operation{ID:uuid.NewString(),NodeID:node.ID,ContainerID:a.ID,ResourceType:"container",ResourceID:a.ID,Actor:actor,Action:a.Action,State:"started",CreatedAt:m.store.now().UTC()}
 	err:=m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
 		r:=tx.Model(&Node{}).Where("id = ? AND state = ? AND probe_generation = ?",node.ID,Approved,node.ProbeGeneration).UpdateColumn("probe_generation",gorm.Expr("probe_generation"))
 		if e:=transition(r);e!=nil{return e}
@@ -80,7 +80,7 @@ func(m *Management)Operations(ctx context.Context,node string,limit int)([]Opera
 	return items,err
 }
  
-func operationAuditAction(op Operation,state string)string{prefix:=op.ResourceType;if prefix==""{prefix="docker"};return prefix+"."+op.Action+"."+state}
+func operationAuditAction(op Operation,state string)string{prefix:=op.ResourceType;if prefix==""||prefix=="container"{prefix="docker"};return prefix+"."+op.Action+"."+state}
 
 func(m *Management)BeginNativeOperation(ctx context.Context,actor string,node Node,resourceType,action,resourceID string)(Operation,error){
 	if !validActor(actor)||!validID(node.ID)||len(resourceType)==0||len(resourceType)>32||len(action)==0||len(action)>16||len(resourceID)>128{return Operation{},ErrInvalidInput}

@@ -139,6 +139,12 @@ export interface FleetBatchResult {
     state: 'confirmed' | 'rejected' | 'unknown' | 'not_attempted';
     code?: string;
 }
+export interface FleetBatchOperationResult {
+    nodeId: string;
+    operationId?: string;
+    state: 'confirmed' | 'rejected' | 'unknown' | 'not_attempted' | 'ready';
+    code?: string;
+}
 export const fleetBatch = (ids: string[], action: FleetBatchAction, group?: string) =>
     http.postWithConfig<FleetBatchResult[]>(prefix + '/batch', { ids, action, ...(action === 'group' ? { group } : {}) }, { ...cfg, timeout: 45000 });
 
@@ -178,14 +184,14 @@ export const fleetBatchDockerAction = (
     targets: Array<{ nodeId: string; containerId: string }>,
     action: FleetAction,
     dryRun = false,
-) => http.postWithConfig<FleetBatchResult[]>(prefix + '/batch/docker/action', { targets, action, dryRun }, { ...cfg, timeout: 90000 });
+) => http.postWithConfig<FleetBatchOperationResult[]>(prefix + '/batch/docker/action', { targets, action, dryRun }, { ...cfg, timeout: 90000 });
 export const fleetBatchNative = (
     action: FleetNativeAction,
     targets: string[],
     body: object,
     dryRun = false,
     confirm = false,
-) => http.postWithConfig<FleetBatchResult[]>(
+) => http.postWithConfig<FleetBatchOperationResult[]>(
     prefix + '/batch/native',
     { action, targets: targets.map(nodeId => ({ nodeId, body })), dryRun, confirm },
     { ...cfg, timeout: 1800000 },
