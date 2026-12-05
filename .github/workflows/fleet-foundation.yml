@@ -64,6 +64,44 @@ jobs:
         working-directory: core
         run: go test ./cmd/fleet-ca ./cmd/fleet-agent
 
+      - name: Build and optionally sign Fleet Agent release artifacts
+        working-directory: core
+        env:
+          FLEET_UPDATE_PRIVATE_KEY: ${{ secrets.FLEET_UPDATE_PRIVATE_KEY }}
+        run: |
+          set -eu
+          mkdir -p ../dist/fleet-agent
+          key_file=""
+          if [ -n "$FLEET_UPDATE_PRIVATE_KEY" ]; then
+            key_file="$(mktemp)"
+            chmod 600 "$key_file"
+            printf '%s' "$FLEET_UPDATE_PRIVATE_KEY" > "$key_file"
+            trap 'rm -f "$key_file"' EXIT
+          fi
+          for arch in amd64 arm64; do
+            output="../dist/fleet-agent/fleet-agent-linux-$arch"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildVersion=$GITHUB_SHA -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildRevision=$GITHUB_SHA" \
+              -o "$output" ./cmd/fleet-agent
+            digest="$(sha256sum "$output" | awk '{print $1}')"
+            printf '%s  %s\n' "$digest" "$(basename "$output")" > "$output.sha256"
+            printf '1panel-fleet-agent\n%s\n%s\nlinux/%s\n' "$GITHUB_SHA" "$digest" "$arch" > "$output.manifest"
+            if [ -n "$key_file" ]; then
+              openssl pkeyutl -sign -rawin -inkey "$key_file" -in "$output.manifest" -out "$output.sig"
+              base64 -w0 "$output.sig" > "$output.sig.b64"
+            else
+              echo "FLEET_UPDATE_PRIVATE_KEY is not configured; $arch artifact is unsigned and cannot be installed remotely."
+            fi
+          done
+
+      - name: Upload Fleet Agent artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fleet-agent-linux
+          path: dist/fleet-agent/*
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Validate Fleet Agent deployment scripts
         run: |
           set -eu
