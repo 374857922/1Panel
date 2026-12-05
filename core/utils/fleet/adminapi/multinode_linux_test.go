@@ -145,6 +145,15 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 	for _,event:=range events{
 		if event.TargetID==a.ID&&strings.HasPrefix(event.Action,"docker.") {
 			states[event.Action]++
+			if event.ResourceType!="container"||event.OperationID==""||event.ResourceID=="" {
+				t.Fatalf("Docker audit event missing resource context: %+v",event)
+			}
+			if event.Action=="docker.stop.started"||event.Action=="docker.stop.confirmed" {
+				if event.ResourceID!=da.id {t.Fatalf("wrong audited container: %+v",event)}
+			}
+			if event.Action=="docker.start.started"||event.Action=="docker.start.unknown" {
+				if event.ResourceID!=dbk.id {t.Fatalf("wrong audited container: %+v",event)}
+			}
 		}
 	}
 	if states["docker.stop.started"]!=1||states["docker.stop.confirmed"]!=1||
