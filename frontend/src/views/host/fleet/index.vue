@@ -70,9 +70,9 @@
                     </template>
                 </el-table-column>
             </el-table>
-            <h3>操作记录</h3>
-            <el-button :disabled="busy" @click="refreshOperations">刷新记录</el-button>
-            <el-table :data="operations" row-key="id">
+            <h3 v-if="health?.health?.capabilities?.includes('docker')">操作记录</h3>
+            <el-button v-if="health?.health?.capabilities?.includes('docker')" :disabled="busy" @click="refreshOperations">刷新记录</el-button>
+            <el-table v-if="health?.health?.capabilities?.includes('docker')" :data="operations" row-key="id">
                 <el-table-column prop="createdAt" label="时间" min-width="180" />
                 <el-table-column prop="actor" label="操作人" />
                 <el-table-column prop="containerId" label="容器 ID" min-width="160" show-overflow-tooltip />
