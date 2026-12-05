@@ -39,7 +39,7 @@ func (m *multiNodeHelper) Proxy(c *gin.Context, currentNode string) {
 
 func (m *multiNodeHelper) proxyFleetNode(c *gin.Context,nodeName string){
 	deny:=func(status int,message string){c.AbortWithStatusJSON(status,gin.H{"code":status,"message":message})}
-	if global.CONF.Base.IsDemo||c.GetBool("API_AUTH")||c.GetBool("MCP_API_AUTH"){deny(http.StatusForbidden,"remote Fleet access requires an interactive administrator session");return}
+	if c.Request.TLS==nil||global.CONF.Base.IsDemo||c.GetHeader("Authorization")!=""||c.GetBool("API_AUTH")||c.GetBool("MCP_API_AUTH"){deny(http.StatusForbidden,"remote Fleet access requires an interactive administrator session");return}
 	value,ok:=c.Get(psession.GinContextSessionUserKey)
 	user,valid:=value.(psession.SessionUser)
 	if !ok||!valid||user.ID!=psession.SuperAdminSessionUserID{deny(http.StatusForbidden,"Fleet administrator session required");return}

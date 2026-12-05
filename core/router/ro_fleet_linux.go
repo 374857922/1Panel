@@ -39,7 +39,7 @@ func (FleetRouter) InitRouter(group *gin.RouterGroup){
 
 func fleetAdmin(c *gin.Context)(string,error){
 	denied:=errors.New("Fleet administrator session required")
-	if global.CONF.Base.IsDemo||c.GetHeader("Authorization")!=""||c.GetBool("MCP_API_AUTH"){return "",denied}
+	if c.Request.TLS==nil||global.CONF.Base.IsDemo||c.GetHeader("Authorization")!=""||c.GetBool("MCP_API_AUTH"){return "",denied}
 	user,err:=auth.RequireAPIKeySession(c)
 	if err!=nil||user.ID!=psession.SuperAdminSessionUserID{return "",denied}
 	if c.Request.Method!=http.MethodGet && !global.SESSION.CheckCSRFToken(c,c.GetHeader(constant.CSRFHeaderName)){return "",denied}
