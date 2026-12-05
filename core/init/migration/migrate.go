@@ -84,5 +84,6 @@ func coreMigrations() []*gormigrate.Migration {
 		migrations.AddFleetCredentials,
 		migrations.AddFleetManagement,
 		migrations.AddFleetHealth,
+		migrations.AddFleetOperations,
 	}
 }

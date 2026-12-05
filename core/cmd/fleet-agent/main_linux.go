@@ -24,8 +24,9 @@ import (
 func run()error{
 	dir:=flag.String("dir","","existing absolute 0700 directory")
 	caFP:=flag.String("ca-fingerprint","","independently verified SHA-256 root certificate fingerprint")
+	dockerEnabled:=flag.Bool("docker",false,"enable typed local Docker management (root-equivalent socket access)")
 	flag.Parse()
-	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] init|csr|install|serve")}
+	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] [-docker] init|csr|install|serve")}
 	switch flag.Arg(0){
 	case "init","csr":
 		var csr []byte
@@ -56,7 +57,12 @@ func run()error{
 		listener,err:=net.Listen("tcp",addr)
 		if err!=nil{return err}
 		defer listener.Close()
-		server:=&http.Server{TLSConfig:cfg,Handler:fleet.HealthHandler(p,check),ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:10*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:16<<10}
+		var docker fleet.DockerBackend
+		if *dockerEnabled{
+			docker,err=fleet.NewLocalDockerBackend()
+			if err!=nil{return err}
+		}
+		server:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandler(p,check,docker),ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:10*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:16<<10}
 		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 		defer stop()
 		done:=make(chan struct{})

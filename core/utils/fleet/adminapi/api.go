@@ -49,6 +49,9 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/nodes/:id/pairing",a.pairing)
 	g.POST("/nodes/:id/probe",a.probe)
 	g.GET("/nodes/:id/health",a.healthStatus)
+	g.GET("/nodes/:id/docker/containers",a.containers)
+	g.POST("/nodes/:id/docker/action",a.containerAction)
+	g.GET("/nodes/:id/operations",a.operations)
 }
 
 func (a API) guard(c *gin.Context){
@@ -57,9 +60,9 @@ func (a API) guard(c *gin.Context){
 	if a.Authorize==nil || a.Store==nil{fail(c,503,"FLEET_UNAVAILABLE");return}
 	actor,err:=a.Authorize(c)
 	if err!=nil||actor==""{fail(c,403,"FLEET_PERMISSION_DENIED");return}
-	// Registration secrets and administrative actions require actual TLS
+	// All Fleet requests require actual TLS
 	// at Core. Untrusted forwarded-proto headers do not establish TLS.
-	if c.Request.Method!=http.MethodGet && c.Request.TLS==nil{
+	if c.Request.TLS==nil{
 		fail(c,403,"FLEET_HTTPS_REQUIRED");return
 	}
 	if c.Request.Method!=http.MethodGet && c.Request.URL.RawQuery!=""{fail(c,400,"FLEET_INVALID_INPUT");return}

@@ -125,3 +125,11 @@ Responses use code/data or code/message with actual HTTP status. All management 
 
 - `POST /nodes/:id/pairing`: for an approved node with an issued server certificate, creates or loads its dedicated Core client keypair from the configured CA directory. Returns only public pairing JSON in `data`; export that object to the Agent. Independently verify the root SHA-256 fingerprint before import. No rotation or automatic overwrite.
 - `POST /nodes/:id/probe`: uses the registered endpoint, stored client key, live registry authorization and pinned Agent certificate to fetch the fixed read-only health endpoint. Returns `health`, `latencyMs`, and `checkedAt` on success; 502 on connection/protocol failure. No persisted online status or scheduling yet.
+
+### Docker management (opt-in)
+
+- GET /nodes/:id/docker/containers: list up to 1000 containers, returning only ID, names, image, state, status.
+- POST /nodes/:id/docker/action: JSON {id: full 64-character container ID, action: start|stop|restart}; durable intent before dispatch; response contains operationId and confirmed state, or HTTP 502 for an unconfirmed outcome. No automatic retries.
+- GET /nodes/:id/operations: latest operation records (limit 1–100), including actor, node, full container ID, action and result. Started records left by a Core crash are unresolved, not success.
+
+All Fleet admin endpoints now require direct HTTPS, including reads. Remote Docker routes require explicit Agent -docker opt-in.
