@@ -29,7 +29,13 @@ func TestAdminRegistration(t *testing.T){
 	ca,err:=fleet.NewCertificateAuthority(cp,time.Now().UTC().Truncate(time.Second),5*365*24*time.Hour)
 	if err!=nil{t.Fatal(err)}
 	caReady:=false
-	API{LoadCA:func()(string,*fleet.CertificateAuthority,error){
+	var exportedClient []byte
+	API{PrepareClient:func(cp,node string,ca *fleet.CertificateAuthority)([]byte,error){
+		if exportedClient!=nil{return exportedClient,nil}
+		cert,_,err:=ca.IssueControlPlaneClientCertificate(cp,node,time.Now().UTC().Truncate(time.Second),24*time.Hour)
+		if err==nil{exportedClient=cert}
+		return cert,err
+	},LoadCA:func()(string,*fleet.CertificateAuthority,error){
 		if !caReady{return "",nil,errors.New("not configured")}
 		return cp,ca,nil
 	},Store:registry.NewManagement(db),Authorize:func(c *gin.Context)(string,error){if c.GetHeader("Test-Admin")!="yes"{return "",errors.New("denied")};return "admin",nil}}.Register(r.Group("/fleet"))
@@ -71,7 +77,15 @@ func TestAdminRegistration(t *testing.T){
 	if !bytes.Contains(signed,[]byte("BEGIN CERTIFICATE"))||bytes.Contains(signed,[]byte("PRIVATE KEY")){t.Fatal("invalid certificate response")}
 	call("POST","/nodes/"+id+"/certificate","",true,true,409)
 	call("GET","/nodes/"+id+"/certificate","",true,true,200)
+	paired:=call("POST","/nodes/"+id+"/pairing","",true,true,200)
+	var bundle struct{Data fleet.Pairing `json:"data"`}
+	if err:=json.Unmarshal(paired,&bundle);err!=nil||bundle.Data.NodeID!=id||bundle.Data.Endpoint!="https://10.0.0.2:9443"||bundle.Data.CoreCertificate==""||bytes.Contains(paired,[]byte("PRIVATE KEY")){t.Fatal("invalid public pairing export")}
+	fp,err:=fleet.CertificateFingerprint(ca.CertificatePEM())
+	if err!=nil{t.Fatal(err)}
+	if _,err=bundle.Data.Validate(fp,time.Now());err!=nil{t.Fatal(err)}
+	call("POST","/nodes/"+id+"/probe","",true,true,503)
 	call("POST","/nodes/"+id+"/disable","",true,true,200)
+	call("POST","/nodes/"+id+"/pairing","",true,true,409)
 	call("GET","/nodes/"+id+"/certificate","",true,true,404)
 	call("POST","/nodes/"+id+"/enable","",true,true,200)
 	call("DELETE","/nodes/"+id,"",true,true,409)

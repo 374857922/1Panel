@@ -120,3 +120,8 @@ All paths below are relative to /api/v2/core/fleet. Session super-admin only, CS
 | GET | /audit | after (numeric audit ID), limit |
 
 Responses use code/data or code/message with actual HTTP status. All management responses are no-store. Successful writes and audit records commit atomically. No online state or remote operation is implied by approval. No network enrollment endpoint, renewal, active connection teardown or full UI is available yet.
+
+### Pairing and on-demand connectivity
+
+- `POST /nodes/:id/pairing`: for an approved node with an issued server certificate, creates or loads its dedicated Core client keypair from the configured CA directory. Returns only public pairing JSON in `data`; export that object to the Agent. Independently verify the root SHA-256 fingerprint before import. No rotation or automatic overwrite.
+- `POST /nodes/:id/probe`: uses the registered endpoint, stored client key, live registry authorization and pinned Agent certificate to fetch the fixed read-only health endpoint. Returns `health`, `latencyMs`, and `checkedAt` on success; 502 on connection/protocol failure. No persisted online status or scheduling yet.

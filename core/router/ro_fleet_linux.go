@@ -23,8 +23,16 @@ type FleetRouter struct{}
 
 func (FleetRouter) InitRouter(group *gin.RouterGroup){
 	if global.DB==nil{return}
-	r:=group.Group("fleet").Use(middleware.SessionAuth(),middleware.PasswordExpired())
-	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA}.Register(r)
+	r:=group.Group("fleet")
+	r.Use(middleware.SessionAuth(),middleware.PasswordExpired())
+	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,
+		PrepareClient:func(cp,node string,ca *fleet.CertificateAuthority)([]byte,error){
+			return fleet.PrepareCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second))
+		},
+		LoadClient:func(cp,node string,roots []byte)([]byte,[]byte,error){
+			return fleet.LoadCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,roots,time.Now())
+		},
+	}.Register(r)
 }
 
 func fleetAdmin(c *gin.Context)(string,error){

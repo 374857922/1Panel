@@ -25,6 +25,8 @@ type API struct {
 	Store *registry.Management
 	Authorize Authorize
 	LoadCA LoadCA
+	PrepareClient func(string,string,*fleet.CertificateAuthority)([]byte,error)
+	LoadClient func(string,string,[]byte)([]byte,[]byte,error)
 }
 
 func (a API) Register(g *gin.RouterGroup){
@@ -44,6 +46,8 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/nodes/:id/certificate",a.issueCert)
 	g.GET("/nodes/:id/certificate",a.certificate)
 	g.GET("/audit",a.audit)
+	g.POST("/nodes/:id/pairing",a.pairing)
+	g.POST("/nodes/:id/probe",a.probe)
 }
 
 func (a API) guard(c *gin.Context){

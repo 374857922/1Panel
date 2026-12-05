@@ -175,3 +175,6 @@ func (m *Management) GetCertificate(ctx context.Context,id string)(AgentCredenti
 	if errors.Is(err,gorm.ErrRecordNotFound){return AgentCredential{},ErrNotFound}
 	return result,err
 }
+
+// AuthorizeAgentPeer applies the live registry state and server certificate pin.
+func (m *Management) AuthorizeAgentPeer(ctx context.Context,id,fingerprint string)error{return m.store.AuthorizeAgentPeer(ctx,id,fingerprint)}
