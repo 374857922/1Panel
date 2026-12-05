@@ -8,11 +8,12 @@
 
 - Administrator-mediated enrollment: one-time invitation, target-generated CSR, fingerprint approval, per-node certificate issuance and pairing export.
 - Private-network mTLS: TLS 1.3, node-bound server/client certificates, pinned Core identity, explicit endpoint validation, and per-request registry authorization.
-- Health and resource snapshots: last probe, latency, CPU/memory/root-disk snapshots, stale/online/unreachable states, and optional periodic probes.
+- Health and resource snapshots: last probe, latency, CPU/memory/root-disk snapshots, stale/online/unreachable states, bounded-concurrency batch probing, and optional periodic probes.
 - Existing 1Panel node selector: Fleet nodes are returned by `POST /api/v2/core/nodes/list`. A node is selectable only when approved, recently healthy, and advertising `panel-proxy`. The selector checks the remote 1Panel version before switching and returns to local when the selected node is no longer eligible.
 - Native Agent API bridge: selecting a Fleet node routes supported existing 1Panel pages through the Core's mTLS connection to that node's fixed local Agent Unix socket. Initial route groups include files, containers, hosts, websites, databases, cronjobs, toolbox, apps, settings, backups, commands, groups, scripts and logs.
 - Streaming file/API traffic: request and response bodies are streamed; request bodies are capped at 4 GiB. No automatic retries are made for operations with uncertain outcomes.
 - Optional direct Docker lifecycle endpoints: list, start, stop and restart with durable operation records and explicit unconfirmed outcomes.
+- Node administration UI: display-name/group/remark editing, batch health probing, disable/enable/revoke, and permanent cleanup of revoked records.
 - Target-side deployment scripts: local identity bootstrap, CA-pinned pairing import, hardened systemd unit, and optional Docker-socket enablement.
 
 The native bridge is intentionally an allowlisted Agent API proxy, not a generic URL/host proxy. Browser cookies, Authorization/API tokens, CSRF tokens and client-supplied forwarding metadata are not forwarded. Core creates forwarding metadata from the inbound connection. The Core requires a direct TLS connection, validates the interactive super-admin session and CSRF state before routing remote native API requests. If TLS is terminated by a reverse proxy, re-encrypt the upstream connection to Core; untrusted forwarded-proto headers do not satisfy the TLS check.

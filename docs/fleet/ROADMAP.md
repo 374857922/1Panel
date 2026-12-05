@@ -55,6 +55,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Remote version compatibility check before switch.
 - [x] Fallback to local when selected node is no longer eligible.
 - [x] Fleet administration page for enrollment, approval, probe and Docker operations.
+- [x] Node display-name/group/remark editing, batch health probe and revoked-node cleanup.
 - [ ] Better group/filter/search UI and per-node capability display.
 - [ ] Localized UI and accessible keyboard interaction.
 - [ ] Real multi-node user acceptance testing.
