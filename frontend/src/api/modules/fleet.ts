@@ -88,6 +88,8 @@ export interface FleetHealth {
     latencyMs: number;
     health?: {
         hostname: string;
+        version?: string;
+        buildRevision?: string;
         cpus: number;
         arch: string;
         capabilities?: string[];
@@ -139,3 +141,68 @@ export interface FleetBatchResult {
 }
 export const fleetBatch = (ids: string[], action: FleetBatchAction, group?: string) =>
     http.postWithConfig<FleetBatchResult[]>(prefix + '/batch', { ids, action, ...(action === 'group' ? { group } : {}) }, { ...cfg, timeout: 45000 });
+
+export interface FleetMetricSample {
+    id: number;
+    nodeId: string;
+    observedAt: string;
+    cpuPercent?: number;
+    memoryPercent?: number;
+    memoryTotal: number;
+    memoryAvailable: number;
+    rootDiskPercent?: number;
+    rootDiskTotal: number;
+    rootDiskFree: number;
+    load1?: number;
+    load5?: number;
+    load15?: number;
+    networkBytesSent: number;
+    networkBytesRecv: number;
+}
+export interface FleetInventoryContainer {
+    nodeId: string;
+    nodeName: string;
+    container: FleetContainer;
+}
+export interface FleetContainerInventory {
+    nodes: Array<{ nodeId: string; name: string; state: string; containers: number; code?: string }>;
+    containers: FleetInventoryContainer[];
+    nextAfter?: string;
+}
+export type FleetNativeAction = 'compose.create' | 'compose.operate' | 'compose.update' | 'app.install' | 'app.operate' | 'backup.create' | 'backup.restore';
+export const fleetMetrics = (id: string, limit = 500) =>
+    http.get<FleetMetricSample[]>(nodePath(id) + '/metrics', { limit }, cfg);
+export const fleetContainerInventory = (after = '', limit = 50) =>
+    http.get<FleetContainerInventory>(prefix + '/inventory/containers', { after, limit }, cfg);
+export const fleetBatchDockerAction = (
+    targets: Array<{ nodeId: string; containerId: string }>,
+    action: FleetAction,
+    dryRun = false,
+) => http.postWithConfig<FleetBatchResult[]>(prefix + '/batch/docker/action', { targets, action, dryRun }, { ...cfg, timeout: 90000 });
+export const fleetBatchNative = (
+    action: FleetNativeAction,
+    targets: string[],
+    body: object,
+    dryRun = false,
+    confirm = false,
+) => http.postWithConfig<FleetBatchResult[]>(
+    prefix + '/batch/native',
+    { action, targets: targets.map(nodeId => ({ nodeId, body })), dryRun, confirm },
+    { ...cfg, timeout: 1800000 },
+);
+export const fleetTransferFile = (request: {
+    sourceNodeId: string;
+    destinationNodeId: string;
+    sourcePath: string;
+    destinationDir: string;
+    overwrite: boolean;
+    confirm: boolean;
+    dryRun: boolean;
+}) => http.postWithConfig<{
+    state: string;
+    sourceOperationId?: string;
+    destinationOperationId?: string;
+    fileName?: string;
+    size?: number;
+    sha256?: string;
+}>(prefix + '/transfer/file', request, { ...cfg, timeout: 1800000 });
