@@ -10,6 +10,7 @@
                 <el-switch v-model="autoRefresh" active-text="自动刷新（30秒）" />
                 <el-button :disabled="busy" @click="refreshAllAction">刷新数据</el-button>
                 <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openNativeBatch">多节点批量运维</el-button>
+                <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openAgentUpgrade">Agent 滚动升级</el-button>
                 <el-button :disabled="busy || transferNodes.length < 2" @click="openFileTransfer">跨节点文件传输</el-button>
                 <el-button type="primary" :disabled="busy" @click="openEnrollment">注册服务器</el-button>
             </div>
@@ -499,6 +500,40 @@
             </template>
         </el-dialog>
 
+        <el-dialog v-model="showAgentUpgrade" title="Fleet Agent 签名滚动升级" width="min(720px, 96vw)" :close-on-click-modal="false">
+            <el-alert type="warning" :closable="false" title="仅接受 CI 生成的 Linux amd64/arm64 签名 ELF。每次只升级一台，等待新版本健康探测成功后才继续下一台；失败时停止后续节点。" />
+            <el-form label-width="110px">
+                <el-form-item label="目标版本">
+                    <el-input v-model="agentUpgradeVersion" placeholder="填写构建时设置的版本，例如 Git commit SHA" />
+                </el-form-item>
+                <el-form-item label="签名">
+                    <el-input v-model="agentUpgradeSignature" type="textarea" :rows="3" placeholder="填写对应 .sig.b64 文件内容" />
+                </el-form-item>
+                <el-form-item label="升级文件">
+                    <el-upload :auto-upload="false" :limit="1" accept=".bin,.elf" :on-change="onAgentArtifactChange" :on-remove="clearAgentArtifact">
+                        <el-button>选择签名 Agent 二进制</el-button>
+                        <template #tip><div class="el-upload__tip">必须与签名、版本、目标节点 CPU 架构匹配。</div></template>
+                    </el-upload>
+                    <span v-if="agentArtifact" class="helper-text">{{ agentArtifact.name }} · {{ formatBytes(agentArtifact.size) }}</span>
+                </el-form-item>
+                <el-form-item label="预检查">
+                    <el-switch v-model="agentUpgradeDryRun" active-text="只验证签名及节点能力，不升级" />
+                </el-form-item>
+                <el-form-item label="执行确认">
+                    <el-checkbox v-model="agentUpgradeConfirm">我已确认目标节点、版本、签名和架构匹配，并允许逐台重启 Agent</el-checkbox>
+                </el-form-item>
+            </el-form>
+            <el-table v-if="agentUpgradeResults.length" :data="agentUpgradeResults" row-key="nodeId">
+                <el-table-column prop="nodeId" label="节点 ID" min-width="180" />
+                <el-table-column prop="state" label="结果" width="110" />
+                <el-table-column prop="code" label="说明" min-width="180" />
+            </el-table>
+            <template #footer>
+                <el-button :disabled="busy" @click="showAgentUpgrade = false">关闭</el-button>
+                <el-button type="primary" :disabled="busy || !agentArtifact || !agentUpgradeVersion || !agentUpgradeSignature || (!agentUpgradeDryRun && !agentUpgradeConfirm)" @click="submitAgentUpgrade">{{ agentUpgradeDryRun ? '验证签名与节点能力' : '开始滚动升级' }}</el-button>
+            </template>
+        </el-dialog>
+
         <el-dialog v-model="showFileTransfer" title="跨服务器文件传输" width="min(650px, 96vw)" :close-on-click-modal="false">
             <el-form label-width="115px">
                 <el-form-item label="源服务器">
@@ -558,7 +593,7 @@ import { useGlobalStore } from '@/composables/useGlobalStore';
 import {
     fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation,
     fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch, fleetBatch,
-    fleetMetrics, fleetContainerInventory, fleetBatchDockerAction, fleetBatchNative, fleetTransferFile,
+    fleetMetrics, fleetContainerInventory, fleetBatchDockerAction, fleetBatchNative, fleetTransferFile, fleetBatchAgentUpgrade,
     type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
     type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction, type FleetBatchAction, type FleetBatchResult,
     type FleetMetricSample, type FleetContainerInventory, type FleetNativeAction, type FleetBatchOperationResult,
@@ -648,6 +683,13 @@ const nativeBatchDryRun = ref(true);
 const nativeBatchConfirm = ref(false);
 const nativeBatchResults = ref<FleetBatchOperationResult[]>([]);
 const showFileTransfer = ref(false);
+const showAgentUpgrade = ref(false);
+const agentUpgradeVersion = ref('');
+const agentUpgradeSignature = ref('');
+const agentArtifact = ref<File>();
+const agentUpgradeDryRun = ref(true);
+const agentUpgradeConfirm = ref(false);
+const agentUpgradeResults = ref<FleetBatchOperationResult[]>([]);
 const fileTransfer = ref({ sourceNodeId: '', destinationNodeId: '', sourcePath: '', destinationDir: '', overwrite: false, confirm: false });
 const fileTransferResult = ref<{ state: string; fileName?: string; sha256?: string }>();
 const transferNodes = computed(() => nodes.value.filter(node => node.state === 'approved' && node.connectivity === 'online'));
@@ -1065,6 +1107,37 @@ function submitNativeBatch() {
         const targets = selectedRows.value.filter(row => row.state === 'approved').map(row => row.id);
         nativeBatchResults.value = (await fleetBatchNative(nativeBatchAction.value, targets, body, nativeBatchDryRun.value, nativeBatchConfirm.value)).data || [];
         if (!nativeBatchDryRun.value) await refreshAll();
+    });
+}
+function openAgentUpgrade() {
+    if (busy.value || !selectedRows.value.some(row => row.state === 'approved')) return;
+    agentUpgradeVersion.value = '';
+    agentUpgradeSignature.value = '';
+    agentArtifact.value = undefined;
+    agentUpgradeDryRun.value = true;
+    agentUpgradeConfirm.value = false;
+    agentUpgradeResults.value = [];
+    showAgentUpgrade.value = true;
+}
+function onAgentArtifactChange(file: { raw?: File }) {
+    agentArtifact.value = file.raw;
+}
+function clearAgentArtifact() {
+    agentArtifact.value = undefined;
+}
+function submitAgentUpgrade() {
+    return run(async () => {
+        if (!agentArtifact.value) throw new Error('artifact required');
+        const targets = selectedRows.value.filter(row => row.state === 'approved').map(row => row.id);
+        agentUpgradeResults.value = (await fleetBatchAgentUpgrade(
+            agentArtifact.value,
+            agentUpgradeVersion.value.trim(),
+            agentUpgradeSignature.value.trim(),
+            targets,
+            agentUpgradeDryRun.value,
+            agentUpgradeConfirm.value,
+        )).data || [];
+        if (!agentUpgradeDryRun.value) await Promise.all([loadNodes(), loadSummary()]);
     });
 }
 function openFileTransfer() {

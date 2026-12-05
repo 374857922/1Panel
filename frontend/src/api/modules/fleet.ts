@@ -212,3 +212,25 @@ export const fleetTransferFile = (request: {
     size?: number;
     sha256?: string;
 }>(prefix + '/transfer/file', request, { ...cfg, timeout: 1800000 });
+
+export const fleetBatchAgentUpgrade = (
+    artifact: File,
+    version: string,
+    signature: string,
+    targets: string[],
+    dryRun = true,
+    confirm = false,
+) => {
+    const form = new FormData();
+    form.append('artifact', artifact, artifact.name);
+    form.append('version', version);
+    form.append('signature', signature);
+    form.append('targets', JSON.stringify(targets));
+    form.append('dryRun', String(dryRun));
+    form.append('confirm', String(confirm));
+    return http.postWithConfig<FleetBatchOperationResult[]>(
+        prefix + '/batch/agent/upgrade',
+        form,
+        { ...cfg, timeout: 5400000 },
+    );
+};
