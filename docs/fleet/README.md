@@ -128,3 +128,23 @@ The Core-side streaming transport allows up to ten minutes for a response header
 The Agent refuses WebSocket upgrade requests at the native API bridge. Container/host terminal and exec routes are explicitly excluded until a separately authenticated, revocable WebSocket transport is implemented. The optional panel-proxy flag fails startup if the fixed local Agent Unix socket is missing; start Fleet Agent after the 1Panel Agent service. The initial route allowlist also covers backups, commands, groups and scripts.
 
 Pairing export includes the SHA-256 fingerprint of the Fleet root CA. The administrator UI displays this fingerprint; copy it independently to the target server and pass it to the installer. Do not copy the fingerprint solely from the pairing JSON itself. The bootstrap script keeps the Agent private key on the target, emits a CSR for approval, and the install script verifies the exported pairing against the independently supplied CA fingerprint before enabling the systemd service.
+
+## Target-server installation
+
+Build the Linux Agent binary for the target architecture, transfer it and the deployment scripts over a trusted channel, then on the target server:
+
+```sh
+sudo ./scripts/fleet-agent/bootstrap.sh ./fleet-agent
+```
+
+The command creates a protected identity directory and prints JSON containing the CSR. Paste the `csr` value into the Fleet enrollment form. Keep the private key on this server; never upload `agent-identity.json`.
+
+After approving the CSR and exporting the pairing JSON from Core, copy that file to the target server. Copy the CA SHA-256 fingerprint shown separately in the Core UI, then run:
+
+```sh
+sudo ./scripts/fleet-agent/install.sh ./fleet-pairing.json VERIFIED_CA_SHA256_HEX
+```
+
+The installer refuses to replace an existing pairing, verifies the imported CA fingerprint and Agent private-key match, then installs and enables a hardened systemd unit. The default service enables only the allowlisted native Agent API bridge. For the separate Fleet Docker lifecycle panel, only on hosts with Docker installed, run `sudo ./scripts/fleet-agent/enable-docker.sh`; this grants the Agent access to the root-equivalent Docker socket.
+
+The Agent listens only on the private IP and port embedded in the approved enrollment endpoint. Open that port only between the Core and the node on the private/overlay network. Do not expose the listener to the public Internet. The systemd service runs as root to access the existing 1Panel Agent Unix socket, but drops Linux capabilities and applies systemd filesystem, syscall-family and privilege restrictions. Review the service unit against your host's systemd version before production rollout.
