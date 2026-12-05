@@ -91,7 +91,7 @@ func ProxyPanelRequest(w http.ResponseWriter,r *http.Request,client *http.Client
 
 func NewLocalPanelProxy(socketPath string)http.Handler{
 	sem:=make(chan struct{},16)
-	dialer:&net.Dialer{Timeout:3*time.Second}
+	dialer:=&net.Dialer{Timeout:3*time.Second}
 	transport:=&http.Transport{
 		DisableKeepAlives:true,DisableCompression:true,MaxResponseHeaderBytes:64<<10,ResponseHeaderTimeout:10*time.Minute,
 		DialContext:func(ctx context.Context,network,address string)(net.Conn,error){
