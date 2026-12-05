@@ -119,6 +119,14 @@ func stopRemoteChunkUpload(ctx context.Context,client *http.Client,endpoint Agen
 // range-read from the source, retried idempotently at the destination, and
 // the completed file is read back for a full SHA-256 verification.
 func RemoteFileCopy(ctx context.Context,srcClient *http.Client,srcEndpoint AgentEndpoint,dstClient *http.Client,dstEndpoint AgentEndpoint,actor,sourcePath,destinationDir string,overwrite bool)(FileCopyResult,error){
+	return RemoteFileCopyWithProgress(ctx,srcClient,srcEndpoint,dstClient,dstEndpoint,actor,sourcePath,destinationDir,overwrite,nil)
+}
+
+// FileCopyProgress reports acknowledged bytes, not bytes merely sent. A
+// complete byte count is not proof of success: readback verification follows.
+type FileCopyProgress func(total, acknowledged int64) error
+
+func RemoteFileCopyWithProgress(ctx context.Context,srcClient *http.Client,srcEndpoint AgentEndpoint,dstClient *http.Client,dstEndpoint AgentEndpoint,actor,sourcePath,destinationDir string,overwrite bool,progress FileCopyProgress)(FileCopyResult,error){
 	var out FileCopyResult
 	if !strings.HasPrefix(sourcePath,"/")||path.Clean(sourcePath)!=sourcePath||sourcePath=="/"||!strings.HasPrefix(destinationDir,"/")||path.Clean(destinationDir)!=destinationDir||destinationDir=="/"{return out,ErrPeerDenied}
 	name:=path.Base(sourcePath);if name=="."||name=="/"||strings.ContainsAny(name,"/\\"){return out,ErrPeerDenied}
@@ -128,6 +136,7 @@ func RemoteFileCopy(ctx context.Context,srcClient *http.Client,srcEndpoint Agent
 	if probe.StatusCode!=http.StatusOK{probe.Body.Close();return out,fmt.Errorf("source file read rejected: %d",probe.StatusCode)}
 	size:=probe.ContentLength;lastModified:=probe.Header.Get("Last-Modified");probe.Body.Close()
 	if size<0||size>maxFleetFileCopySize{return out,errors.New("source file size unavailable or exceeds Fleet transfer limit")}
+	if progress!=nil{if err=progress(size,0);err!=nil{return out,err}}
 	if size==0{
 		if err=uploadEmptyFile(ctx,dstClient,dstEndpoint,actor,name,destinationDir,overwrite);err!=nil{return out,err}
 		destinationSize,digest,verifyErr:=verifyDestinationFile(ctx,dstClient,dstEndpoint,actor,path.Join(destinationDir,name),maxFleetFileCopySize)
@@ -149,6 +158,7 @@ func RemoteFileCopy(ctx context.Context,srcClient *http.Client,srcEndpoint Agent
 		if _,err=hash.Write(chunk);err!=nil{return out,err}
 		if err=uploadFileChunk(ctx,dstClient,dstEndpoint,actor,uploadID,name,destinationDir,overwrite,index,count,size,offset,chunk);err!=nil{return out,err}
 		offset=end+1
+		if progress!=nil{if err=progress(size,offset);err!=nil{return out,err}}
 	}
 	sourceDigest:=hex.EncodeToString(hash.Sum(nil))
 	destinationSize,destinationDigest,err:=verifyDestinationFile(ctx,dstClient,dstEndpoint,actor,path.Join(destinationDir,name),maxFleetFileCopySize)

@@ -20,6 +20,8 @@ type Operation struct {
 	State string `gorm:"not null;size:16" json:"state"`
 	CreatedAt time.Time `json:"createdAt"`
 	FinishedAt *time.Time `json:"finishedAt"`
+	TotalBytes *int64 `json:"totalBytes,omitempty"`
+	AcknowledgedBytes *int64 `json:"acknowledgedBytes,omitempty"`
 }
 func(Operation)TableName()string{return "fleet_operations"}
 func MigrateOperations(db *gorm.DB)error{return db.AutoMigrate(&Operation{})}
@@ -157,4 +159,33 @@ func(m *Management) SearchOperations(ctx context.Context,s OperationSearch)(Oper
 	if err:=q.Order("o.created_at DESC, o.id DESC").Limit(s.Limit+1).Scan(&out.Items).Error;err!=nil{return out,err}
 	if len(out.Items)>s.Limit{out.Items=out.Items[:s.Limit];out.NextBefore=out.Items[len(out.Items)-1].ID}
 	return out,nil
+}
+
+// MigrateFileProgress is a separate migration for existing installations.
+func MigrateFileProgress(db *gorm.DB) error { return db.AutoMigrate(&Operation{}) }
+
+// RecordFileProgress atomically checkpoints the paired source/destination
+// records. Never advance terminal operations or regress acknowledged bytes.
+func(m *Management) RecordFileProgress(ctx context.Context,sourceID,destinationID string,total,acknowledged int64)error{
+	if !validID(sourceID)||!validID(destinationID)||sourceID==destinationID||total<0||acknowledged<0||acknowledged>total{return ErrInvalidInput}
+	return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
+		for _,item:=range []struct{id,action string}{{sourceID,"copy-out"},{destinationID,"copy-in"}}{
+			r:=tx.Model(&Operation{}).Where("id = ? AND resource_type = ? AND action = ? AND state = ?",item.id,"file",item.action,"started").
+				Where("(total_bytes IS NULL OR total_bytes = ?) AND (acknowledged_bytes IS NULL OR acknowledged_bytes <= ?)",total,acknowledged).
+				Updates(map[string]any{"total_bytes":total,"acknowledged_bytes":acknowledged})
+			if err:=transition(r);err!=nil{return err}
+		}
+		return nil
+	})
+}
+
+// PendingNativeOperations is a bounded keyset scan of durable native intents.
+// Only already-recorded task IDs may be reconciled; never replay a mutation.
+func(m *Management) PendingNativeOperations(ctx context.Context,after string,limit int)([]Operation,error){
+	if limit<1||limit>100||(after!=""&&!validID(after)){return nil,ErrInvalidInput}
+	items:=make([]Operation,0)
+	q:=m.store.db.WithContext(ctx).Where("state IN ? AND resource_type IN ? AND length(resource_id) = 36",[]string{"started","submitted","unknown"},[]string{"compose","app","backup"})
+	if after!=""{q=q.Where("id > ?",after)}
+	err:=q.Order("id ASC").Limit(limit).Find(&items).Error
+	return items,err
 }

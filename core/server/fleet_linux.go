@@ -10,6 +10,7 @@ import (
 	"github.com/1Panel-dev/1Panel/core/global"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/monitor"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet/adminapi"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
 	"github.com/1Panel-dev/1Panel/core/utils/xpack/helper"
 )
@@ -31,4 +32,5 @@ func startFleetMonitor(ctx context.Context){
 		},
 	}
 	go m.Run(ctx,30*time.Second,func(error){global.LOG.Warnf("Fleet monitoring sweep failed")})
+	go (adminapi.API{Store:m.Store,LoadCA:m.LoadCA,LoadClient:m.LoadClient}).RunNativeReconciler(ctx,func(error){global.LOG.Warnf("Fleet native task reconciliation failed")})
 }

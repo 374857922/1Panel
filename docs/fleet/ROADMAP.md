@@ -109,6 +109,8 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Cross-node installed application inventory and catalog-resolved install/upgrade forms (native per-app parameters still JSON).
 - [x] Historical utilization comparison for up to eight nodes, 1/6/24h windows with five-minute averages.
 - [x] Availability transition audit and reuse of existing HTTPS alert webhook delivery.
-- [ ] Persistent resumable file transfer and live progress.
-- [ ] Durable background job dispatcher, scheduled multi-node backup policies, and coordinated native Agent/Core upgrades.
+- [x] Persist acknowledged transfer bytes in paired operation records; live task-center polling and separate checksum confirmation.
+- [ ] Restart-safe transfer session metadata, explicit resume and Agent staging lifecycle.
+- [x] Automatic read-only reconciliation of persisted native task IDs when Fleet monitoring is enabled; resumes after Core restart without replay.
+- [ ] Durable mutation dispatcher, scheduled multi-node backup policies, and coordinated native Agent/Core upgrades.
 - [ ] Real-host end-to-end acceptance of the complete Fleet workflow.

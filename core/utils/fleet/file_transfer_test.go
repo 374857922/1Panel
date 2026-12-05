@@ -53,7 +53,13 @@ func TestRemoteFileCopyResumableChunksAndChecksum(t *testing.T){
 		t.Fatalf("unexpected destination request %s %s",r.Method,r.URL)
 		return nil,nil
 	})}
-	got,err:=RemoteFileCopy(context.Background(),src,srcEndpoint,dst,dstEndpoint,"admin","/opt/archive.tar.zst","/var/backups",false)
+	var last int64
+	var updates int
+	got,err:=RemoteFileCopyWithProgress(context.Background(),src,srcEndpoint,dst,dstEndpoint,"admin","/opt/archive.tar.zst","/var/backups",false,func(total,ack int64)error{
+		if total!=int64(len(payload))||ack<last||ack>total{t.Fatalf("bad progress %d/%d",ack,total)}
+		last=ack;updates++;return nil
+	})
+	if last!=int64(len(payload))||updates<3{t.Fatalf("missing progress: %d, %d",last,updates)}
 	if err!=nil{t.Fatal(err)}
 	if !bytes.Equal(stored,payload)||got.Size!=int64(len(payload))||got.FileName!="archive.tar.zst"||len(got.SHA256)!=64||uploadCalls<2{t.Fatalf("copy result %+v calls=%d",got,uploadCalls)}
 }

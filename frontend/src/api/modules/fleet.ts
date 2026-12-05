@@ -123,6 +123,8 @@ export interface FleetOperation {
     state: string;
     createdAt: string;
     finishedAt?: string;
+    totalBytes?: number;
+    acknowledgedBytes?: number;
 }
 export interface FleetHealth {
     nodeId: string;

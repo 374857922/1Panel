@@ -28,6 +28,16 @@
                     <el-tag :type="row.state === 'confirmed' ? 'success' : row.state === 'rejected' ? 'danger' : 'warning'">{{ stateLabel(row.state) }}</el-tag>
                 </template>
             </el-table-column>
+            <el-table-column label="传输进度" min-width="150">
+                <template #default="{ row }">
+                    <template v-if="row.resourceType === 'file' && row.totalBytes !== undefined && row.acknowledgedBytes !== undefined">
+                        <el-progress :percentage="filePercentage(row)" />
+                        <small>{{ byteLabel(row.acknowledgedBytes) }} / {{ byteLabel(row.totalBytes) }}</small>
+                        <small v-if="row.state !== 'confirmed' && row.acknowledgedBytes === row.totalBytes"> · 未确认校验</small>
+                    </template>
+                    <span v-else>—</span>
+                </template>
+            </el-table-column>
             <el-table-column label="操作" width="165">
                 <template #default="{ row }">
                     <el-button v-if="canReconcile(row)" link type="primary" :disabled="busy" @click="reconcile(row)">核对任务</el-button>
@@ -53,7 +63,7 @@
     </el-dialog>
 </template>
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch, onBeforeUnmount } from 'vue';
 import TaskLog from '@/components/log/task/index.vue';
 import { fleetOperationPage, fleetReconcileNativeTask, fleetNodeDetail, type FleetOperationRow } from '@/api/modules/fleet';
 
@@ -97,6 +107,21 @@ async function load(resetPage: boolean) {
     } finally { busy.value = false; }
 }
 function reset() { return load(true); }
+function filePercentage(row: FleetOperationRow) {
+    const total = row.totalBytes ?? 0;
+    return total > 0 ? Math.min(100, Math.floor(100 * (row.acknowledgedBytes ?? 0) / total)) : (row.state === 'confirmed' ? 100 : 0);
+}
+function byteLabel(bytes: number) { return (bytes / 1048576).toFixed(1) + ' MiB'; }
+// Refresh only the visible first page. Preserve manually loaded history.
+let refreshTimer: ReturnType<typeof setInterval> | undefined;
+function stopRefresh() { if (refreshTimer !== undefined) clearInterval(refreshTimer); refreshTimer = undefined; }
+watch(visible, open => {
+    stopRefresh();
+    if (open) refreshTimer = setInterval(() => {
+        if (!busy.value && items.value.length <= 50) void load(true);
+    }, 3000);
+}, { immediate: true });
+onBeforeUnmount(stopRefresh);
 async function reconcile(row: FleetOperationRow) {
     if (busy.value || !canReconcile(row)) return;
     busy.value = true; error.value = '';

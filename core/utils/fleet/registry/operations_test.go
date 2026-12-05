@@ -86,3 +86,28 @@ func TestOperationCenterPaginationAndVerifiedResolution(t *testing.T){
 	if err!=nil||len(page.Items)!=5{t.Fatalf("historical records %+v %v",page,err)}
 	if _,err=m.SearchOperations(ctx,OperationSearch{Limit:10,State:"invalid"});!errors.Is(err,ErrInvalidInput){t.Fatalf("invalid state %v",err)}
 }
+
+func TestFileProgressAndPendingNativeScan(t *testing.T){
+	s,db,csr:=setup(t)
+	if err:=MigrateManagement(db);err!=nil{t.Fatal(err)}
+	if err:=MigrateOperations(db);err!=nil{t.Fatal(err)}
+	m:=&Management{store:s};ctx:=context.Background()
+	i:=issue(t,s,"progress","https://10.0.0.12:9443")
+	n,err:=s.Consume(ctx,i.Token,csr);if err!=nil{t.Fatal(err)}
+	if err=m.Approve(ctx,"admin",n.ID,n.CSRFingerprint);err!=nil{t.Fatal(err)}
+	n,err=m.Get(ctx,n.ID);if err!=nil{t.Fatal(err)}
+	out,err:=m.BeginNativeOperation(ctx,"admin",n,"file","copy-out","");if err!=nil{t.Fatal(err)}
+	in,err:=m.BeginNativeOperation(ctx,"admin",n,"file","copy-in","");if err!=nil{t.Fatal(err)}
+	if err=m.RecordFileProgress(ctx,out.ID,in.ID,100,40);err!=nil{t.Fatal(err)}
+	if err=m.RecordFileProgress(ctx,out.ID,in.ID,100,30);!errors.Is(err,ErrStateConflict){t.Fatalf("regression %v",err)}
+	if err=m.FinishOperation(ctx,in.ID,"unknown");err!=nil{t.Fatal(err)}
+	if err=m.RecordFileProgress(ctx,out.ID,in.ID,100,60);!errors.Is(err,ErrStateConflict){t.Fatalf("terminal write %v",err)}
+	got,err:=m.Operation(ctx,n.ID,out.ID)
+	if err!=nil||got.AcknowledgedBytes==nil||*got.AcknowledgedBytes!=40{t.Fatalf("paired update not rolled back %+v %v",got,err)}
+	task,err:=m.BeginNativeOperation(ctx,"admin",n,"backup","create","a1b2c3d4-e5f6-4789-8abc-0123456789ab");if err!=nil{t.Fatal(err)}
+	items,err:=m.PendingNativeOperations(ctx,"",10)
+	if err!=nil||len(items)!=1||items[0].ID!=task.ID{t.Fatalf("pending scan %+v %v",items,err)}
+	if err=m.ReconcileNativeOperation(ctx,task.ID,"confirmed");err!=nil{t.Fatal(err)}
+	items,err=m.PendingNativeOperations(ctx,"",10)
+	if err!=nil||len(items)!=0{t.Fatalf("terminal scan %+v %v",items,err)}
+}

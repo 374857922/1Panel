@@ -49,10 +49,16 @@ func(a API)transferFile(c *gin.Context){
 	outOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),src,"file","copy-out","");if err!=nil{result(c,nil,err);return}
 	inOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),dst,"file","copy-in","");if err!=nil{finishOperation(a.Store,c,outOp.ID,"rejected");result(c,nil,err);return}
 	ctx,cancel:=context.WithTimeout(watch,30*time.Minute)
-	copied,copyErr:=fleet.RemoteFileCopy(ctx,srcClient.Client,srcEndpoint,dstClient.Client,dstEndpoint,actor(c),req.SourcePath,req.DestinationDir,req.Overwrite)
+	copied,copyErr:=fleet.RemoteFileCopyWithProgress(ctx,srcClient.Client,srcEndpoint,dstClient.Client,dstEndpoint,actor(c),req.SourcePath,req.DestinationDir,req.Overwrite,func(total,acknowledged int64)error{
+		return a.Store.RecordFileProgress(ctx,outOp.ID,inOp.ID,total,acknowledged)
+	})
 	cancel()
 	state:="confirmed";if copyErr!=nil{state="unknown"}
-	finishOperation(a.Store,c,outOp.ID,state);finishOperation(a.Store,c,inOp.ID,state)
+	finishCtx,finishCancel:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second)
+	defer finishCancel()
+	outErr:=a.Store.FinishOperation(finishCtx,outOp.ID,state)
+	inErr:=a.Store.FinishOperation(finishCtx,inOp.ID,state)
+	if outErr!=nil||inErr!=nil{copyErr=errors.New("file transfer audit unconfirmed")}
 	if copyErr!=nil{c.JSON(http.StatusBadGateway,gin.H{"code":502,"message":"FLEET_FILE_TRANSFER_UNCONFIRMED","data":gin.H{"sourceOperationId":outOp.ID,"destinationOperationId":inOp.ID}});return}
 	ok(c,gin.H{"state":"confirmed","sourceOperationId":outOp.ID,"destinationOperationId":inOp.ID,"fileName":copied.FileName,"size":copied.Size,"sha256":copied.SHA256})
 }
