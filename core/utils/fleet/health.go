@@ -2,7 +2,7 @@ package fleet
 
 import (
 	"context"
-	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -27,11 +27,22 @@ type Health struct{
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
+// PinnedCoreAuthorizer retains its public name for compatibility, but the
+// trust anchor is the independently pinned Fleet CA plus the exact SPIFFE
+// control-plane/node identity. Pinning the leaf fingerprint would prevent
+// safe short-lived Core certificate renewal. The TLS layer verifies the
+// presented certificate chain, EKU, validity and identity before this
+// callback runs; this callback enforces the node binding.
 func PinnedCoreAuthorizer(p Pairing)(PeerAuthorizer,error){
-	fp,err:=CertificateFingerprint([]byte(p.CoreCertificate))
-	if err!=nil{return nil,err}
+	if !isFleetUUID(p.ControlPlaneID)||!isFleetUUID(p.NodeID) {
+		return nil,ErrPeerDenied
+	}
+	if err:=verifyControlPlaneClientCertificateLifetime([]byte(p.CoreCertificate),[]byte(p.CA),p.ControlPlaneID,p.NodeID);err!=nil {
+		return nil,err
+	}
 	return func(ctx context.Context,node,actual string)error{
-		if ctx.Err()!=nil||node!=p.NodeID||subtle.ConstantTimeCompare([]byte(fp),[]byte(actual))!=1{return ErrPeerDenied}
+		if ctx.Err()!=nil||node!=p.NodeID||len(actual)!=64{return ErrPeerDenied}
+		if _,err:=hex.DecodeString(actual);err!=nil{return ErrPeerDenied}
 		return nil
 	},nil
 }
