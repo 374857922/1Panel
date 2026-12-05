@@ -44,7 +44,7 @@
 ## Key custody
 
 - Core CA private key: local protected file, owner-only permissions, encrypted backup procedure, no logging.
-- Core client certificate: protected file with rotation support.
+- Core client certificate: a distinct certificate/keypair per managed node, protected on Core and rotated independently; never distribute its private key to the Agent.
 - Agent private key: generated locally and never uploaded; owner-only permissions.
 - Agent certificate: public certificate plus local private key; certificate serial tracked by Core.
 - Enrollment token: display once, hash before persistence, short TTL, one-time use.
