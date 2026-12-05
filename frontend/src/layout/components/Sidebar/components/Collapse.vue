@@ -198,7 +198,7 @@ const localNodeOption = (): Setting.NodeItem => ({
 
 // Both the native selector and Fleet shortcuts enter this same switch flow.
 // Destinations are existing 1Panel routes, not a new set of remote APIs.
-const fleetRoutes = new Set(['home', 'File', 'ContainerItem', 'Website', 'MySQL', 'AppInstalled', 'FirewallPort', 'CronjobItem', 'FleetManagement']);
+const fleetRoutes = new Set(['home', 'File', 'ContainerItem', 'Website', 'MySQL', 'AppInstalled', 'AppAll', 'FirewallPort', 'CronjobItem', 'FleetManagement']);
 const changeNode = async (command: string, destination = 'home', forceNavigate = false) => {
     if (switchingNode.value || (currentNode.value === command && !forceNavigate)) return;
     if (!fleetRoutes.has(destination)) return;
