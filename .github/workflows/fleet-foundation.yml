@@ -8,6 +8,7 @@ on:
       - "agent/utils/websocket/**"
       - "agent/app/api/v2/process.go"
       - "agent/router/ro_process.go"
+      - "frontend/tests/**"
       - "core/utils/fleet/**"
       - "core/utils/xpack/helper/multi_node*.go"
       - "scripts/fleet-agent/**"
@@ -24,6 +25,7 @@ on:
       - "agent/utils/websocket/**"
       - "agent/app/api/v2/process.go"
       - "agent/router/ro_process.go"
+      - "frontend/tests/**"
       - "core/utils/fleet/**"
       - "core/utils/xpack/helper/multi_node*.go"
       - "scripts/fleet-agent/**"
@@ -153,7 +155,10 @@ jobs:
           cache-dependency-path: agent/go.sum
       - name: Compile native process collector and API
         working-directory: agent
-        run: go test -run '^TestFleetProcessSnapshotRejectsUnsupported    runs-on: ubuntu-latest
+        run: go test -run '^TestFleetProcessSnapshotRejectsUnsupported$' ./utils/websocket ./app/api/v2 ./router
+
+  fleet-frontend:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -169,27 +174,6 @@ jobs:
         working-directory: frontend
         run: node --test tests/fleet-navigation.test.mjs tests/page-state-cache.test.mjs
 
-      - name: Build actual frontend and generate declarations
-        working-directory: frontend
-        run: npm run build:pro
-      - name: Type check generated frontend
-        working-directory: frontend
-        run: npm run type-check
- ./utils/websocket ./app/api/v2 ./router
-
-  fleet-frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci
-      # Vite generates the upstream auto-import declaration files.
       - name: Build actual frontend and generate declarations
         working-directory: frontend
         run: npm run build:pro
