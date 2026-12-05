@@ -6,10 +6,12 @@ on:
       - "feat/fleet-*"
     paths:
       - "core/utils/fleet/**"
+      - "core/init/migration/**"
       - ".github/workflows/fleet-foundation.yml"
   pull_request:
     paths:
       - "core/utils/fleet/**"
+      - "core/init/migration/**"
       - ".github/workflows/fleet-foundation.yml"
   workflow_dispatch:
 
@@ -36,8 +38,8 @@ jobs:
 
       - name: Test Fleet security primitives
         working-directory: core
-        run: go test -race -count=1 ./utils/fleet
+        run: go test -race -count=1 ./utils/fleet/...
 
       - name: Vet Fleet security primitives
         working-directory: core
-        run: go vet ./utils/fleet
+        run: go vet ./utils/fleet/...
