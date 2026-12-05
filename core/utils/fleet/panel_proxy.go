@@ -32,7 +32,7 @@ func PanelAgentPathAllowed(method string,u *url.URL)bool{
 	switch method{case http.MethodGet,http.MethodHead,http.MethodPost,http.MethodPut,http.MethodPatch,http.MethodDelete:default:return false}
 	if _,err:=url.ParseQuery(u.RawQuery);err!=nil{return false}
 	p:=u.Path
-	if p==""||strings.ContainsAny(p,"\\\x00")||strings.Contains(p,"//"){return false}
+	if p==""||strings.Contains(p,"\\")||strings.ContainsRune(p,0)||strings.Contains(p,"//"){return false}
 	clean:=path.Clean(p)
 	if clean!=p&&clean!=strings.TrimSuffix(p,"/"){return false}
 	if strings.HasPrefix(clean,"/api/v2/hosts/terminal")||strings.HasPrefix(clean,"/api/v2/terminal")||strings.HasPrefix(clean,"/api/v2/internal/"){return false}

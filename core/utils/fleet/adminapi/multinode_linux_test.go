@@ -74,13 +74,34 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		check,e:=fleet.PinnedCoreAuthorizer(p);if e!=nil{t.Fatal(e)}
 		cfg,e:=fleet.NewAgentTLSConfig([]byte(p.CA),ac,ak,cp,n.ID,endpoint,check);if e!=nil{t.Fatal(e)}
 		d:=&testDocker{id:id}
-		srv:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandler(p,check,d),ReadHeaderTimeout:3*time.Second}
+		panel:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+			if r.Header.Get("Cookie")!=""||r.Header.Get("Authorization")!=""||r.Header.Get("X-CSRF-Token")!=""{http.Error(w,"credential header leaked",400);return}
+			if r.Header.Get("X-Panel-User")!="admin"{http.Error(w,"audit identity missing",400);return}
+			if r.URL.Query().Get("operateNode")!=""{http.Error(w,"routing query leaked",400);return}
+			w.Header().Set("X-Op-Resolved","eyJvayI6dHJ1ZX0")
+			w.Header().Set("Content-Type","application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"node":name,"path":r.URL.Path})
+		})
+		srv:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandlerWithPanelProxy(p,check,d,panel),ReadHeaderTimeout:3*time.Second}
 		done:=make(chan error,1);go func(){done<-srv.ServeTLS(ln,"","")}()
 		t.Cleanup(func(){_ = srv.Close();<-done})
 		return n,d
 	}
 	a,da:=makeNode("node-a",strings.Repeat("a",64))
 	b,dbk:=makeNode("node-b",strings.Repeat("b",64))
+	// Native Agent API traffic is pinned to the selected node and strips browser credentials.
+	for _,n:=range []registry.Node{a,b}{
+		endpoint,e:=fleet.ParseAgentEndpoint(n.Endpoint);if e!=nil{t.Fatal(e)}
+		k:=keys[n.ID]
+		client,e:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),k.cert,k.key,cp,n.ID,endpoint,m.AuthorizeAgentPeer);if e!=nil{t.Fatal(e)}
+		req:=httptest.NewRequest("GET","http://panel.invalid/api/v2/files/search?q=ok&operateNode=attacker",nil)
+		req.Header.Set("Cookie","session=secret");req.Header.Set("Authorization","Bearer secret");req.Header.Set("X-CSRF-Token","secret");req.Header.Set("X-Panel-User","admin")
+		w:=httptest.NewRecorder()
+		if e=fleet.ProxyPanelRequest(w,req,client,endpoint);e!=nil{t.Fatalf("native proxy %s: %v",n.Name,e)}
+		client.CloseIdleConnections()
+		var got struct{Node string `json:"node"`}
+		if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&got)!=nil||got.Node!=n.Name||w.Header().Get("X-Op-Resolved")==""{t.Fatalf("native proxy node %s: status=%d body=%s",n.Name,w.Code,w.Body.String())}
+	}
 	router:=gin.New()
 	API{Store:m,Authorize:func(*gin.Context)(string,error){return "admin",nil},LoadCA:func()(string,*fleet.CertificateAuthority,error){return cp,ca,nil},LoadClient:func(_,node string,_ []byte)([]byte,[]byte,error){k:=keys[node];return k.cert,k.key,nil}}.Register(router.Group("/fleet"))
 	call:=func(method,path,body string,want int)[]byte{

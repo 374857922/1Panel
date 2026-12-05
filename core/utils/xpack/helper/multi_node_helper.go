@@ -1,7 +1,6 @@
 package helper
 
 import (
-	"context"
 	"crypto/tls"
 	"net"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"github.com/1Panel-dev/1Panel/core/init/session/psession"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
-	"time"
 
 	"github.com/1Panel-dev/1Panel/core/global"
 	"github.com/1Panel-dev/1Panel/core/init/proxy"

@@ -122,3 +122,5 @@ Initial API prefixes: files, containers, hosts, websites, databases, cronjobs, t
 The existing Core node selector can now enumerate Fleet nodes through `POST /api/v2/core/nodes/list`. A node becomes selectable only after an approved certificate, a successful recent health probe and the `panel-proxy` capability. The remote 1Panel version is read from its Agent settings API before switching; mismatched versions are rejected.
 
 Large uploads/downloads are streamed, with a 4 GiB request-body ceiling and no automatic retries. WebSockets, terminal sessions, remote Core database/settings APIs, enterprise-only operations and arbitrary shell execution are not bridged. Review this allowlist whenever upstream Agent routes change.
+
+The Core-side streaming transport allows up to ten minutes for a response header after request upload, while the Agent listener uses bounded 30-minute read/write windows for large file transfers and long-running native API actions. Browser request cancellation still propagates through the request context.

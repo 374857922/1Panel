@@ -183,5 +183,6 @@ func NewCoreStreamingHTTPClient(roots,cert,key []byte,controlPlaneID,nodeID stri
 	client,err:=NewCoreHTTPClient(roots,cert,key,controlPlaneID,nodeID,endpoint,check)
 	if err!=nil{return nil,err}
 	client.Timeout=0
+	if bound,ok:=client.Transport.(*boundTransport);ok{bound.base.ResponseHeaderTimeout=10*time.Minute}
 	return client,nil
 }
