@@ -50,7 +50,7 @@ func (ca *CertificateAuthority) IssueAgentCertificate(csrPEM []byte, controlPlan
 	if !isAllowedPrivateAddress(address) || now.IsZero() || validity < minimumNodeCertValidity || validity > maximumNodeCertValidity {
 		return nil, ErrInvalidCertificate
 	}
-	if ca == nil || ca.certificate == nil || ca.privateKey == nil {
+	if ca == nil || ca.certificate == nil || ca.privateKey == nil || ca.certificate.Subject.CommonName != "1Panel Fleet CA "+controlPlaneID {
 		return nil, ErrInvalidCA
 	}
 
@@ -102,7 +102,7 @@ func (ca *CertificateAuthority) IssueControlPlaneClientCertificate(controlPlaneI
 	if now.IsZero() || validity < minimumNodeCertValidity || validity > maximumNodeCertValidity {
 		return nil, nil, ErrInvalidCertificate
 	}
-	if ca == nil || ca.certificate == nil || ca.privateKey == nil {
+	if ca == nil || ca.certificate == nil || ca.privateKey == nil || ca.certificate.Subject.CommonName != "1Panel Fleet CA "+controlPlaneID {
 		return nil, nil, ErrInvalidCA
 	}
 

@@ -112,6 +112,10 @@ func decodeSinglePEM(data []byte, expectedType string) (*pem.Block, error) {
 }
 
 func verifyCertificateChain(leaf *x509.Certificate, roots *x509.CertPool, usage x509.ExtKeyUsage, dnsName string, now time.Time) error {
+	if leaf.IsCA || leaf.KeyUsage != x509.KeyUsageDigitalSignature ||
+		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != usage || len(leaf.UnknownExtKeyUsage) != 0 {
+		return ErrInvalidCertificate
+	}
 	_, err := leaf.Verify(x509.VerifyOptions{
 		Roots:       roots,
 		CurrentTime: now,
