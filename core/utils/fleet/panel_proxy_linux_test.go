@@ -27,6 +27,8 @@ func TestPanelAgentPathAllowlist(t *testing.T){
 		{"POST","/api/v2/openresty/unknown",false},{"DELETE","/api/v2/openresty/status",false},
 		{"POST","/api/v2/runtimes/search",true},{"GET","/api/v2/runtimes/7",true},{"GET","/api/v2/runtimes/php/7/extensions",true},{"GET","/api/v2/runtimes/php/fpm/status/7",true},{"GET","/api/v2/runtimes/installed/delete/check/7",true},{"POST","/api/v2/runtimes/php/extensions/push",false},{"POST","/api/v2/runtimes/unknown",false},{"GET","/api/v2/runtimes/0",false},
 		{"POST","/api/v2/process/snapshot",true},{"POST","/api/v2/process/stop",true},{"POST","/api/v2/process/listening",true},{"GET","/api/v2/process/123",true},{"GET","/api/v2/process/ws",false},{"GET","/api/v2/process/123/extra",false},
+		{"GET","/api/v2/hosts/network",true},{"POST","/api/v2/hosts/network/address",false},{"POST","/api/v2/hosts/network/routes/del",false},{"POST","/api/v2/hosts/network/routes/check",true},{"POST","/api/v2/hosts/network/guarded/address",true},{"POST","/api/v2/hosts/network/guarded/confirm",true},
+		{"POST","/api/v2/hosts/firewall/rules/search",true},{"POST","/api/v2/hosts/firewall/rules",false},{"POST","/api/v2/hosts/firewall/operate",false},{"POST","/api/v2/hosts/firewall/settings/whitelist/delete",false},{"GET","/api/v2/hosts/firewall/settings",true},{"POST","/api/v2/hosts/firewall/future",false},
 		{"CONNECT","/api/v2/files/search",false},{"GET","/api/v2/files//search",false},
 	}{
 		u,err:=url.Parse(tc.path);if err!=nil{t.Fatal(err)}

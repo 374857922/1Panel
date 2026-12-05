@@ -99,6 +99,9 @@ func (s *HostRouter) InitRouter(Router *gin.RouterGroup) {
 		hostRouter.POST("/disks/unmount", baseApi.UnmountDisk)
 
 		hostRouter.GET("/network", baseApi.GetHostNetworkOverview)
+		hostRouter.POST("/network/guarded/address",baseApi.GuardedHostNetworkAddress)
+		hostRouter.POST("/network/guarded/routes",baseApi.GuardedHostNetworkRoute)
+		hostRouter.POST("/network/guarded/confirm",baseApi.ConfirmHostNetworkGuard)
 		hostRouter.POST("/network/address", baseApi.AddHostNetworkAddress)
 		hostRouter.POST("/network/address/del", baseApi.DeleteHostNetworkAddress)
 		hostRouter.POST("/network/routes", baseApi.AddHostNetworkRoute)

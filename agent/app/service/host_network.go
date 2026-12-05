@@ -20,8 +20,18 @@ type HostNetworkService struct{}
 var hostNetworkMu sync.Mutex
 
 func (s *HostNetworkService) UpdateAddress(change dto.HostNetworkAddressChange, remove bool) error {
+	return s.updateAddress(change,remove,"")
+}
+
+func (s *HostNetworkService) UpdateAddressGuarded(change dto.HostNetworkAddressChange,remove bool,token string)error{
+	if !validNetworkGuardToken(token){return errors.New("invalid network guard token")}
+	return s.updateAddress(change,remove,token)
+}
+
+func (s *HostNetworkService) updateAddress(change dto.HostNetworkAddressChange, remove bool,token string) error {
 	hostNetworkMu.Lock()
 	defer hostNetworkMu.Unlock()
+	if networkGuard.pending!=nil{return errors.New("a network change is awaiting confirmation or rollback")}
 	if _, err := hostNetworkPersistenceSupport(); err != nil {
 		return err
 	}
@@ -47,6 +57,7 @@ func (s *HostNetworkService) UpdateAddress(change dto.HostNetworkAddressChange, 
 			return err
 		}
 		if previous.Address == req.Address {
+			if token!=""{networkGuard.arm(token,func()error{return nil})}
 			return nil
 		}
 	}
@@ -107,13 +118,25 @@ func (s *HostNetworkService) UpdateAddress(change dto.HostNetworkAddressChange, 
 			}
 		}
 	}
-	err = applySystemNetworkChange(plan, delta)
+	err = applySystemNetworkChange(plan, delta,func(undo func()error){
+		if token!=""{networkGuard.arm(token,undo)}
+	})
 	return hostNetworkSystemError(err)
 }
 
 func (s *HostNetworkService) UpdateRoute(change dto.HostNetworkRouteChange, remove bool) error {
+	return s.updateRoute(change,remove,"")
+}
+
+func (s *HostNetworkService) UpdateRouteGuarded(change dto.HostNetworkRouteChange,remove bool,token string)error{
+	if !validNetworkGuardToken(token){return errors.New("invalid network guard token")}
+	return s.updateRoute(change,remove,token)
+}
+
+func (s *HostNetworkService) updateRoute(change dto.HostNetworkRouteChange, remove bool,token string) error {
 	hostNetworkMu.Lock()
 	defer hostNetworkMu.Unlock()
+	if networkGuard.pending!=nil{return errors.New("a network change is awaiting confirmation or rollback")}
 	if _, err := hostNetworkPersistenceSupport(); err != nil {
 		return err
 	}
@@ -159,7 +182,9 @@ func (s *HostNetworkService) UpdateRoute(change dto.HostNetworkRouteChange, remo
 	if err != nil {
 		return hostNetworkSystemError(err)
 	}
-	err = applySystemNetworkChange(plan, delta)
+	err = applySystemNetworkChange(plan, delta,func(undo func()error){
+		if token!=""{networkGuard.arm(token,undo)}
+	})
 	return hostNetworkSystemError(err)
 }
 

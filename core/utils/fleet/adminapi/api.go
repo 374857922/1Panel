@@ -63,6 +63,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/nodes/:id/operations",a.operations)
 	g.POST("/nodes/:id/operations/:operation/reconcile",a.reconcileNativeTask)
 	g.GET("/nodes/:id/metrics",a.metrics)
+	g.POST("/nodes/:id/network/change",a.guardedNetworkChange)
 	g.GET("/inventory/containers",a.containerInventory)
 	g.GET("/inventory/apps",a.appInventory)
 	g.GET("/inventory/resources",a.resourceInventory)
@@ -92,6 +93,7 @@ func (a API) guard(c *gin.Context){
 	c.Set("fleet.actor",actor)
 	budget:=10*time.Second
 	if strings.HasSuffix(c.FullPath(),"/inventory/apps"){budget=45*time.Second}
+	if strings.HasSuffix(c.FullPath(),"/network/change"){budget=3*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/docker/action")||strings.HasSuffix(c.FullPath(),"/batch/docker/action"){budget=90*time.Second}
 	if strings.HasSuffix(c.FullPath(),"/batch/native")||strings.HasSuffix(c.FullPath(),"/transfer/file"){budget=30*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/batch/agent/upgrade"){budget=90*time.Minute}

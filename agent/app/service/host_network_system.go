@@ -15,7 +15,7 @@ func systemNetworkRoute(route dto.HostNetworkRoute) hostnetwork.Route {
 	return hostnetwork.Route{Destination: route.Destination, Gateway: route.Gateway, Interface: route.Interface, Metric: route.Metric, Table: route.Table, Protocol: route.Protocol, Scope: route.Scope, Family: route.Family}
 }
 
-func applySystemNetworkChange(plan *hostnetwork.PersistentNetwork, change hostnetwork.PersistentChange) (resultErr error) {
+func applySystemNetworkChange(plan *hostnetwork.PersistentNetwork, change hostnetwork.PersistentChange, onSuccess ...func(func()error)) (resultErr error) {
 	restore, err := hostnetwork.PreserveSecondaryAddresses(plan.Device, change)
 	if err != nil {
 		return err
@@ -160,6 +160,18 @@ func applySystemNetworkChange(plan *hostnetwork.PersistentNetwork, change hostne
 		}) {
 			return failed(errors.New("route was not removed"))
 		}
+	}
+	// Keep the actual native undo actions, not a second independently
+	// calculated inverse configuration. The caller holds hostNetworkMu.
+	if len(onSuccess)>0&&onSuccess[0]!=nil{
+		onSuccess[0](func()error{
+			reverse:=hostnetwork.PersistentChange{RemoveAddresses:change.AddAddresses,AddAddresses:change.RemoveAddresses}
+			restore,err:=hostnetwork.PreserveSecondaryAddresses(plan.Device,reverse)
+			if err!=nil{return err}
+			err=undo()
+			if restore!=nil{err=errors.Join(err,restore())}
+			return err
+		})
 	}
 	return nil
 }

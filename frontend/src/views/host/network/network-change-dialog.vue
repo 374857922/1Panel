@@ -32,6 +32,7 @@
                     </template>
                 </el-input>
                 <span class="input-help">{{ $t('networkManage.operationRisk') }}</span>
+                <el-alert v-if="!isXpackOrEE && currentNode !== 'local'" type="warning" :closable="false" title="远程变更将等待新连接确认；未收到确认时 Agent 尝试在 90 秒后回滚。Agent 重启或外部配置变更可能导致回滚失败，请保留控制台通道。" />
             </div>
         </div>
         <template #footer>
@@ -55,6 +56,8 @@
 <script setup lang="ts">
 import AutoFillButton from '@/components/auto-fill-button/index.vue';
 import { ref, useId, watch } from 'vue';
+import { useGlobalStore } from '@/composables/useGlobalStore';
+const { currentNode, isXpackOrEE } = useGlobalStore();
 
 const props = withDefaults(
     defineProps<{

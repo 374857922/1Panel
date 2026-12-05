@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
+	"path"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/global"
@@ -32,6 +34,13 @@ func (m *multiNodeHelper) proxyFleetNode(c *gin.Context, nodeName string) {
 	}
 	if global.DB == nil {
 		deny(http.StatusServiceUnavailable, "Fleet registry unavailable")
+		return
+	}
+	// These endpoints are reserved for the typed Core guard workflow;
+	// a browser must not be able to apply or confirm a lease directly.
+	clean:=path.Clean(c.Request.URL.Path)
+	if clean=="/api/v2/hosts/network/guarded"||strings.HasPrefix(clean,"/api/v2/hosts/network/guarded/"){
+		deny(http.StatusForbidden,"use the Fleet guarded network workflow")
 		return
 	}
 	entry, err := fleetProxyClients.client(c.Request.Context(), global.DB, nodeName)

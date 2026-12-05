@@ -40,6 +40,25 @@ func PanelAgentPathAllowed(method string,u *url.URL)bool{
 	// The native dashboard and OpenResty pages use separate Agent route
 	// groups. Allow their registered HTTP endpoints explicitly, not all
 	// future routes (in particular, do not expose system restart here).
+	if strings.HasPrefix(clean,"/api/v2/hosts/network/")||clean=="/api/v2/hosts/network"{
+		if method==http.MethodGet||method==http.MethodHead{return clean=="/api/v2/hosts/network"}
+		if method!=http.MethodPost{return false}
+		switch clean{
+		case "/api/v2/hosts/network/routes/check","/api/v2/hosts/network/routes/check/batch","/api/v2/hosts/network/guarded/address","/api/v2/hosts/network/guarded/routes","/api/v2/hosts/network/guarded/confirm":return true
+		default:return false
+		}
+	}
+	// Firewall lifecycle/rule/forwarding changes can sever management
+	// access. Until provider-specific rollback exists, allow only inventory.
+	if clean=="/api/v2/hosts/firewall"||strings.HasPrefix(clean,"/api/v2/hosts/firewall/"){
+		switch method{
+		case http.MethodGet,http.MethodHead:
+			switch clean{case "/api/v2/hosts/firewall/settings","/api/v2/hosts/firewall/rules/backups","/api/v2/hosts/firewall/docker/ports","/api/v2/hosts/firewall/docker/endpoints":return true}
+		case http.MethodPost:
+			switch clean{case "/api/v2/hosts/firewall/base","/api/v2/hosts/firewall/forward/base","/api/v2/hosts/firewall/forward/search","/api/v2/hosts/firewall/rules/search","/api/v2/hosts/firewall/rules/native/detail":return true}
+		}
+		return false
+	}
 	if nativeDashboardRoute(method,clean)||nativeOpenRestyRoute(method,clean)||nativeRuntimeRoute(method,clean)||nativeProcessRoute(method,clean){return true}
 	for _,prefix:=range panelAgentPrefixes{if clean==prefix||strings.HasPrefix(clean,prefix+"/"){return true}}
 	return false

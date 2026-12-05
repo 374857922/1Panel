@@ -125,3 +125,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Optional persistent file-copy queue (Fleet monitor enabled), atomic paired operation/audit records, bounded single worker lane, queued cancellation, queue expiry and unknown outcome on interrupted dispatch. No automatic replay of ambiguous writes; Agent-side durable chunk resume remains pending.
 
 - [x] Explicit non-overwriting background copy recovery with stable upload ID, persisted original source SHA-256, byte-for-byte staging prefix validation, re-upload of missing/mismatched chunks, and destination readback reconciliation. Native chunk acknowledgements fsync staging data. Real Agent/Core restart tests and persistent Agent staging metadata/cleanup remain pending; overwrite and empty-file jobs cannot be resumed.
+
+- [x] Agent-local 90-second network rollback lease using native undo actions; only Core typed network changes may apply/confirm through Fleet. New TCP/mTLS connection required to commit. Direct unsafe network and firewall writes denied; firewall provider rollback and reboot-durable network watchdog remain pending. Local native UI unaffected.
