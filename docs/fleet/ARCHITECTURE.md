@@ -1,159 +1,91 @@
-# 1Panel Fleet architecture
+# Fleet architecture
 
-## 1. Current upstream baseline
+## Scope
 
-The fork is based on upstream `dev-v2` commit `34fab0a0ab461c385bd2fac3b46a08e7bd13b07b`.
+Fleet is a community-build, Linux-only control plane for multiple 1Panel installations. It keeps the existing 1Panel Core and local Agent model. Core is the administrator-facing control plane; each target host runs a small Fleet Agent beside its existing 1Panel Agent.
 
-Relevant existing building blocks:
+Fleet does not replace the target's 1Panel Core or expose a generic remote shell. The first native management slice reuses the existing Agent HTTP API over a dedicated authenticated channel.
 
-- Core and Agent are separate Go modules (`core/go.mod` and `agent/go.mod`).
-- Core forwards local Agent API requests through the Unix socket at `/etc/1panel/agent.sock`.
-- Core's router middleware already reads `CurrentNode` / `operateNode` and calls `xpack.MultiNodeProvider.Proxy` for Agent-bound routes.
-- The frontend already has a node selector and `CurrentNode` request-header handling, but the selector is gated by `isXpackOrEE`.
-- Community `MultiNodeProvider` implementations are placeholders: remote proxying and node metadata loading are not implemented.
-- Agent's community XPack certificate validator currently returns `true`, and its generic request transport disables TLS verification. These are not acceptable for Fleet transport.
+## Components
 
-The existing `cluster_*` Agent services implement database replication-cluster operations. They are not the multi-server Fleet registry or control plane and must remain conceptually separate.
+### Core
 
-## 2. Target architecture
+- **Registry**: GORM-backed records for nodes, invitations, issued certificates, health snapshots and operation audit records.
+- **CA**: a dedicated root CA stored in a protected directory. Each node has a unique Agent certificate and a unique Core client certificate.
+- **Admin API**: invitation issuance, CSR consumption, approval, certificate issue, pairing export, probe, disable, enable, revoke, metadata and audit endpoints.
+- **Core router integration**: community `commonGroups()` includes `FleetRouter`; `POST /api/v2/core/nodes/list` supplies the existing node selector.
+- **Native API provider**: the community `MultiNodeProvider.Proxy` implementation resolves the selected canonical node name, authorizes the interactive super-admin session, validates the registry state and uses the node-pinned mTLS transport.
 
-```mermaid
-flowchart TB
-    UI[Vue 3 Web UI] --> CORE[Core API / Control Plane]
-    CORE --> AUTH[Session auth + RBAC + audit]
-    CORE --> REG[(Fleet node registry)]
-    CORE --> CA[Private CA / certificate lifecycle]
-    CORE --> LOCAL[Local Agent via Unix socket]
-    CORE --> PROXY[Fleet mTLS proxy]
-    PROXY --> A1[Remote Agent A]
-    PROXY --> A2[Remote Agent B]
-    PROXY --> A3[Remote Agent N]
-    A1 --> OS1[Linux / Docker / files / firewall]
-    A2 --> OS2[Linux / Docker / files / firewall]
-    A3 --> OS3[Linux / Docker / files / firewall]
-```
+### Fleet Agent
 
-### Core control plane
+- Linux standalone binary with an explicitly configured private IP/port listener.
+- TLS 1.3 mutual authentication, pinned Core identity and node-specific identity.
+- Health endpoint and resource snapshot.
+- Optional `-panel-proxy`: bridges a fixed allowlist of existing Agent API routes to `/etc/1panel/agent.sock`.
+- Optional `-docker`: enables a typed Docker Engine list/start/stop/restart API using only `/var/run/docker.sock`.
 
-Responsibilities:
+The local 1Panel Agent must already be installed and running before the Fleet Agent is started with `-panel-proxy`.
 
-- User authentication, RBAC, node-level authorization, API routing, audit, and task orchestration.
-- Fleet node registry and lifecycle.
-- Invitation issuance and atomic one-time consumption.
-- Private CA, certificate signing, renewal, and revocation.
-- Outbound mTLS requests to registered Agent endpoints.
-- Health checks, bounded fan-out, task state, and UI aggregation.
+## Enrollment sequence
 
-Core remains the only public Web entry point. Agent management listeners should bind only to a configured private/overlay interface and must not be exposed publicly by default.
+1. Target runs `fleet-agent init` (or the bootstrap script). The private key is generated and remains on the target. The CLI emits a CSR and CSR fingerprint.
+2. Core issues a short-lived one-time invitation for a unique node name and an explicit private endpoint.
+3. Target CSR is submitted with the invitation token.
+4. Administrator compares the CSR fingerprint through an independent trusted channel and approves the node.
+5. Core issues a node-specific Agent certificate and a node-specific Core client certificate.
+6. Core exports a pairing JSON containing the CA certificate, CA SHA-256 fingerprint, endpoint and public certificates. It contains no private key.
+7. Target imports the pairing with the independently copied CA fingerprint. The CLI verifies the CA, node identity, endpoint and Agent private-key match.
+8. Target starts the hardened systemd service.
 
-### Agent data plane
+## Native API request path
 
-Responsibilities:
+1. The existing 1Panel frontend sends its normal request with the `CurrentNode` header.
+2. Core's proxy middleware classifies the request as Agent-bound. Core-only routes remain local.
+3. The community Fleet provider requires an interactive super-admin session; API-key and MCP authentication are denied for remote Fleet access.
+4. Core resolves the canonical node name in the registry and requires the node to be approved and enabled.
+5. Core loads the CA and node-specific client credential, validates the stored Agent certificate and creates a node-pinned mTLS client.
+6. The shared allowlist validates the method, path, query and absence of WebSocket upgrades.
+7. Core streams the request to the exact approved endpoint. The Agent verifies the Core certificate and node binding.
+8. Agent applies the same path allowlist and forwards the request over the fixed local Agent Unix socket.
+9. The response is streamed back. Only selected response headers, including the operation-resolution header, are copied.
 
-- Continue to expose existing 1Panel Agent APIs for host operations.
-- Add a separate Fleet mTLS listener for authenticated remote control-plane requests.
-- Keep node private keys on the managed host.
-- Report health and capabilities.
-- Enforce that the requesting certificate belongs to the paired control plane.
-- Keep local Unix-socket access for the local Core installation.
+The Core removes the `operateNode` routing query parameter before forwarding. Browser cookies, Authorization/API tokens and CSRF tokens are not forwarded. Core-generated `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` metadata is forwarded; client-supplied values are overwritten.
 
-The first MVP targets Linux Agents. Windows/macOS service packaging and OS-specific operations are later milestones.
+## Native API allowlist
 
-## 3. Network model
+Initial route prefixes:
 
-First release uses a private routed network such as ZeroTier. Core initiates HTTPS requests to Agent private/overlay IPs. Agent management ports are not opened to the public Internet.
+- `/api/v2/files`
+- `/api/v2/containers`
+- `/api/v2/hosts`
+- `/api/v2/websites`
+- `/api/v2/databases`
+- `/api/v2/cronjobs`
+- `/api/v2/toolbox`
+- `/api/v2/apps`
+- `/api/v2/settings`
+- `/api/v2/backup` and `/api/v2/backups`
+- `/api/v2/commands`
+- `/api/v2/groups`
+- `/api/v2/script`
+- `/api/v2/logs`
 
-Endpoint policy for the first implementation:
+Core, authentication, internal, MCP and xpack routes are excluded. Host/container terminal and exec/console routes, and all WebSocket upgrades, are excluded. The allowlist is intentionally maintained in code and tested; it is not a user-configurable proxy destination.
 
-- HTTPS only.
-- Explicit TCP port required.
-- Literal private or approved shared-overlay IP only; no DNS hostnames.
-- Reject loopback, unspecified, multicast, and link-local addresses.
-- Reject credentials, non-root paths, query strings, and fragments.
-- No automatic redirects.
-- No arbitrary endpoint supplied in a browser request.
+## Node selector
 
-A reverse outbound tunnel for NAT-only nodes may be added later; it is not required for the first two-node milestone.
+The Core endpoint `POST /api/v2/core/nodes/list` returns a local pseudo-node plus approved Fleet nodes. A remote node is marked selectable only if its last accepted health snapshot reports online connectivity and the `panel-proxy` capability. The existing selector fetches the remote Agent settings before switching and checks the remote 1Panel version against Core. If the selected node disappears, loses capability or becomes unhealthy at refresh, the selector returns to local.
 
-## 4. Node identity and trust
+The Fleet management page remains separate from the native node selector. It handles enrollment, approval, certificate issue, pairing export, probes, optional Docker lifecycle and operation history.
 
-Every installation has a control-plane ID. Every remote Agent receives a stable UUID node ID. Display name and endpoint are mutable metadata and must never be used as the cryptographic identity.
+## Docker operation lifecycle
 
-Certificate identity uses URI SANs:
+The optional direct Docker API accepts only a full 64-character container ID and one of `start`, `stop`, or `restart`. Core writes an operation intent before dispatch. Confirmed responses are recorded as `confirmed`; transport or persistence uncertainty is recorded as `unknown`. No operation is automatically retried. This direct API is narrower than the native container-management UI.
 
-- Per-node control plane client certificate: `spiffe://<control-plane-id>/control-plane/<control-plane-id>/node/<node-id>`. Each node gets a distinct Core client keypair retained only by Core.
-- Agent server certificate: `spiffe://<control-plane-id>/node/<node-id>` plus the registered IP SAN.
+## Important boundaries
 
-Core verifies the Agent certificate chain, serverAuth EKU, URI SAN node ID, IP SAN, expiry, and revocation. Agent verifies the Core certificate chain, clientAuth EKU, and control-plane URI SAN. Certificate serials are tracked for revocation.
-
-Bootstrap flow:
-
-1. An administrator creates an invitation. Core generates a 256-bit random token, stores only its hash, sets a short expiry, and limits it to one successful use.
-2. The Agent generates its private key locally and creates a CSR.
-3. The Agent connects to the Core's normal HTTPS endpoint, validating the server certificate or a pinned CA/fingerprint for private installations.
-4. The Agent submits the invitation token, CSR, and non-secret node metadata.
-5. Core validates token hash, expiry, one-time status, rate limits, and CSR constraints, then creates a pending node.
-6. An administrator approves the pending node.
-7. Core signs a node-specific certificate. Agent stores its private key and certificate with restrictive file permissions.
-8. Agent starts its private-interface mTLS listener. Core validates the node identity before allowing API proxying.
-
-Invitation consumption must be atomic. A token must not be reusable if two enrollment requests race. Expired and consumed tokens must be rejected even if their hashes match.
-
-## 5. Persistence model
-
-Proposed Core tables (names are subject to upstream naming conventions):
-
-### `fleet_nodes`
-
-- `id`: stable UUID (primary business identity).
-- `name`: display name, unique within a control plane.
-- `endpoint`: validated HTTPS origin; no credentials or path.
-- `status`: pending, healthy, stale, offline, disabled, revoked.
-- `group_id`, `labels`: organization metadata.
-- `agent_version`, `panel_version`, `os`, `arch`, `cpu_cores`, `memory_bytes`.
-- `last_seen_at`, `last_error`, `created_by`, `approved_by`, timestamps.
-
-### `fleet_enrollment_tokens`
-
-- token hash only; never persist or log the plaintext token.
-- expiry, consumed timestamp, creator, optional requested node name, status.
-- optional attempt counters and source-IP metadata for rate limiting.
-
-### `fleet_certificates`
-
-- node ID, certificate serial, not-before, not-after, revoked timestamp, reason.
-- certificate PEM may be stored as public material; private keys must not be stored in this table.
-
-CA private key is file-backed and permission-restricted, outside normal API responses. Backup and recovery must protect it separately.
-
-## 6. Request routing
-
-The browser supplies a stable node ID, never an upstream URL. Core performs these steps:
-
-1. Authenticate the user and apply existing CSRF, session, and RBAC middleware.
-2. Resolve the requested node ID from the Fleet registry.
-3. Check the user's permission to operate on that node and the requested operation.
-4. Reject pending, disabled, revoked, stale (for operations requiring availability), or untrusted nodes as appropriate.
-5. Build the upstream URL only from the validated registry record.
-6. Establish mTLS with a node-specific client transport and verify the remote Agent identity.
-7. Forward only required headers; strip browser-supplied internal identity, forwarding, and proxy headers.
-8. Stream the response and write an audit event with operator, node, API operation, result, and request correlation ID.
-
-The existing local Agent Unix-socket path remains unchanged. Fleet remote routing is added as a separate path; do not make the community XPack placeholder provider responsible for Fleet security.
-
-## 7. API contract (planned)
-
-All management endpoints live under `/api/v2/core/fleet` and use the existing Core session/CSRF/RBAC boundary.
-
-- `POST /enrollments`: issue a one-time invitation (administrator only).
-- `POST /enrollments/consume` Agent bootstrap endpoint; token and CSR only, strict rate limit.
-- `GET /nodes`: list nodes visible to the current user.
-- `GET /nodes/{nodeID}`: node detail and health metadata.
-- `POST /nodes/{nodeID}/approve`: approve a pending node.
-- `PATCH /nodes/{nodeID}`: update name, group, labels, or endpoint under validation.
-- `POST /nodes/{nodeID}/disable`: disable operations without losing audit history.
-- `POST /nodes/{nodeID}/certificates/revoke`: revoke node credentials.
-- `DELETE /nodes/{nodeID}`: remove a node only after safe revocation and confirmation.
-- `GET /nodes/{nodeID}/health`: return last heartbeat and current probe status.
-
-The existing Agent API routes remain the operation API. Core resolves the selected node and proxies only routes already classified as Agent operations. Internal Fleet bootstrap/heartbeat/certificate routes are not eligible for generic proxying.
+- Core-only settings, users, authentication and enterprise/xpack APIs remain local or unsupported.
+- Terminal/WebSocket is not bridged.
+- Disabling or revoking a node blocks new Core-originated requests. A request already accepted by the Agent may complete.
+- No automatic CRL, push revocation, certificate rotation or coordinated multi-node deployment exists yet.
+- The current CI two-node test uses two listeners on one runner. Separate physical hosts and real network paths still require manual validation.

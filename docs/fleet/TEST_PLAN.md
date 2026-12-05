@@ -1,60 +1,67 @@
-# 1Panel Fleet test plan
+# Fleet test plan
 
-## Test levels
+## CI gates
 
-### Unit tests
+The `Fleet foundation` workflow currently performs:
 
-- Endpoint parser: valid RFC1918, IPv6 ULA, and approved overlay ranges; reject public, loopback, link-local, multicast, unspecified, hostname, invalid port, URL credentials, path, query, fragment, and zone identifiers.
-- Enrollment token: generation entropy/length, canonical encoding, hash consistency, malformed values, mismatch rejection, constant-time comparison path.
-- CSR validation: signature, key type/size, SAN allowlist, malformed PEM, oversized input.
-- Certificate verification: CA chain, EKU, URI SAN, IP SAN, expiry, not-yet-valid, revocation, wrong control-plane ID, wrong node ID.
-- Node state transitions: pending → approved → healthy/stale/offline; disable/revoke/remove transitions.
-- Authorization: user permissions per node and operation type.
+1. `go test -race -count=1 ./utils/fleet/...`
+2. `go vet ./utils/fleet/...`
+3. Build/test the Fleet CA and Agent commands.
+4. `sh -n` each target bootstrap/install helper.
+5. Start a disposable BusyBox container and exercise real Docker list/stop/start/restart operations.
+6. Compile/test Core router registration, Fleet admin session boundary and migrations.
+7. Build the real frontend, generate Vite auto-import declarations, then run the full TypeScript check.
 
-### Integration tests
+The workflow uses temporary embed fixtures only to compile Core packages in CI; they are not included in production artifacts.
 
-- Invitation create → consume → pending node → approve → certificate issuance.
-- Concurrent token consumption: exactly one request succeeds.
-- Core-to-Agent mTLS health probe and read-only Agent API request.
-- Local Agent Unix-socket route remains unchanged.
-- Remote Agent route selects only the registry endpoint for the requested node ID.
-- Revocation blocks the next connection and active connection policy is documented/tested.
-- Agent/Core restart and certificate renewal.
-- Streaming file upload/download and WebSocket terminal session after those features are enabled.
+## Automated coverage
 
-### Security tests
+| Area | Test | Required assertion |
+|---|---|---|
+| Endpoint parser | URL/IP validation | Reject public, malformed, ambiguous and non-canonical endpoints |
+| CA and identity | Certificate tests | Reject wrong CA, wrong node ID, wrong endpoint, expired cert and wrong pin |
+| Enrollment | Registry lifecycle | Invitation is single-use/expiring; pending node cannot operate; approval requires exact fingerprint |
+| Node lookup | Canonical name lookup | Only approved exact names resolve; invalid names are rejected |
+| Lifecycle | Registry tests | Disabled/revoked node cannot start new operations |
+| Agent auth | mTLS handler tests | Unpaired Core, wrong node and wrong certificate are denied |
+| Native path allowlist | URL/method tests | Deny Core/auth/internal/MCP/xpack, path traversal, terminal/exec and WebSocket upgrades |
+| Local Agent bridge | Unix socket test | Uses fixed socket, preserves allowed body/headers, strips credentials and routing query |
+| Native remote bridge | Two-node integration | Node A request reaches only A; Node B reaches only B; browser credentials do not cross; forwarding metadata is Core-generated |
+| Docker direct API | Fake Docker Engine | Only full container IDs and start/stop/restart are accepted |
+| Docker live API | Disposable container | Real list/stop/start/restart state transitions succeed |
+| Operation audit | Registry tests | Intent precedes side effect; confirmed/unknown states are durable; no double finalization |
+| Router registration | Core router test | Community Fleet router is included in common Core routes |
+| Frontend | Production build + TypeScript | Node selector, Fleet page and API types compile |
 
-- SSRF and endpoint validation bypass attempts.
-- Browser-supplied `CurrentNode`, `operateNode`, `Proxy-Id`, `X-Panel-User`, `Host`, and `X-Forwarded-*` spoofing.
-- Redirect to loopback, public IP, metadata IP, or another registered node.
-- Enrollment replay, expiry, brute force, race, and token leakage in logs.
-- Certificate substitution, wrong SAN, wrong EKU, expired/revoked cert, untrusted CA.
-- CSRF, RBAC bypass, node-ID enumeration, IDOR, and WebSocket origin/session replay.
-- Path traversal and oversized request/response bodies for file APIs.
+## Manual target-host validation
 
-### Reliability and performance
+Before production use, test at least two physically separate hosts and a Core host:
 
-- Two-node functional baseline.
-- 10/50/100 node registry and heartbeat tests.
-- Bounded concurrent fan-out and per-node backpressure.
-- Agent unavailable, slow, packet loss, latency, route change, Core restart, and Agent restart.
-- Ensure one failed node does not block unrelated nodes.
-- Verify retry policy never duplicates non-idempotent operations.
+- [ ] Core and targets are on a private/overlay network; no public Agent listener.
+- [ ] Target bootstrap creates a private key locally and CSR fingerprint matches the UI.
+- [ ] Wrong invitation, expired invitation, replayed token and mismatched CSR are rejected.
+- [ ] Pairing import rejects a wrong CA fingerprint and a certificate that does not match the local private key.
+- [ ] Target service starts only after the local 1Panel Agent socket exists.
+- [ ] Health reports correct hostname, CPU architecture, CPU/memory/root-disk and capabilities.
+- [ ] Core can probe each node; the node selector shows only approved, healthy, panel-proxy-capable nodes.
+- [ ] Remote 1Panel version mismatch prevents switching.
+- [ ] Switch between local and each remote node; verify file, container, firewall, process, SSH, website, database, app and backup pages operate on the selected host.
+- [ ] Confirm Core-only settings/user/auth pages remain local.
+- [ ] Upload/download small and large files; test cancellation, 4 GiB limit, slow links and interrupted transfers.
+- [ ] Disable/revoke a node and verify new requests are denied. Document behavior of an already-running request.
+- [ ] Restart Core, Fleet Agent and local 1Panel Agent independently; verify reconnect and recovery.
+- [ ] Verify firewall allows only the Core source address and the configured private port.
+- [ ] If enabling direct Docker API, confirm the service can access the Docker socket and only the intended node's containers are affected.
+- [ ] Test disk-full, DB unavailable, expired cert, CA restore and clock skew.
+- [ ] Inspect Core and Agent logs for secrets; confirm pairing tokens and private keys are never logged.
 
-## Initial automated checks
+## Release acceptance
 
-- `cd core && go test ./...`
-- `cd agent && go test ./...`
-- `cd frontend && npm run type-check`
-- `cd frontend && npm run build:test`
-- `gofmt` and static analysis for changed Go files.
+A green CI run is necessary but not sufficient. Production acceptance also requires:
 
-The repository currently declares Go `1.27.3` in both Go modules. CI and local development must use a compatible Go toolchain; older Go installations are not a valid full-project build environment.
-
-## First implementation slice test result
-
-The standalone Fleet utility tests for endpoint validation, enrollment-token handling, CA creation/loading, Agent CSR generation, node certificate issuance, and certificate identity verification were run with Go 1.23.2 using only the standard library. `go test -race -count=1 ./...` and `go vet ./...` passed in the isolated utility module. This is not a full Core/Agent build or an end-to-end mTLS integration test of the whole 1Panel repository.
-
-## Persistent registry tests
-
-The focused Fleet CI now includes the registry subpackage and runs race-enabled tests and vet. New tests cover idempotent schema creation, token digest storage and redaction, canonical endpoints, CSR validation, expiry boundary, revoked invitations, replay, sixteen concurrent consume attempts, rollback after duplicate endpoint, fingerprint mismatch, terminal node revocation, and bounded cursor listing. These tests use a real temporary SQLite database with one pooled connection. Multi-connection contention and full application migration/bootstrap still require separate integration tests. Check the Actions run for actual results.
+- separate-host integration evidence;
+- a documented CA backup/restore and certificate rotation procedure;
+- a revocation strategy for compromised Core credentials;
+- firewall and systemd review on the target distribution;
+- large file transfer and failure-injection results;
+- security review of every newly added Agent API route.

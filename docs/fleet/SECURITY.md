@@ -1,64 +1,77 @@
-# 1Panel Fleet security model and threat assessment
+# Fleet security model
 
-## Security objectives
+## Security objective
 
-1. Only an explicitly approved Agent may be controlled by a Core installation.
-2. A browser user cannot choose an arbitrary upstream URL or bypass node-level authorization.
-3. Credentials and private keys are never exposed in API responses, logs, or ordinary task output.
-4. A revoked node or certificate loses access promptly.
-5. Remote operations are attributable to a user, a node, and an operation.
-6. Loss of network connectivity fails closed for remote operations without affecting local Agent operations.
+Allow a trusted 1Panel super-admin to operate approved remote 1Panel Agent APIs over a private network without exposing a generic proxy, shell or public management port.
 
-## Threats and controls
+Fleet is still a privileged remote-management system. Treat the Core CA, Core host, target Agent and Docker socket as high-value assets.
 
-| Threat | Required control | Verification |
+## Trust boundaries
+
+| Asset / boundary | Main risk | Current control |
 |---|---|---|
-| SSRF via node endpoint | Accept validated private/overlay IP origins only; no browser-supplied URL; no redirects | Endpoint parser tests; route fuzzing; redirect test |
-| DNS rebinding | First MVP rejects hostnames and stores canonical IP literals | Hostname and alternate-IP tests |
-| Fake Agent / MITM | Mutual TLS, private CA, node-specific URI SAN and IP SAN validation | Wrong CA, wrong node, expired certificate tests |
-| Fake Core | Agent requires a client certificate signed by its paired CA and exact control-plane URI identity | Wrong client cert and wrong control-plane ID tests |
-| Enrollment-token theft | 256-bit random token, short expiry, one-time atomic consume, hash-only persistence | Replay, expiry, concurrent-consume tests |
-| Token brute force | Rate limit by source and invitation; generic error responses | Rate-limit integration tests |
-| Certificate replay/revocation | Expiry, serial tracking, revocation check, rotation | Revoked serial and expired cert tests |
-| Header spoofing | Strip internal headers from browser input; Core injects identity after authorization | Spoof `X-Panel-User`, `Proxy-Id`, `CurrentNode`, `X-Forwarded-*` tests |
-| Cross-node privilege escalation | Node-scoped RBAC before proxying; default deny | User A cannot access node B tests |
-| Dangerous batch execution | Typed operations, explicit permissions, confirmation, bounded concurrency | Permission and partial-failure tests |
-| WebSocket hijack | Origin validation, short-lived single-use session ticket bound to user and node | Origin, expiry, replay, cross-node tests |
-| Secret leakage | Redaction, hash-only token storage, protected key files, no secrets in audit payload | Log and API snapshot tests |
-| Agent compromise | Per-node credentials and least-privilege identity; revoke one node without rotating all nodes | Compromised-node isolation test |
-| Network partition | Fail closed, mark stale/offline, no automatic destructive retries | Chaos tests |
+| Core CA private key | Impersonating Core or issuing rogue node credentials | Dedicated protected CA directory; explicit CA initialization; no automatic regeneration |
+| Target Agent private key | Impersonating a target node | Generated on target; never exported; pairing import verifies certificate/key match |
+| Node endpoint | SSRF or redirection to an attacker host | Strict private endpoint parser; canonical registered endpoint; no caller-supplied URL |
+| Core-to-Agent channel | MITM or cross-node credential reuse | TLS 1.3 mTLS, per-node client certificates, pinned CA/server identity and node binding |
+| Browser session | Unauthorized remote root operations | Existing Core session and CSRF middleware; Fleet requires interactive super-admin session; API-key/MCP remote requests denied |
+| Agent local socket | Root-equivalent local operations | Fixed `/etc/1panel/agent.sock`; no arbitrary socket path; explicit `-panel-proxy` opt-in |
+| Docker socket | Root-equivalent container/host access | Separate `-docker` opt-in; typed direct API only; optional systemd override |
+| Request headers | Credential leakage or spoofed audit identity | Explicit request/response header allowlists; cookies, Authorization, CSRF and client forwarding headers are not forwarded |
+| File transfer | Memory exhaustion or stalled streams | Streaming body handling, 4 GiB request cap, bounded header sizes, request context cancellation |
+| Side effects | Duplicate execution after network timeout | Durable intent record; `unknown` outcome; no automatic retry |
 
-## Mandatory implementation rules
+## Authentication and authorization
 
-- Never set `InsecureSkipVerify: true` in Fleet code.
-- Never use `ssh.InsecureIgnoreHostKey()` for Fleet identity verification.
-- Never store plaintext enrollment tokens or private keys in the Core database.
-- Never accept an Agent base URL from a normal browser API request.
-- Never trust `CurrentNode`, `Proxy-Id`, `X-Panel-User`, or forwarding headers without Core-side resolution and authorization.
-- Never proxy internal enrollment, certificate, heartbeat, or control-plane endpoints through the generic Agent proxy.
-- Never follow redirects from Agent endpoints automatically.
-- Never retry non-idempotent destructive operations without reconciliation.
-- Never return a certificate private key or CA key through an API.
-- Keep Agent management listeners bound to a configured private interface; public exposure must be an explicit, separately reviewed deployment mode.
+- Each node has a unique Agent certificate and Core client certificate.
+- The Agent requires a trusted Core client certificate and verifies the pinned Core identity.
+- Core resolves the canonical node name from the registry and checks that the node remains approved/enabled before opening a remote connection.
+- The native API bridge requires an interactive Core super-admin session. API-key and MCP-authenticated remote access are denied.
+- The existing Core session and CSRF checks run before the native API provider.
+- The Fleet administrative API requires HTTPS directly at Core; forwarded-proto headers do not satisfy this check.
+- A node's display name is not used as a routing authority. Routing uses the validated canonical name and registered endpoint.
 
-## Key custody
+## Native API bridge controls
 
-- Core CA private key: local protected file, owner-only permissions, encrypted backup procedure, no logging.
-- Core client certificate: a distinct certificate/keypair per managed node, protected on Core and rotated independently; never distribute its private key to the Agent.
-- Agent private key: generated locally and never uploaded; owner-only permissions.
-- Agent certificate: public certificate plus local private key; certificate serial tracked by Core.
-- Enrollment token: display once, hash before persistence, short TTL, one-time use.
+- Both Core and Agent enforce the same path/method allowlist.
+- Only known Agent API route groups are allowed. Core, auth, internal, MCP and xpack paths are denied.
+- Terminal/WebSocket and container exec/console routes are denied. Upgrade headers are rejected.
+- The destination is always the endpoint stored in the approved registry record.
+- The Agent always dials the fixed local 1Panel Agent Unix socket. It never reads `DOCKER_HOST`, environment proxy variables or a caller-provided host/socket.
+- Request headers are copied from an allowlist. Core overwrites forwarding metadata using the inbound connection; caller-supplied forwarding values are not trusted.
+- Cookies, Authorization/API tokens and CSRF tokens do not cross the Core-to-Agent boundary.
+- Request and response bodies are streamed; request bodies are limited to 4 GiB.
+- Redirects are not automatically followed by the Agent's local socket client.
+- No retries are performed for non-idempotent operations.
 
-## Fail-closed behavior
+## Operation audit
 
-- Missing or invalid certificate: reject.
-- Unknown node ID: reject; never fall back to local.
-- Disabled or revoked node: reject.
-- Certificate identity does not match registry node: reject and audit.
-- Registry endpoint fails validation: reject and require administrator correction.
-- Core CA unavailable: no new enrollments or certificate issuance.
-- Node is offline: read/write proxy returns a clear unavailable error; do not silently redirect to another node.
+The direct Docker lifecycle API records the actor, node UUID, container ID, action, timestamp and outcome. An intent is committed before the side effect. A timeout or lost response is recorded as `unknown`, not success or definite failure. An operator must refresh state and inspect the audit record before manually retrying.
 
-## Security release gates
+The native 1Panel API bridge also preserves the operation-resolution metadata used by Core's existing operation logging. The direct Fleet Docker audit is not a replacement for a complete centralized audit of every native Agent API action; this remains a production-hardening item.
 
-No P0 release until the tests in this document and `TEST_PLAN.md` pass, the CA recovery procedure is tested, and no unresolved critical/high findings remain in the Fleet code path.
+## Service hardening
+
+The supplied systemd unit:
+
+- runs as root because it must connect to the privileged local Agent socket;
+- drops Linux capabilities;
+- enables `NoNewPrivileges`;
+- uses `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, kernel/control-group protections and restricted address families;
+- keeps Fleet credentials read-only to the service process;
+- requires the existing local Agent socket before startup.
+
+The service is still privileged. A vulnerability in the Agent process or a compromised Core session could result in host-level impact.
+
+## Residual risks and production requirements
+
+1. **No Agent-side dynamic revocation:** Core denies new connections after disable/revoke, but a stolen Core client key may still authenticate directly to an Agent until certificate expiry or re-pairing.
+2. **In-flight operations:** Revocation cannot cancel a request already accepted by the remote Agent.
+3. **No automated rotation/CRL:** CA and client-certificate rotation procedures need to be designed, tested and documented.
+4. **No terminal/WebSocket support:** Do not try to bypass the allowlist for terminal access.
+5. **Root-equivalent socket access:** `agent.sock` and `docker.sock` must be treated as privileged host interfaces.
+6. **Private network required:** Do not publish the Agent listener to the Internet. Firewall it to the Core source address and private/overlay interface.
+7. **No external security assessment:** The CI integration test is not a penetration test or proof of production security.
+8. **Real-host validation required:** Test distinct servers, different architectures, latency/loss, firewall rules, agent restarts, Core restarts and large transfers before production use.
+
+Do not weaken the allowlist or disable certificate verification to make a route work. Add a narrowly scoped route with tests and a security review.
