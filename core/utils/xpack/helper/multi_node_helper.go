@@ -50,8 +50,8 @@ func (m *multiNodeHelper) proxyFleetNode(c *gin.Context,nodeName string){
 	if err!=nil{deny(http.StatusForbidden,"Fleet node is not approved");return}
 	cp:=os.Getenv("1PANEL_FLEET_CONTROL_PLANE_ID")
 	dir:=os.Getenv("1PANEL_FLEET_CA_DIR")
-	id,ca,err:=fleet.LoadStoredCA(dir,cp,time.Now())
-	if err!=nil||ca==nil||id!=cp{deny(http.StatusServiceUnavailable,"Fleet CA unavailable");return}
+	ca,err:=fleet.LoadStoredCA(dir,cp,time.Now())
+	if err!=nil||ca==nil{deny(http.StatusServiceUnavailable,"Fleet CA unavailable");return}
 	credential,err:=store.GetCertificate(ctx,node.ID)
 	if err!=nil{deny(http.StatusConflict,"Fleet node certificate unavailable");return}
 	endpoint,err:=fleet.ParseAgentEndpoint(node.Endpoint)
@@ -75,7 +75,7 @@ func (m *multiNodeHelper) CheckBackupUsed(name string) error { return nil }
 
 func (m *multiNodeHelper) LoadRequestTransport() *http.Transport {
 	return &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		DialContext: (&net.Dialer{
 			Timeout:   60 * time.Second,
 			KeepAlive: 60 * time.Second,
