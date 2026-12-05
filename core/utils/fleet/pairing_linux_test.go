@@ -59,9 +59,9 @@ func TestPairingStorageAndHealth(t *testing.T){
 	wrongDir:=t.TempDir()
 	if err=os.Chmod(wrongDir,0700);err!=nil{t.Fatal(err)}
 	if _,err=InitAgentIdentity(wrongDir);err!=nil{t.Fatal(err)}
-	if err=InstallAgentPairing(wrongDir,p,fp,now);err==nil{t.Fatal("wrong local key accepted")}
+	if err=InstallAgentPairing(wrongDir,p,fp,pairNow);err==nil{t.Fatal("wrong local key accepted")}
 	if err=InstallAgentPairing(agent,p,fp,pairNow);err!=nil{t.Fatal(err)}
-	if err=InstallAgentPairing(agent,p,fp,now);!os.IsExist(err){t.Fatalf("pair overwrite: %v",err)}
+	if err=InstallAgentPairing(agent,p,fp,pairNow);!os.IsExist(err){t.Fatalf("pair overwrite: %v",err)}
 	got,key,err:=LoadAgentPairing(agent,pairNow)
 	if err!=nil||got!=p{t.Fatalf("pair load: %v",err)}
 	check,err:=PinnedCoreAuthorizer(p)
@@ -90,7 +90,7 @@ func TestPairingStorageAndHealth(t *testing.T){
 		if err!=nil{t.Fatal(err)}
 		resp.Body.Close()
 		if resp.StatusCode!=404{t.Fatal("unexpected privileged route")}
-		// A different valid same-node client cert must not pass the pinned check.
+		// A different valid same-node client cert from the pinned CA must be accepted after renewal.
 		rotatedCert,rotatedKey,err:=ca.IssueControlPlaneClientCertificate(testControlPlaneID,testNodeID,pairNow,24*time.Hour)
 		if err!=nil{t.Fatal(err)}
 		rotated,err:=NewCoreHTTPClient(ca.CertificatePEM(),rotatedCert,rotatedKey,testControlPlaneID,testNodeID,endpoint,func(context.Context,string,string)error{return nil})
