@@ -52,6 +52,7 @@
             </div>
             <el-button v-if="selected.state === 'disabled'" :disabled="busy" @click="lifecycle('enable')">恢复</el-button>
             <el-button v-if="selected.state !== 'revoked'" type="danger" plain :disabled="busy" @click="lifecycle('revoke')">吊销</el-button>
+            <el-button v-if="selected.state === 'revoked'" type="danger" plain :disabled="busy" @click="deleteNode">删除已吊销节点</el-button>
             <p v-if="health">最后在线：{{ health.lastSeenAt || '—' }} · 延迟：{{ health.latencyMs }} ms</p>
             <p v-if="health?.health">Agent 能力：{{ health.health.capabilities?.join('、') || '未上报' }}</p>
             <p v-if="health?.health">主机：{{ health.health.hostname }} · {{ health.health.cpus }} CPU · {{ health.health.arch }}</p>
@@ -88,7 +89,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import {
-    fleetNodes, fleetHealth, fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume,
+    fleetNodes, fleetHealth, fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete,
     type FleetNode, type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction,
 } from '@/api/modules/fleet';
 
@@ -256,6 +257,17 @@ function lifecycle(action: 'disable' | 'enable' | 'revoke') {
         await fleetPost(n.id, action);
         clearNode(); await loadNodes();
         health.value = (await fleetHealth(n.id)).data;
+    });
+}
+function deleteNode() {
+    return run(async () => {
+        const n = selected.value;
+        if (!n || n.state !== 'revoked' || !window.confirm('永久删除已吊销节点记录：' + n.name + '？')) return;
+        await fleetDelete(n.id);
+        selected.value = undefined;
+        clearNode();
+        await loadNodes();
+        notice.value = '已删除吊销节点记录。';
     });
 }
 function operate(container: FleetContainer, action: FleetAction) {
