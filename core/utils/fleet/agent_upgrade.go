@@ -85,12 +85,13 @@ func(h *AgentUpgradeHandler)serve(w http.ResponseWriter,r *http.Request){
 	restart:=h.restart
 	if restart!=nil{time.AfterFunc(time.Second,restart)}
 }
+func AgentArtifactArchitecture(file string)(string,error){
+	f,err:=elf.Open(file);if err!=nil{return "",err};defer f.Close()
+	if f.Class!=elf.ELFCLASS64{return "",errors.New("Fleet Agent must be a 64-bit ELF")}
+	switch f.Machine{case elf.EM_X86_64:return "amd64",nil;case elf.EM_AARCH64:return "arm64",nil;default:return "",fmt.Errorf("unsupported ELF machine: %s",f.Machine)}
+}
 func validateFleetELF(file string)error{
-	f,err:=elf.Open(file);if err!=nil{return err};defer f.Close()
-	switch runtime.GOARCH{
-	case "amd64":if f.Machine!=elf.EM_X86_64{return errors.New("wrong ELF machine")}
-	case "arm64":if f.Machine!=elf.EM_AARCH64{return errors.New("wrong ELF machine")}
-	default:return fmt.Errorf("unsupported update architecture: %s",runtime.GOARCH)
-	}
+	arch,err:=AgentArtifactArchitecture(file);if err!=nil{return err}
+	if arch!=runtime.GOARCH{return errors.New("wrong Fleet Agent architecture")}
 	return nil
 }

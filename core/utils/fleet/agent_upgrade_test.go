@@ -32,6 +32,7 @@ func TestSignedAgentUpdateAtomicAndRejectsTampering(t *testing.T){
 	w:=httptest.NewRecorder();h.ServeHTTP(w,req)
 	if w.Code!=200{t.Fatalf("valid update status %d: %s",w.Code,w.Body.String())}
 	after,err:=os.ReadFile(target);if err!=nil||!bytes.Equal(after,artifact){t.Fatal("atomic replacement did not install signed artifact")}
+	previous,err:=os.ReadFile(target+".previous");if err!=nil||string(previous)!="old-binary"{t.Fatal("previous executable was not retained for rollback")}
 	select{case <-restarted:case <-time.After(3*time.Second):t.Fatal("service restart callback not scheduled")}
 }
 func TestUpdateManifestBindsPlatformAndVersion(t *testing.T){

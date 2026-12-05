@@ -38,14 +38,15 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 	if err=tmp.Close();err!=nil{fail(c,500,"FLEET_UPDATE_STAGING_FAILED");return}
 	digest:=hex.EncodeToString(hash.Sum(nil))
 	if !fleet.VerifyUpdateSignature(pub,version,digest,signature){fail(c,403,"FLEET_UPDATE_SIGNATURE_INVALID");return}
+	artifactArch,err:=fleet.AgentArtifactArchitecture(tmpName);if err!=nil{fail(c,400,"FLEET_UPDATE_ARTIFACT_INVALID");return}
 	seen:=map[string]bool{};nodes:=make([]registry.Node,len(targets))
-	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,_,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE");return};nodes[i]=n}
-	if dryRun{ok(c,gin.H{"state":"ready","version":version,"sha256":digest,"targets":targets});return}
+	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,h,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil||h.Health==nil||h.Health.Arch!=artifactArch{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE_OR_ARCH_MISMATCH");return};nodes[i]=n}
+	if dryRun{ok(c,gin.H{"state":"ready","version":version,"architecture":artifactArch,"sha256":digest,"targets":targets});return}
 	results:=make([]batchActionResult,len(nodes))
 	for i,n:=range nodes{
 		res:=batchActionResult{NodeID:n.ID,State:"not_attempted"}
 		op,e:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),n,"agent","upgrade","")
-		if e!=nil{res.Code="OPERATION_NOT_RECORDED";results[i]=res;break}
+		if e!=nil{res.Code="OPERATION_NOT_RECORDED";results[i]=res;for j:=i+1;j<len(results);j++{results[j]=batchActionResult{NodeID:nodes[j].ID,State:"not_attempted",Code:"ROLLING_UPGRADE_STOPPED"}};break}
 		res.OperationID=op.ID
 		client,endpoint,e:=a.clientForNode(c.Request.Context(),n)
 		if e!=nil{res.State="unknown";res.Code="FLEET_CLIENT_UNAVAILABLE";finishOperation(a.Store,c,op.ID,"unknown");results[i]=res;break}
