@@ -431,6 +431,7 @@ const nativeEntries = [
     { label: '容器管理', route: 'ContainerItem' },
     { label: '网站管理', route: 'Website' },
     { label: '数据库', route: 'MySQL' },
+    { label: '应用商店', route: 'AppAll' },
     { label: '已安装应用', route: 'AppInstalled' },
     { label: '防火墙', route: 'FirewallPort' },
     { label: '计划任务', route: 'CronjobItem' },
