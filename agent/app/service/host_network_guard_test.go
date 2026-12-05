@@ -23,3 +23,14 @@ func TestNetworkChangeGuard(t *testing.T){
 	if err:=g.expire(p);err==nil||!p.failed||g.pending==nil{t.Fatal("rollback failure not retained")}
 	if err:=g.confirm(token);err==nil{t.Fatal("failed rollback committed")}
 }
+
+func TestNetworkChangeGuardCommitFailure(t *testing.T){
+	var g networkChangeGuard
+	token:="a1b2c3d4-e5f6-4789-8abc-0123456789ab"
+	undos:=0
+	g.arm(token,func()error{undos++;return nil},func()error{return errors.New("journal commit failed")})
+	p:=g.pending
+	p.timer.Stop()
+	if err:=g.confirm(token);err==nil||g.pending!=p{t.Fatal("failed journal commit was acknowledged")}
+	if err:=g.expire(p);err!=nil||undos!=1||g.pending!=nil{t.Fatal("failed commit did not recover")}
+}

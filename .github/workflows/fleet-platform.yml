@@ -49,7 +49,9 @@ jobs:
             core/go.sum
             agent/go.sum
       - name: Test offline archive verification
-        run: python3 scripts/fleet-agent/test_verify_offline.py
+        run: |
+          python3 scripts/fleet-agent/test_verify_offline.py
+          python3 scripts/fleet-agent/test_native_upgrade_snapshot.py
       - name: Assert native runner architecture
         env:
           TARGET: ${{ matrix.arch }}

@@ -48,3 +48,12 @@ Obtain the verifier from a separately trusted copy of the repository, not from t
 python3 verify-offline.py bundle.tar.gz --sha256 TRUSTED_ARCHIVE_SHA256 --arch arm64 --stage ./verified-fleet
 ```
 The verifier copies and hashes the same archive bytes, rejects traversal, symlinks, hard links, duplicate members, unexpected files, missing manifest entries and wrong ELF architectures, and stages all four checked binaries in a new private directory. It never executes them or modifies the existing installation. A hash taken from the same untrusted transfer is not independent authentication. The manual packaging workflow tests verification on its output before upload; a complete signed release and native maintenance transaction are still separate work.
+
+### Cold native maintenance snapshot
+
+For a standard installation with all three systemd units present, stop the services during a dedicated maintenance window and ensure no other process accesses the panel databases. Then run the separately trusted snapshot tool (replace paths with the real InstallDir and a new protected backup location):
+
+```sh
+sudo python3 native-upgrade-snapshot.py --base-dir /opt --snapshot /backup/1panel-before-upgrade --confirm-all-writers-stopped
+```
+The tool checks service state before and after capture; uses the SQLite backup API and integrity checks, preserves old binaries and per-file hashes/ownership metadata; refuses unknown DB objects and detects source changes. Keep the snapshot private and separately backed up. It intentionally does not stop services, copy certificates, service units, language files, app data, or install or restore anything. Complete configuration/credential backups and a tested migration/restore run are still required before native upgrades.

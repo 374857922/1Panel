@@ -29,7 +29,13 @@ type routeGuardRecord struct {
 }
 func privateRouteJournalDir(create bool)error{
 	if create{
-		if err:=os.Mkdir(routeJournalDir,0700);err!=nil&&!os.IsExist(err){return err}
+		if err:=os.Mkdir(routeJournalDir,0700);err!=nil{
+			if !os.IsExist(err){return err}
+		}else{
+			// Persist the directory itself before relying on its journal.
+			parent,e:=os.Open(filepath.Dir(routeJournalDir));if e!=nil{return e}
+			e=errors.Join(parent.Sync(),parent.Close());if e!=nil{return e}
+		}
 	}
 	st,err:=os.Lstat(routeJournalDir);if err!=nil{return err}
 	stat,ok:=st.Sys().(*syscall.Stat_t)

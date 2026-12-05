@@ -152,3 +152,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Durable write-ahead route rollback for Netplan, networkd and ifupdown static route changes; secure journal, exclusive create, configuration and interface identity checks, startup recovery and fail-closed network mutations. NetworkManager and address changes retain process-local leases; independent watchdog and actual reboot/disconnect tests remain pending.
 
 - [x] Independent-hash offline archive verification and private staging, exact component manifest, flat regular files only, bounded extraction, architecture validation for all native/Fleet executables and malicious-archive regression tests. No native installation or database mutation yet.
+
+- [x] Cold maintenance snapshot tool for standard systemd deployments: explicit quiescent-writer confirmation, service checks, SQLite backup/quick_check, native/Fleet binary backups and manifest, exclusive private destination and snapshot regression tests. Does not perform native upgrade, stop/start services or automatically restore databases.

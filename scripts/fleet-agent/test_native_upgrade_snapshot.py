@@ -1,0 +1,45 @@
+import importlib.util
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("snapshot", Path(__file__).with_name("native-upgrade-snapshot.py"))
+snap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(snap)
+
+
+class ColdSnapshotTest(unittest.TestCase):
+    def test_snapshot_and_refusal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            base = root / "base"
+            dbdir = base / "1panel" / "db"
+            dbdir.mkdir(parents=True)
+            for name in snap.MANDATORY:
+                with sqlite3.connect(dbdir / name) as conn:
+                    conn.execute("CREATE TABLE example(value TEXT)")
+                    conn.execute("INSERT INTO example VALUES ('committed')")
+            bins = []
+            for name in ("1panel-core", "1panel-agent", "fleet-agent"):
+                p = root / name
+                p.write_bytes(name.encode())
+                p.chmod(0o700)
+                bins.append(p)
+            dest = root / "snapshot"
+            result = snap.snapshot(base, dest, check=lambda: None, binaries=bins)
+            self.assertEqual(result["state"], "cold_snapshot_verified")
+            self.assertFalse(result["installed"])
+            for name in snap.MANDATORY:
+                with sqlite3.connect(dest / "db" / name) as conn:
+                    self.assertEqual(conn.execute("SELECT value FROM example").fetchall(), [("committed",)])
+            with self.assertRaises(ValueError):
+                snap.snapshot(base, dest, check=lambda: None, binaries=bins)
+            (dbdir / "unknown").write_text("unknown")
+            with self.assertRaises(ValueError):
+                snap.snapshot(base, root / "bad", check=lambda: None, binaries=bins)
+            self.assertFalse((root / "bad").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
