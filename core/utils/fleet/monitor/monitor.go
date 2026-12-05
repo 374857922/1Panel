@@ -22,8 +22,17 @@ type Monitor struct {
 // live authorization. No caller-supplied URL or privileged route is used.
 func (m Monitor) Probe(ctx context.Context,n registry.Node)(registry.HealthStatus,error){
 	if n.State!=registry.Approved{return registry.HealthStatus{},registry.ErrStateConflict}
+	return m.probe(ctx,n,m.fetch,7*time.Second)
+}
+
+func(m Monitor)probe(ctx context.Context,n registry.Node,fetch func(context.Context,registry.Node)(fleet.Health,error),timeout time.Duration)(registry.HealthStatus,error){
 	start:=time.Now().UTC()
-	h,err:=m.fetch(ctx,n)
+	pctx,cancel:=context.WithTimeout(ctx,timeout)
+	h,err:=fetch(pctx,n)
+	if pctx.Err()!=nil{err=pctx.Err()}
+	cancel()
+	// A child deadline is an unreachable observation, not a reason to
+	// discard it. Parent cancellation (shutdown/client disconnect) is.
 	if ctx.Err()!=nil{return registry.HealthStatus{},ctx.Err()}
 	state:="online"
 	var sample *fleet.Health
