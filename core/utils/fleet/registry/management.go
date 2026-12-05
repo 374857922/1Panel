@@ -130,23 +130,129 @@ func (m *Management) DeleteRevoked(ctx context.Context,actor,id string)error{
 func (m *Management) Get(ctx context.Context,id string)(Node,error){n,e:=m.store.Get(ctx,id);n.Connectivity=Connectivity(n,m.store.now());return n,e}
 
 type Search struct {
-	After string
-	State string
-	Group string
-	Limit int
+	After        string
+	State        string
+	Group        string
+	Query        string
+	Connectivity string
+	Limit        int
 }
 
-func (m *Management) List(ctx context.Context,v Search)([]Node,error){
-	if v.Limit<1||v.Limit>100||(v.After!=""&&!validID(v.After))||!validText(v.Group,64){return nil,ErrInvalidInput}
-	switch v.State{case "",Pending,Approved,Disabled,Revoked:default:return nil,ErrInvalidInput}
-	q:=m.store.db.WithContext(ctx).Model(&Node{}).Omit("csr").Order("id ASC").Limit(v.Limit)
-	if v.After!=""{q=q.Where("id > ?",v.After)}
-	if v.State!=""{q=q.Where("state = ?",v.State)}
-	if v.Group!=""{q=q.Where("node_group = ?",v.Group)}
-	nodes:=make([]Node,0)
-	err:=q.Find(&nodes).Error
-	for i:=range nodes{nodes[i].Connectivity=Connectivity(nodes[i],m.store.now())}
-	return nodes,err
+// List returns a bounded, stable cursor page. Search and filters are applied
+// in SQL so large fleets do not require the browser to download every node.
+func (m *Management) List(ctx context.Context, v Search) ([]Node, error) {
+	if v.Limit < 1 || v.Limit > 100 ||
+		(v.After != "" && !validID(v.After)) ||
+		!validText(v.Group, 64) || !validText(v.Query, 128) {
+		return nil, ErrInvalidInput
+	}
+	switch v.State {
+	case "", Pending, Approved, Disabled, Revoked:
+	default:
+		return nil, ErrInvalidInput
+	}
+	switch v.Connectivity {
+	case "", "online", "stale", "unreachable", "unconfigured", "unknown", Pending, Disabled, Revoked:
+	default:
+		return nil, ErrInvalidInput
+	}
+
+	q := m.store.db.WithContext(ctx).Model(&Node{}).Omit("csr").Order("id ASC").Limit(v.Limit)
+	if v.After != "" {
+		q = q.Where("id > ?", v.After)
+	}
+	if v.State != "" {
+		q = q.Where("state = ?", v.State)
+	}
+	if v.Group != "" {
+		q = q.Where("node_group = ?", v.Group)
+	}
+	if needle := strings.TrimSpace(v.Query); needle != "" {
+		pattern := "%" + strings.ToLower(needle) + "%"
+		q = q.Where("LOWER(name) LIKE ? OR LOWER(display_name) LIKE ? OR LOWER(endpoint) LIKE ? OR LOWER(remark) LIKE ?",
+			pattern, pattern, pattern, pattern)
+	}
+	if v.Connectivity != "" {
+		cutoff := m.store.now().UTC().Add(-FreshFor)
+		switch v.Connectivity {
+		case "online", "unreachable", "unconfigured":
+			q = q.Where("state = ? AND probe_state = ? AND last_probe_at >= ?", Approved, v.Connectivity, cutoff)
+		case "stale":
+			q = q.Where("state = ? AND last_probe_at IS NOT NULL AND last_probe_at < ?", Approved, cutoff)
+		case "unknown":
+			q = q.Where("state = ? AND last_probe_at IS NULL", Approved)
+		case Pending, Disabled, Revoked:
+			q = q.Where("state = ?", v.Connectivity)
+		}
+	}
+
+	nodes := make([]Node, 0)
+	err := q.Find(&nodes).Error
+	if err != nil {
+		return nil, err
+	}
+	now := m.store.now()
+	for i := range nodes {
+		nodes[i].Connectivity = Connectivity(nodes[i], now)
+	}
+	return nodes, nil
+}
+
+// Groups returns the distinct non-empty group names used by registered nodes.
+func (m *Management) Groups(ctx context.Context) ([]string, error) {
+	groups := make([]string, 0)
+	err := m.store.db.WithContext(ctx).Model(&Node{}).
+		Where("node_group <> ''").Distinct().Order("node_group ASC").
+		Pluck("node_group", &groups).Error
+	return groups, err
+}
+
+type NodeSummary struct {
+	Total        int64 `json:"total"`
+	Pending      int64 `json:"pending"`
+	Approved     int64 `json:"approved"`
+	Disabled     int64 `json:"disabled"`
+	Revoked      int64 `json:"revoked"`
+	Online       int64 `json:"online"`
+	Stale        int64 `json:"stale"`
+	Unreachable  int64 `json:"unreachable"`
+	Unconfigured int64 `json:"unconfigured"`
+	Unknown      int64 `json:"unknown"`
+}
+
+// Summary uses database counts rather than loading all node records.
+func (m *Management) Summary(ctx context.Context) (NodeSummary, error) {
+	var out NodeSummary
+	count := func(dst *int64, query string, args ...any) error {
+		return m.store.db.WithContext(ctx).Model(&Node{}).Where(query, args...).Count(dst).Error
+	}
+	if err := m.store.db.WithContext(ctx).Model(&Node{}).Count(&out.Total).Error; err != nil {
+		return out, err
+	}
+	for _, item := range []struct {
+		state string
+		dst   *int64
+	}{{Pending, &out.Pending}, {Approved, &out.Approved}, {Disabled, &out.Disabled}, {Revoked, &out.Revoked}} {
+		if err := count(item.dst, "state = ?", item.state); err != nil {
+			return out, err
+		}
+	}
+	cutoff := m.store.now().UTC().Add(-FreshFor)
+	for _, item := range []struct {
+		state string
+		dst   *int64
+	}{{"online", &out.Online}, {"unreachable", &out.Unreachable}, {"unconfigured", &out.Unconfigured}} {
+		if err := count(item.dst, "state = ? AND probe_state = ? AND last_probe_at >= ?", Approved, item.state, cutoff); err != nil {
+			return out, err
+		}
+	}
+	if err := count(&out.Stale, "state = ? AND last_probe_at IS NOT NULL AND last_probe_at < ?", Approved, cutoff); err != nil {
+		return out, err
+	}
+	if err := count(&out.Unknown, "state = ? AND last_probe_at IS NULL", Approved); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func (m *Management) ListInvitations(ctx context.Context,after string,limit int)([]Invitation,error){
