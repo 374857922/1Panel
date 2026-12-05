@@ -72,6 +72,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/inventory/metrics",a.metricSeries)
 	g.GET("/inventory/certificates", a.certificateInventory)
 	g.POST("/batch/docker/action",a.batchDockerAction)
+	g.POST("/batch/docker/platform",a.imagePlatformCheck)
 	g.POST("/batch/native",a.batchNative)
 	g.POST("/batch/agent/upgrade",a.batchAgentUpgrade)
 	g.POST("/transfer/file",a.transferFile)
@@ -100,6 +101,7 @@ func (a API) guard(c *gin.Context){
 	if strings.HasSuffix(c.FullPath(),"/docker/action")||strings.HasSuffix(c.FullPath(),"/batch/docker/action"){budget=90*time.Second}
 	if strings.HasSuffix(c.FullPath(),"/batch/native")||strings.HasSuffix(c.FullPath(),"/transfer/file"){budget=30*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/batch/agent/upgrade"){budget=90*time.Minute}
+	if strings.HasSuffix(c.FullPath(),"/batch/docker/platform"){budget=3*time.Minute}
 	ctx,cancel:=context.WithTimeout(c.Request.Context(),budget)
 	defer cancel()
 	c.Request=c.Request.WithContext(ctx)

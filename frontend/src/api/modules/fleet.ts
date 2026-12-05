@@ -350,3 +350,10 @@ export const fleetBackupInventory = (params: { nodeId?: string; group?: string; 
 export const fleetBackupRuns = (nodeId: string, policy: FleetBackupPolicy, page: number, days: number) =>
     http.get<{ items: FleetBackupRun[]; total: number }>(nodePath(nodeId) + '/backups/policies/' + encodeURIComponent(String(policy.id)) + '/runs',
         { name: policy.name, type: policy.type, page, days }, { ...cfg, timeout: 30000 });
+
+export interface FleetImagePlatformReport {
+    nodeId: string; state: string; code?: string;
+    report?: {engineOS: string; engineArch: string; images: {image:string;state:string;os?:string;arch?:string;variant?:string;id?:string}[]};
+}
+export const fleetImagePlatformCheck = (targets: string[], images: string[]) =>
+    http.postWithConfig<FleetImagePlatformReport[]>(prefix + '/batch/docker/platform', {targets,images}, {...cfg,timeout:190000});

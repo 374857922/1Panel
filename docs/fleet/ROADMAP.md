@@ -141,3 +141,5 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 
 - [x] Architecture-specific offline component packaging with real frontend, native binaries, verified genuine KVM helper and checksum manifest; manual workflow with independent hash inputs. Existing installation only; fresh offline distro/Docker provisioning and native upgrade transaction remain pending.
 - [x] Local opt-in fixed-package dependency installer (APT/DNF/YUM/Zypper); no repository changes, no automatic Docker/firewall/SELinux mutation.
+
+- [x] Multi-node local Docker image platform inspection (read-only, engine OS/CPU, ARM variant, missing-cache vs mismatch). No registry pulls or arbitrary remote URLs. Registry manifest support and deployment-time enforcement remain pending.

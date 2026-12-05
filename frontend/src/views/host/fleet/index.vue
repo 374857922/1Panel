@@ -17,6 +17,7 @@
                 <el-button :disabled="busy" @click="showAudit = true">{{ t('fleetDialogs.audit') }}</el-button>
                 <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openNativeBatch">多节点批量运维</el-button>
                 <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openAgentUpgrade">Agent 滚动升级</el-button>
+                <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="showImagePlatform=true">镜像架构检查</el-button>
                 <el-button :disabled="busy || transferNodes.length < 2" @click="openFileTransfer">跨节点文件传输</el-button>
                 <el-button type="primary" :disabled="busy" @click="openEnrollment">注册服务器</el-button>
             </div>
@@ -686,6 +687,7 @@
         <FleetOperationCenter v-model="showOperationCenter" />
         <FleetAppCenter v-model="showAppCenter" :groups="groups" :targets="selectedRows.filter(row => row.state === 'approved')" />
         <FleetBackupCenter v-model="showBackupCenter" :groups="groups" :target="backupTarget" />
+        <FleetImagePlatform v-model="showImagePlatform" :targets="selectedRows.filter(row=>row.state==='approved')" />
         <FleetMetricCenter v-model="showMetricCenter" :nodes="resourceNodes" />
         <FleetCertificateRotationDialog
             v-if="rotationTarget"
@@ -707,6 +709,7 @@ import FleetAuditDialog from './FleetAuditDialog.vue';
 import FleetOperationCenter from './FleetOperationCenter.vue';
 import FleetAppCenter from './FleetAppCenter.vue';
 import FleetBackupCenter from './FleetBackupCenter.vue';
+import FleetImagePlatform from './FleetImagePlatform.vue';
 import FleetMetricCenter from './FleetMetricCenter.vue';
 import FleetCertificateInventoryDialog from './FleetCertificateInventoryDialog.vue';
 import FleetCertificateRotationDialog from './FleetCertificateRotationDialog.vue';
@@ -799,6 +802,7 @@ const showAudit = ref(false);
 const showOperationCenter = ref(false);
 const showAppCenter = ref(false);
 const showBackupCenter = ref(false);
+const showImagePlatform=ref(false);
 const backupTarget = ref<FleetNode>();
 function openBackupCenter(node?: FleetNode){ backupTarget.value=node;showBackupCenter.value=true; }
 const workspaceQuery = ref('');
@@ -1515,7 +1519,7 @@ async function copyText(value: string) {
 }
 async function refreshAutomatically() {
     if (!autoRefresh.value || busy.value || document.hidden || selectedRows.value.length ||
-        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showOperationCenter.value || showAppCenter.value || showBackupCenter.value || showMetricCenter.value || showRotation.value || showCertificateInventory.value || showNativeBatch.value || showAgentUpgrade.value || showFileTransfer.value || chosenContainers.value.length) return;
+        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showOperationCenter.value || showAppCenter.value || showBackupCenter.value || showImagePlatform.value || showMetricCenter.value || showRotation.value || showCertificateInventory.value || showNativeBatch.value || showAgentUpgrade.value || showFileTransfer.value || chosenContainers.value.length) return;
     busy.value = true;
     try {
         await Promise.all([loadNodes(), loadSummary(), loadGroups(), loadResources()]);
