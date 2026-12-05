@@ -145,7 +145,7 @@ const showPopover = async () => {
 };
 
 const displayNodeName = (item) => {
-    return item.name === 'local' ? globalStore.getMasterAlias() : item.name;
+    return item.name === 'local' ? globalStore.getMasterAlias() : item.displayName || item.name;
 };
 
 const openNodeDrawer = () => {

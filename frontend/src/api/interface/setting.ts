@@ -327,6 +327,9 @@ export namespace Setting {
         isBound: boolean;
         isFavorite?: boolean;
         name: string;
+        displayName?: string;
+        group?: string;
+        remark?: string;
     }
     export interface SimpleNodeItem {
         id: number;

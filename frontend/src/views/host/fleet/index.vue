@@ -9,19 +9,31 @@
             <el-button :disabled="busy || !nodes.some(n => n.state === 'approved')" @click="probeAll">批量探测</el-button>
             <el-button :disabled="busy" @click="showEnrollment = !showEnrollment">注册节点</el-button>
             <el-table :data="nodes" row-key="id" highlight-current-row>
-                <el-table-column prop="name" label="节点" />
+                <el-table-column label="节点" min-width="160"><template #default="{ row }">{{ row.displayName || row.name }}<small v-if="row.displayName" class="node-id">{{ row.name }}</small></template></el-table-column>
                 <el-table-column prop="endpoint" label="私网地址" min-width="200" />
                 <el-table-column prop="group" label="分组" />
                 <el-table-column prop="state" label="审批状态" />
                 <el-table-column prop="connectivity" label="连接状态" />
-                <el-table-column label="操作" width="100">
+                <el-table-column label="操作" width="150">
                     <template #default="{ row }">
                         <el-button link type="primary" :disabled="busy" @click="selectNode(row)">选择</el-button>
+                        <el-button v-if="row.state !== 'revoked'" link :disabled="busy" @click="editNode(row)">编辑</el-button>
                     </template>
                 </el-table-column>
             </el-table>
             <p>本机仍使用原有 1Panel 菜单管理。此页面只操作明确选择的远程节点。</p>
         </el-card>
+        <el-dialog v-model="showEdit" title="编辑节点信息" width="480px" destroy-on-close>
+            <el-form :model="editForm" label-width="100px">
+                <el-form-item label="显示名称"><el-input v-model="editForm.displayName" maxlength="128" show-word-limit /></el-form-item>
+                <el-form-item label="分组"><el-input v-model="editForm.group" maxlength="64" show-word-limit placeholder="例如：美国、韩国、生产环境" /></el-form-item>
+                <el-form-item label="备注"><el-input v-model="editForm.remark" type="textarea" :rows="3" maxlength="512" show-word-limit /></el-form-item>
+            </el-form>
+            <template #footer>
+                <el-button @click="showEdit = false">取消</el-button>
+                <el-button type="primary" :disabled="busy" @click="saveNodeMetadata">保存</el-button>
+            </template>
+        </el-dialog>
         <el-card v-if="showEnrollment">
             <template #header>管理员辅助注册</template>
             <el-form label-width="110px">
@@ -35,7 +47,7 @@
             <p>先在目标服务器运行 scripts/fleet-agent/bootstrap.sh 生成 CSR；复制输出 JSON 中的 csr 字段。CSR 指纹必须通过可信渠道独立核对。令牌不保存到浏览器存储。</p>
         </el-card>
         <el-card v-if="selected">
-            <template #header>当前节点：{{ selected.name }} · {{ selected.endpoint }}</template>
+            <template #header>当前节点：{{ selected.displayName || selected.name }} · {{ selected.endpoint }}</template>
             <p>节点 ID：{{ selected.id }}</p>
             <p>状态：{{ selected.state }} / {{ health?.connectivity || selected.connectivity }}</p>
             <div v-if="selected.state === 'pending'">
@@ -89,7 +101,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import {
-    fleetNodes, fleetHealth, fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete,
+    fleetNodes, fleetHealth, fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch,
     type FleetNode, type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction,
 } from '@/api/modules/fleet';
 
@@ -102,6 +114,8 @@ const busy = ref(false);
 const error = ref('');
 const notice = ref('');
 const showEnrollment = ref(false);
+const showEdit = ref(false);
+const editForm = ref({ id: '', displayName: '', group: '', remark: '' });
 const name = ref('');
 const endpoint = ref('');
 const token = ref('');
@@ -189,6 +203,19 @@ function selectNode(n: FleetNode) {
         clearNode();
         health.value = (await fleetHealth(n.id)).data;
         operations.value = (await fleetOperations(n.id)).data;
+    });
+}
+function editNode(n: FleetNode) {
+    editForm.value = { id: n.id, displayName: n.displayName || '', group: n.group || '', remark: n.remark || '' };
+    showEdit.value = true;
+}
+function saveNodeMetadata() {
+    return run(async () => {
+        const v = editForm.value;
+        await fleetPatch(v.id, { displayName: v.displayName, group: v.group, remark: v.remark });
+        showEdit.value = false;
+        await loadNodes();
+        notice.value = '节点信息已更新。';
     });
 }
 function invite() {
@@ -292,4 +319,5 @@ onMounted(refreshNodes);
 .fleet-page { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
 .fleet-page p { overflow-wrap: anywhere; margin: 12px 0; }
 .fleet-page .el-table { margin-top: 12px; }
+.node-id { display: block; font-size: 11px; opacity: .65; }
 </style>

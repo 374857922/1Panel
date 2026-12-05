@@ -115,7 +115,7 @@ const filteredNodes = computed(() => {
         if (!searchValue) {
             return true;
         }
-        return [item.name, group, item.addr].some((value) =>
+        return [item.displayName, item.name, group, item.addr].some((value) =>
             String(value || '')
                 .toLowerCase()
                 .includes(searchValue),
@@ -159,7 +159,7 @@ const nodeGroups = computed(() => {
 });
 
 const displayNodeName = (item: NodeItem) => {
-    return item.name === 'local' ? props.masterAlias : item.name;
+    return item.name === 'local' ? props.masterAlias : item.displayName || item.name;
 };
 
 const displayGroupName = (item: NodeItem) => {
