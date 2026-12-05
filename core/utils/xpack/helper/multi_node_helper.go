@@ -58,6 +58,7 @@ func (m *multiNodeHelper) proxyFleetNode(c *gin.Context,nodeName string){
 	if err!=nil||endpoint.URL()!=node.Endpoint||fleet.VerifyAgentCertificate(credential.Certificate,ca.CertificatePEM(),cp,node.ID,endpoint.Address(),time.Now())!=nil{deny(http.StatusConflict,"Fleet node certificate invalid");return}
 	fingerprint,err:=fleet.CertificateFingerprint(credential.Certificate)
 	if err!=nil||fingerprint!=credential.Fingerprint||store.AuthorizeAgentPeer(ctx,node.ID,fingerprint)!=nil{deny(http.StatusConflict,"Fleet node is disabled or revoked");return}
+	if _,err=fleet.PrepareCoreClient(dir,cp,node.ID,ca,time.Now().UTC().Truncate(time.Second));err!=nil{deny(http.StatusServiceUnavailable,"Fleet client credential unavailable");return}
 	cert,key,err:=fleet.LoadCoreClient(dir,cp,node.ID,ca.CertificatePEM(),time.Now())
 	if err!=nil{deny(http.StatusServiceUnavailable,"Fleet client credential unavailable");return}
 	client,err:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),cert,key,cp,node.ID,endpoint,store.AuthorizeAgentPeer)
