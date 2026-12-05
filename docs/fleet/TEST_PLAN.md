@@ -53,4 +53,4 @@ The repository currently declares Go `1.27.3` in both Go modules. CI and local d
 
 ## First implementation slice test result
 
-The standalone Fleet utility tests for endpoint validation and enrollment-token handling were run with Go 1.23.2 because they use only the standard library and passed. This is not a full Core/Agent build or an integration/security test of the whole 1Panel repository.
+The standalone Fleet utility tests for endpoint validation, enrollment-token handling, CA creation/loading, Agent CSR generation, node certificate issuance, and certificate identity verification were run with Go 1.23.2 using only the standard library. `go test -race -count=1 ./...` and `go vet ./...` passed in the isolated utility module. This is not a full Core/Agent build or an end-to-end mTLS integration test of the whole 1Panel repository.
