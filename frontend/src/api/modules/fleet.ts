@@ -193,7 +193,8 @@ export interface FleetBatchResult {
 export interface FleetBatchOperationResult {
     nodeId: string;
     operationId?: string;
-    state: 'confirmed' | 'rejected' | 'unknown' | 'not_attempted' | 'ready';
+    taskId?: string;
+    state: 'confirmed' | 'rejected' | 'unknown' | 'not_attempted' | 'ready' | 'submitted' | 'started';
     code?: string;
 }
 export const fleetBatch = (ids: string[], action: FleetBatchAction, group?: string) =>
@@ -238,13 +239,12 @@ export const fleetBatchDockerAction = (
 ) => http.postWithConfig<FleetBatchOperationResult[]>(prefix + '/batch/docker/action', { targets, action, dryRun }, { ...cfg, timeout: 90000 });
 export const fleetBatchNative = (
     action: FleetNativeAction,
-    targets: string[],
-    body: object,
+    targets: Array<{ nodeId: string; body: object }>,
     dryRun = false,
     confirm = false,
 ) => http.postWithConfig<FleetBatchOperationResult[]>(
     prefix + '/batch/native',
-    { action, targets: targets.map(nodeId => ({ nodeId, body })), dryRun, confirm },
+    { action, targets, dryRun, confirm },
     { ...cfg, timeout: 1800000 },
 );
 export const fleetTransferFile = (request: {
@@ -285,3 +285,5 @@ export const fleetBatchAgentUpgrade = (
         { ...cfg, timeout: 5400000 },
     );
 };
+
+export const fleetReconcileNativeTask = (id: string, operation: string) => http.postWithConfig<FleetBatchOperationResult>(nodePath(id) + '/operations/' + encodeURIComponent(operation) + '/reconcile', {}, { ...cfg, timeout: 45000 });

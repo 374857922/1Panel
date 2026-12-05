@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"github.com/google/uuid"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
@@ -68,7 +69,7 @@ func(a API)containerInventory(c *gin.Context){
 
 type batchDockerTarget struct {NodeID string `json:"nodeId"`;ContainerID string `json:"containerId"`}
 type batchDockerRequest struct {Action string `json:"action"`;Targets []batchDockerTarget `json:"targets"`;DryRun bool `json:"dryRun"`}
-type batchActionResult struct {NodeID string `json:"nodeId"`;OperationID string `json:"operationId,omitempty"`;State string `json:"state"`;Code string `json:"code,omitempty"`}
+type batchActionResult struct {NodeID string `json:"nodeId"`;OperationID string `json:"operationId,omitempty"`;TaskID string `json:"taskId,omitempty"`;State string `json:"state"`;Code string `json:"code,omitempty"`}
 func(a API)batchDockerAction(c *gin.Context){
 	var req batchDockerRequest;if !read(c,&req){return}
 	if len(req.Targets)==0||len(req.Targets)>registry.MaxBatchNodes{fail(c,400,"FLEET_INVALID_INPUT");return}
@@ -93,7 +94,7 @@ type nativeSpec struct {resource,action,method,path string;timeout time.Duration
 func nativeActionSpec(action string)(nativeSpec,bool){
 	switch action{
 	case "compose.create":return nativeSpec{"compose","create",http.MethodPost,"/api/v2/containers/compose",10*time.Minute},true
-	case "compose.deploy":return nativeSpec{"compose","deploy",http.MethodPost,"/__compose_deploy",20*time.Minute},true
+	case "compose.deploy":return nativeSpec{"compose","deploy",http.MethodPost,"/api/v2/containers/compose",20*time.Minute},true
 	case "compose.operate":return nativeSpec{"compose","operate",http.MethodPost,"/api/v2/containers/compose/operate",10*time.Minute},true
 	case "compose.update":return nativeSpec{"compose","update",http.MethodPost,"/api/v2/containers/compose/update",20*time.Minute},true
 	case "app.install":return nativeSpec{"app","install",http.MethodPost,"/api/v2/apps/install",20*time.Minute},true
@@ -108,12 +109,12 @@ func(a API)batchNative(c *gin.Context){
 	spec,valid:=nativeActionSpec(req.Action)
 	if !valid||len(req.Targets)==0||len(req.Targets)>registry.MaxBatchNodes||req.Action=="backup.restore"&&!req.Confirm&&!req.DryRun{fail(c,400,"FLEET_INVALID_INPUT");return}
 	seen:=map[string]bool{}
-	for _,t:=range req.Targets{
-		if seen[t.NodeID]||len(t.Body)==0||len(t.Body)>96<<10||!json.Valid(t.Body)||t.Body[0]!='{'{fail(c,400,"FLEET_INVALID_INPUT");return}
-		if req.Action=="compose.deploy"{
-			var payload struct{Create json.RawMessage `json:"create"`;Operate json.RawMessage `json:"operate"`}
-			if json.Unmarshal(t.Body,&payload)!=nil||len(payload.Create)==0||len(payload.Operate)==0||len(payload.Create)>48<<10||len(payload.Operate)>48<<10||!json.Valid(payload.Create)||!json.Valid(payload.Operate)||payload.Create[0]!='{'||payload.Operate[0]!='{'{fail(c,400,"FLEET_INVALID_INPUT");return}
-		}
+	for i,t:=range req.Targets{
+		id,err:=uuid.Parse(t.NodeID)
+		if err!=nil||id==uuid.Nil||id.String()!=t.NodeID||seen[t.NodeID]{fail(c,400,"FLEET_INVALID_INPUT");return}
+		body,err:=prepareNativeBody(req.Action,t.Body,req.Confirm||req.DryRun)
+		if err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return}
+		req.Targets[i].Body=body
 		seen[t.NodeID]=true
 	}
 	out:=make([]batchActionResult,len(req.Targets));var wg sync.WaitGroup;sem:=make(chan struct{},4)
@@ -122,25 +123,32 @@ func(a API)batchNative(c *gin.Context){
 		if req.DryRun{res.State="ready";out[i]=res;return}
 		select{case sem<-struct{}{}:case <-c.Request.Context().Done():res.State="not_attempted";res.Code="REQUEST_CANCELLED";out[i]=res;return};defer func(){<-sem}()
 		client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{res.Code="FLEET_CLIENT_UNAVAILABLE";out[i]=res;return};defer client.CloseIdleConnections()
-		op,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),n,spec.resource,spec.action,"");if err!=nil{res.Code="OPERATION_NOT_RECORDED";out[i]=res;return};res.OperationID=op.ID
+		var payload map[string]json.RawMessage
+		_ = json.Unmarshal(t.Body,&payload)
+		// Each dispatch has its own Core-generated native task ID. Never
+		// replay a browser-supplied task ID on multiple nodes.
+		taskID:=uuid.NewString()
+		payload["taskID"],_=json.Marshal(taskID)
+		body,_:=json.Marshal(payload)
+		tracked:=nativeTaskExpected(req.Action,payload)
+		resourceID:=""
+		if tracked{resourceID=taskID;res.TaskID=taskID}
+		op,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),n,spec.resource,spec.action,resourceID);if err!=nil{res.Code="OPERATION_NOT_RECORDED";out[i]=res;return};res.OperationID=op.ID
 		watch,stop:=client.watch(c.Request.Context());defer stop()
 		ctx,cancel:=context.WithTimeout(watch,spec.timeout)
-		state:="unknown"
-		if req.Action=="compose.deploy"{
-			var payload struct{Create json.RawMessage `json:"create"`;Operate json.RawMessage `json:"operate"`};_ = json.Unmarshal(t.Body,&payload)
-			status,body,callErr:=fleet.RemotePanelRequest(ctx,client.Client,endpoint,actor(c),http.MethodPost,"/api/v2/containers/compose",payload.Create)
-			firstState,firstCode:=nativeResponseState(status,body,callErr)
-			if firstState=="confirmed"{
-				status,body,callErr=fleet.RemotePanelRequest(ctx,client.Client,endpoint,actor(c),http.MethodPost,"/api/v2/containers/compose/operate",payload.Operate)
-				state,res.Code=nativeResponseState(status,body,callErr)
-				if state!="confirmed"&&res.Code==""{res.Code="COMPOSE_CREATED_BUT_START_UNCONFIRMED"}
-			}else{state=firstState;res.Code=firstCode}
-		}else{
-			status,body,callErr:=fleet.RemotePanelRequest(ctx,client.Client,endpoint,actor(c),spec.method,spec.path,t.Body)
-			state,res.Code=nativeResponseState(status,body,callErr)
+		status,response,callErr:=fleet.RemotePanelRequest(ctx,client.Client,endpoint,actor(c),spec.method,spec.path,body)
+		state,code:=nativeResponseState(status,response,callErr)
+		if state=="confirmed"&&tracked{
+			state,code="submitted","NATIVE_TASK_SUBMITTED"
+			if taskState,e:=nativeTaskState(ctx,client.Client,endpoint,actor(c),taskID);e==nil{
+				if taskState=="Success"{state,code="confirmed",""}else if taskState=="Failed"{state,code="rejected","NATIVE_TASK_FAILED"}
+			}
 		}
 		cancel()
-		finish,cancelFinish:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second);_ = a.Store.FinishOperation(finish,op.ID,state);cancelFinish();res.State=state;out[i]=res
+		finish,cancelFinish:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second)
+		if err:=a.Store.FinishOperation(finish,op.ID,state);err!=nil{state,code="unknown","OPERATION_AUDIT_UNCONFIRMED"}
+		cancelFinish();res.State=state;res.Code=code;out[i]=res
+
 	}(i,target)}
 	wg.Wait();ok(c,out)
 }

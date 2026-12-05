@@ -57,6 +57,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/nodes/:id/docker/containers",a.containers)
 	g.POST("/nodes/:id/docker/action",a.containerAction)
 	g.GET("/nodes/:id/operations",a.operations)
+	g.POST("/nodes/:id/operations/:operation/reconcile",a.reconcileNativeTask)
 	g.GET("/nodes/:id/metrics",a.metrics)
 	g.GET("/inventory/containers",a.containerInventory)
 	g.GET("/inventory/certificates", a.certificateInventory)

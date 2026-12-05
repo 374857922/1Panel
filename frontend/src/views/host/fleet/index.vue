@@ -430,12 +430,12 @@
         </el-drawer>
 
         <el-dialog v-model="showNativeBatch" title="多节点批量运维" width="min(720px, 96vw)" :close-on-click-modal="false">
-            <p>目标节点：{{ selectedRows.filter(row => row.state === 'approved').map(row => row.displayName || row.name).join('、') }}</p>
+            <p>目标节点：{{ nativeTargetNodes.map(row => row.displayName || row.name).join('、') }}</p>
             <el-form label-width="105px">
                 <el-form-item label="操作类型">
                     <el-select v-model="nativeBatchAction" style="width: 100%">
                         <el-option label="Compose 创建" value="compose.create" />
-                        <el-option label="Compose 创建并启动（两阶段）" value="compose.deploy" />
+                        <el-option label="Compose 创建并启动" value="compose.deploy" />
                         <el-option label="Compose 启停/重启" value="compose.operate" />
                         <el-option label="Compose 更新" value="compose.update" />
                         <el-option label="应用安装" value="app.install" />
@@ -444,14 +444,22 @@
                         <el-option label="恢复备份（危险操作）" value="backup.restore" />
                     </el-select>
                 </el-form-item>
-                <el-form-item label="原生 API 参数">
-                    <el-input v-model="nativeBatchBody" type="textarea" :rows="10" :placeholder="nativeBatchAction === 'compose.deploy' ? '填写 { create: 原生 ComposeCreate 请求体, operate: 原生 ComposeOperation 请求体 }' : '粘贴对应 1Panel 原生 API 的 JSON 请求体；本次将对所选节点使用相同参数'" />
+                <el-form-item label="逐节点参数" >
+                    <el-switch v-model="nativePerNode" active-text="每台服务器独立参数" :disabled="busy" />
                 </el-form-item>
+                <el-form-item v-if="!nativePerNode" label="原生 API 参数">
+                    <el-input v-model="nativeBatchBody" type="textarea" :rows="10" :placeholder="'原生 API JSON；Compose 创建使用 name/from/file/env 参数，Agent 自动启动'" />
+                </el-form-item>
+                <template v-if="nativePerNode">
+                    <el-form-item v-for="node in nativeTargetNodes" :key="node.id" :label="node.displayName || node.name">
+                        <el-input v-model="nativeBodies[node.id]" type="textarea" :rows="4" :disabled="busy" placeholder="本节点原生 API JSON" />
+                    </el-form-item>
+                </template>
                 <el-form-item label="预检查">
                     <el-switch v-model="nativeBatchDryRun" active-text="仅预检查，不执行" />
                 </el-form-item>
-                <el-form-item v-if="nativeBatchAction === 'backup.restore'" label="恢复确认">
-                    <el-checkbox v-model="nativeBatchConfirm">我已确认目标节点及备份数据，允许执行恢复</el-checkbox>
+                <el-form-item v-if="!nativeBatchDryRun" label="操作确认">
+                    <el-checkbox v-model="nativeBatchConfirm">我已核对各节点资源 ID、路径及参数，允许执行操作</el-checkbox>
                 </el-form-item>
             </el-form>
             <el-alert v-if="nativeBatchAction === 'backup.restore'" type="warning" :closable="false" title="恢复操作可能覆盖目标服务器现有数据。请先执行预检查，并确保有可用的独立备份。" />
@@ -459,10 +467,16 @@
                 <el-table-column prop="nodeId" label="节点 ID" min-width="180" />
                 <el-table-column prop="state" label="结果" width="110" />
                 <el-table-column prop="code" label="说明" min-width="180" />
+                <el-table-column label="任务" width="140">
+                    <template #default="{ row }">
+                        <el-button v-if="row.taskId && ['submitted','started'].includes(row.state)" link type="primary" :disabled="busy" @click="reconcileNative(row)">核对任务结果</el-button>
+                        <el-button v-if="row.taskId" link @click="openNativeTaskCenter(row.nodeId)">日志</el-button>
+                    </template>
+                </el-table-column>
             </el-table>
             <template #footer>
                 <el-button :disabled="busy" @click="showNativeBatch = false">关闭</el-button>
-                <el-button type="primary" :disabled="busy || (nativeBatchAction === 'backup.restore' && !nativeBatchDryRun && !nativeBatchConfirm)" @click="submitNativeBatch">{{ nativeBatchDryRun ? '执行预检查' : '开始批量操作' }}</el-button>
+                <el-button type="primary" :disabled="busy || (!nativeBatchDryRun && !nativeBatchConfirm)" @click="submitNativeBatch">{{ nativeBatchDryRun ? '执行预检查' : '开始批量操作' }}</el-button>
             </template>
         </el-dialog>
 
@@ -572,7 +586,7 @@ import { useGlobalStore } from '@/composables/useGlobalStore';
 import {
     fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation,
     fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch, fleetBatch,
-    fleetMetrics, fleetContainerInventory, fleetBatchDockerAction, fleetBatchNative, fleetTransferFile, fleetBatchAgentUpgrade,
+    fleetMetrics, fleetContainerInventory, fleetBatchDockerAction, fleetBatchNative, fleetReconcileNativeTask, fleetTransferFile, fleetBatchAgentUpgrade,
     type FleetPairing, type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
     type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction, type FleetBatchAction, type FleetBatchResult,
     type FleetMetricSample, type FleetContainerInventory, type FleetNativeAction, type FleetBatchOperationResult,
@@ -664,6 +678,9 @@ const containerInventoryNextAfter = ref('');
 const showNativeBatch = ref(false);
 const nativeBatchAction = ref<FleetNativeAction>('compose.operate');
 const nativeBatchBody = ref('{}');
+const nativeTargetNodes = ref<FleetNode[]>([]);
+const nativePerNode = ref(true);
+const nativeBodies = ref<Record<string,string>>({});
 const nativeBatchDryRun = ref(true);
 const nativeBatchConfirm = ref(false);
 const nativeBatchResults = ref<FleetBatchOperationResult[]>([]);
@@ -1112,18 +1129,34 @@ function openNativeBatch() {
     nativeBatchResults.value = [];
     nativeBatchAction.value = 'compose.operate';
     nativeBatchBody.value = '{}';
+    nativeTargetNodes.value = selectedRows.value.filter(row => row.state === 'approved');
+    nativeBodies.value = Object.fromEntries(nativeTargetNodes.value.map(n => [n.id, '{}']));
+    nativePerNode.value = true;
     nativeBatchDryRun.value = true;
     nativeBatchConfirm.value = false;
     showNativeBatch.value = true;
 }
 function submitNativeBatch() {
     return run(async () => {
-        let body: object;
-        try { body = JSON.parse(nativeBatchBody.value || '{}'); } catch { throw new Error('invalid JSON'); }
-        const targets = selectedRows.value.filter(row => row.state === 'approved').map(row => row.id);
-        nativeBatchResults.value = (await fleetBatchNative(nativeBatchAction.value, targets, body, nativeBatchDryRun.value, nativeBatchConfirm.value)).data || [];
+        const targets = nativeTargetNodes.value.map(node => {
+            const body = JSON.parse(nativePerNode.value ? nativeBodies.value[node.id] : nativeBatchBody.value);
+            if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('原生参数必须为 JSON 对象');
+            return { nodeId: node.id, body };
+        });
+        nativeBatchResults.value = (await fleetBatchNative(nativeBatchAction.value, targets, nativeBatchDryRun.value, nativeBatchConfirm.value)).data || [];
         if (!nativeBatchDryRun.value) await refreshAll();
     });
+}
+function reconcileNative(row: FleetBatchOperationResult) {
+    return run(async () => {
+        if (!row.operationId) return;
+        const next = (await fleetReconcileNativeTask(row.nodeId, row.operationId)).data;
+        nativeBatchResults.value = nativeBatchResults.value.map(item => item.operationId === row.operationId ? next : item);
+    });
+}
+function openNativeTaskCenter(id: string) {
+    const node = nativeTargetNodes.value.find(item => item.id === id);
+    if (node) bus.emit('fleet:open-tasks', node.name);
 }
 function openAgentUpgrade() {
     if (busy.value || !selectedRows.value.some(row => row.state === 'approved')) return;

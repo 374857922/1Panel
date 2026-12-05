@@ -51,15 +51,18 @@ func(m *Management)BeginOperation(ctx context.Context,actor string,node Node,a f
 	return op,nil
 }
 func(m *Management)FinishOperation(ctx context.Context,id,state string)error{
-	if !validID(id)||(state!="confirmed"&&state!="unknown"&&state!="rejected"){return ErrInvalidInput}
+	if !validID(id)||(state!="confirmed"&&state!="unknown"&&state!="rejected"&&state!="submitted"){return ErrInvalidInput}
 	return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
 		var op Operation
-		if err:=tx.Where("id = ? AND state = ?",id,"started").Take(&op).Error;err!=nil{
+		if err:=tx.Where("id = ? AND state IN ?",id,[]string{"started","submitted"}).Take(&op).Error;err!=nil{
 			if err==gorm.ErrRecordNotFound{return ErrStateConflict}
 			return err
 		}
+		if op.State=="submitted"&&state=="submitted"{return nil}
 		now:=m.store.now().UTC()
-		if err:=transition(tx.Model(&Operation{}).Where("id = ? AND state = ?",id,"started").Updates(map[string]any{"state":state,"finished_at":now}));err!=nil{return err}
+		var finished *time.Time
+		if state!="submitted"{finished=&now}
+		if err:=transition(tx.Model(&Operation{}).Where("id = ? AND state = ?",id,op.State).Updates(map[string]any{"state":state,"finished_at":finished}));err!=nil{return err}
 		// The terminal outcome and its audit event are committed atomically.
 		return tx.Create(&AuditEvent{
 			Actor: op.Actor,
@@ -93,4 +96,12 @@ func(m *Management)BeginNativeOperation(ctx context.Context,actor string,node No
 		return tx.Create(&AuditEvent{Actor:actor,Action:resourceType+"."+action+".started",TargetID:node.ID,ResourceType:resourceType,ResourceID:resourceID,OperationID:op.ID,Outcome:"started",CreatedAt:op.CreatedAt}).Error
 	})
 	if err!=nil{return Operation{},err};return op,nil
+}
+
+func(m *Management) Operation(ctx context.Context,node,id string)(Operation,error){
+	if !validID(node)||!validID(id){return Operation{},ErrInvalidInput}
+	var op Operation
+	err:=m.store.db.WithContext(ctx).Where("id = ? AND node_id = ?",id,node).Take(&op).Error
+	if err==gorm.ErrRecordNotFound{return Operation{},ErrNotFound}
+	return op,err
 }
