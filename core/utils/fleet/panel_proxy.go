@@ -119,7 +119,7 @@ func NativeRequestIdentity(r *http.Request)(string,bool){
 	query,err:=url.ParseQuery(r.URL.RawQuery)
 	if err!=nil{return "",false}
 	headers,params:=r.Header.Values("X-Fleet-Node-ID"),query["fleetNodeId"]
-	if len(headers)>1||len(params)>1{return "",false}
+	if len(headers)>1||len(params)>1||len(query["operateNode"])>1{return "",false}
 	var h,q string
 	if len(headers)==1{h=headers[0];if h==""{return "",false}}
 	if len(params)==1{q=params[0];if q==""{return "",false}}

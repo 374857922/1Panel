@@ -80,7 +80,7 @@ import { useGlobalStore } from '@/composables/useGlobalStore';
 import RuntimeDiagnostics from './diagnostics/index.vue';
 import { useMediaQuery } from '@vueuse/core';
 
-const { currentNode } = useGlobalStore();
+const { currentNode, currentFleetNodeID, isXpackOrEE } = useGlobalStore();
 const isCompactTable = useMediaQuery('(max-width: 1024px)');
 const processStore = ProcessStore();
 processStore.restoreSearchState();
@@ -295,6 +295,7 @@ const search = () => {
 
 const stop = async (row: any) => {
     const targetNode = currentNode.value;
+    const fleetID = !isXpackOrEE.value && targetNode !== 'local' ? currentFleetNodeID.value : '';
     opRef.value.acceptParams({
         title: i18n.global.t('process.stopProcess'),
         names: [row.name],
@@ -303,8 +304,8 @@ const stop = async (row: any) => {
             i18n.global.t('process.stopProcess'),
         ]),
         api: (params) => {
-            if (currentNode.value !== targetNode) return Promise.reject(new Error('节点已切换，请重新选择进程'));
-            return stopProcess(params, targetNode);
+            if (currentNode.value !== targetNode || (fleetID && currentFleetNodeID.value !== fleetID)) return Promise.reject(new Error('节点已切换，请重新选择进程'));
+            return stopProcess(params, targetNode, fleetID);
         },
         params: { PID: row.PID },
         successMsg: i18n.global.t('commons.msg.operationSuccess'),

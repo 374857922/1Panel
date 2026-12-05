@@ -27,6 +27,7 @@ export const ProcessStore = defineStore('ProcessStore', () => {
     let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let initWebSocketToken = 0;
     let connectedNode = '';
+    let connectedFleetID = '';
     let snapshotController: AbortController | undefined;
     let snapshotErrorShown = false;
     const useSnapshot = () => !!connectedNode && connectedNode !== 'local' && !GlobalStore().isXpackOrEE;
@@ -116,6 +117,7 @@ export const ProcessStore = defineStore('ProcessStore', () => {
     const fetchSnapshot = async (type: 'ps' | 'net') => {
         if (snapshotController) { queuedRequestType = type; return; }
         const node = connectedNode;
+        const fleetID = connectedFleetID;
         const controller = new AbortController();
         snapshotController = controller;
         pendingRequestType = type;
@@ -127,13 +129,13 @@ export const ProcessStore = defineStore('ProcessStore', () => {
         const params = type === 'ps' ? { ...psSearch, pid: Number(psSearch.pid) || undefined } :
             { ...netSearch, processID: Number(netSearch.processID) || undefined, port: Number(netSearch.port) || undefined };
         try {
-            const res = await getProcessSnapshot(params, node, controller.signal);
-            if (snapshotController === controller && connectedNode === node && activePollingType.value === type) {
+            const res = await getProcessSnapshot(params, node, controller.signal, fleetID);
+            if (snapshotController === controller && connectedNode === node && connectedFleetID === fleetID && activePollingType.value === type) {
                 rows.value = Array.isArray(res.data) ? res.data : [];
                 snapshotErrorShown = false;
             }
         } catch {
-            if (snapshotController === controller && connectedNode === node) {
+            if (snapshotController === controller && connectedNode === node && connectedFleetID === fleetID) {
                 rows.value = [];
                 if (!controller.signal.aborted && !snapshotErrorShown) {
                     snapshotErrorShown = true;
@@ -148,7 +150,7 @@ export const ProcessStore = defineStore('ProcessStore', () => {
                 loading.value = false;
                 const queued = queuedRequestType;
                 queuedRequestType = null;
-                if (queued && activePollingType.value === queued && connectedNode === node) void fetchSnapshot(queued);
+                if (queued && activePollingType.value === queued && connectedNode === node && connectedFleetID === fleetID) void fetchSnapshot(queued);
             }
         }
     };
@@ -256,11 +258,14 @@ export const ProcessStore = defineStore('ProcessStore', () => {
             disconnectTimer = null;
         }
 
-        if (connectedNode !== currentNode) {
+        const store = GlobalStore();
+        const fleetID = !store.isXpackOrEE && currentNode !== 'local' ? store.currentFleetNodeID : '';
+        if (connectedNode !== currentNode || connectedFleetID !== fleetID) {
             closeWebSocket();
             psData.value = [];
             netData.value = [];
             connectedNode = currentNode;
+            connectedFleetID = fleetID;
         }
         connectionRefCount++;
         if (useSnapshot()) {
@@ -282,6 +287,7 @@ export const ProcessStore = defineStore('ProcessStore', () => {
                     psData.value = [];
                     netData.value = [];
                     connectedNode = '';
+                    connectedFleetID = '';
                 }
             }, 500);
         }
@@ -326,8 +332,9 @@ export const ProcessStore = defineStore('ProcessStore', () => {
         activePollingType.value = type;
 
         const node = connectedNode;
+        const fleetID = connectedFleetID;
         const sendInitial = () => {
-            if (node !== connectedNode || activePollingType.value !== type) return;
+            if (node !== connectedNode || fleetID !== connectedFleetID || activePollingType.value !== type) return;
             if (type === 'ps') {
                 sendPsMessage();
             } else {

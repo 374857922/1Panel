@@ -109,6 +109,17 @@ def main():
 
         check(name + " wrong identity rejected", reject_wrong_identity)
 
+        def reject_local_fallback():
+            try:
+                request("/settings/search", "local", {}, expected_id=node_id)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 409:
+                    return True
+                raise
+            raise ValueError("remote identity fell back to local Agent")
+
+        check(name + " local fallback rejected", reject_local_fallback)
+
         def health():
             result = request("/core/fleet/nodes/" + node_id + "/health")
             if result.get("connectivity") != "online" or result.get("health", {}).get("nodeId") != node_id:

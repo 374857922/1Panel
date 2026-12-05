@@ -32,9 +32,12 @@ import { stopProcess, getProcessSnapshot } from '@/api/modules/process';
 import { MsgError, MsgSuccess } from '@/utils/message';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 import { checkStreamAuth } from '@/utils/stream-auth';
-const { currentNode: globalCurrentNode, isXpackOrEE } = useGlobalStore();
+const { currentNode: globalCurrentNode, currentFleetNodeID, isXpackOrEE } = useGlobalStore();
 const targetNode = globalCurrentNode.value;
 const useSnapshot = targetNode !== 'local' && !isXpackOrEE.value;
+const targetFleetID = useSnapshot ? currentFleetNodeID.value : '';
+const sameTarget = () => globalCurrentNode.value === targetNode && (!useSnapshot || currentFleetNodeID.value === targetFleetID);
+let snapshotErrorShown = false;
 let snapshot: AbortController | undefined;
 
 const sshSearch = reactive({
@@ -127,15 +130,21 @@ const sendMsg = () => {
 
 const search = () => {
     if (useSnapshot) {
-        if (snapshot || globalCurrentNode.value !== targetNode) return;
+        if (snapshot || !sameTarget()) return;
         const controller = new AbortController();
         snapshot = controller;
-        void getProcessSnapshot({ ...sshSearch }, targetNode, controller.signal).then(res => {
-            if (snapshot === controller && globalCurrentNode.value === targetNode) data.value = Array.isArray(res.data) ? res.data : [];
+        void getProcessSnapshot({ ...sshSearch }, targetNode, controller.signal, targetFleetID).then(res => {
+            if (snapshot === controller && sameTarget()) {
+                data.value = Array.isArray(res.data) ? res.data : [];
+                snapshotErrorShown = false;
+            }
         }).catch(() => {
             if (snapshot === controller && !controller.signal.aborted) {
                 data.value = [];
-                MsgError('远程 SSH 会话读取失败，请检查节点连接和 Agent 版本。');
+                if (!snapshotErrorShown) {
+                    snapshotErrorShown = true;
+                    MsgError('远程 SSH 会话读取失败，请检查节点连接和 Agent 版本。');
+                }
             }
         }).finally(() => {
             if (snapshot === controller) { snapshot = undefined; loading.value = false; }
@@ -155,8 +164,8 @@ const stop = async (PID: number) => {
     })
         .then(async () => {
             try {
-                if (globalCurrentNode.value !== targetNode) throw new Error('节点已切换，请重新选择会话');
-                await stopProcess({ PID: PID }, targetNode);
+                if (!sameTarget()) throw new Error('节点已切换，请重新选择会话');
+                await stopProcess({ PID: PID }, targetNode, targetFleetID);
                 data.value = data.value.filter((item: any) => item.PID !== PID);
                 search();
                 MsgSuccess(i18n.global.t('commons.msg.operationSuccess'));

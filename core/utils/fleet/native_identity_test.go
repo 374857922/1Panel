@@ -15,6 +15,7 @@ func TestNativeRequestIdentity(t *testing.T) {
 		{"?fleetNodeId=a&fleetNodeId=a",nil,"",false},
 		{"",[]string{"a","a"},"",false},
 		{"?fleetNodeId=",nil,"",false},
+		{"?operateNode=edge&operateNode=other",nil,"",false},
 	}{
 		r:=httptest.NewRequest("GET","/api/v2/files/search"+tc.query,nil)
 		for _,h:=range tc.headers{r.Header.Add("X-Fleet-Node-ID",h)}

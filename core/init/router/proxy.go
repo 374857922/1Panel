@@ -100,6 +100,14 @@ func Proxy(policies ...agentProxyPolicy) gin.HandlerFunc {
 			useLocalAgent = nodeID == "local"
 		}
 
+		// A browser request carrying a Fleet enrollment identity must never
+		// silently fall through to the local Agent, even if its node name is
+		// lost or a conflicting operateNode query overrides the header.
+		if useLocalAgent && (len(c.Request.Header.Values("X-Fleet-Node-ID")) > 0 || c.Request.URL.Query().Has("fleetNodeId")) {
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": 409, "message": "Fleet identity cannot target the local Agent"})
+			return
+		}
+
 		apiReq := c.GetBool("API_AUTH")
 		terminalRevalidate := c.Query("terminalRevalidate") == "1" && isTerminalRevalidationEndpoint(reqPath)
 
