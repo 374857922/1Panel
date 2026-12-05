@@ -94,7 +94,7 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		endpoint,e:=fleet.ParseAgentEndpoint(n.Endpoint);if e!=nil{t.Fatal(e)}
 		k:=keys[n.ID]
 		client,e:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),k.cert,k.key,cp,n.ID,endpoint,m.AuthorizeAgentPeer);if e!=nil{t.Fatal(e)}
-		req:=httptest.NewRequest("GET","http://panel.invalid/api/v2/files/search?q=ok&operateNode=attacker",nil)
+		req:=httptest.NewRequest("GET","/api/v2/files/search?q=ok&operateNode=attacker",nil)
 		req.Header.Set("Cookie","session=secret");req.Header.Set("Authorization","Bearer secret");req.Header.Set("X-CSRF-Token","secret");req.Header.Set("X-Panel-User","admin")
 		w:=httptest.NewRecorder()
 		if e=fleet.ProxyPanelRequest(w,req,client,endpoint);e!=nil{t.Fatalf("native proxy %s: %v",n.Name,e)}

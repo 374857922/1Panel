@@ -42,7 +42,7 @@ func TestLocalPanelProxyHeaderBoundaryAndBody(t *testing.T){
 	})}
 	go server.Serve(listener);defer server.Close()
 	proxy:=NewLocalPanelProxy(socket)
-	req:=httptest.NewRequest("POST","http://core/api/v2/files/upload?q=x&operateNode=evil",strings.NewReader("payload"))
+	req:=httptest.NewRequest("POST","/api/v2/files/upload?q=x&operateNode=evil",strings.NewReader("payload"))
 	req.Header.Set("Cookie","session=secret");req.Header.Set("Authorization","Bearer secret");req.Header.Set("X-CSRF-Token","secret");req.Header.Set("X-Panel-User","admin")
 	w:=httptest.NewRecorder();proxy.ServeHTTP(w,req)
 	if w.Code!=201||w.Body.String()!="ok"||w.Header().Get("X-Op-Resolved")==""{t.Fatalf("proxy response %d %s",w.Code,w.Body.String())}
