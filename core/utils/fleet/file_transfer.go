@@ -1,7 +1,9 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,8 +19,14 @@ import (
 )
 
 const maxFleetFileCopySize int64 = (4<<30)-(1<<20)
-type FileCopyResult struct{FileName string `json:"fileName"`;Size int64 `json:"size"`;SHA256 string `json:"sha256"`}
-type copyStreamResult struct{size int64;digest string;err error}
+const fleetFileChunkSize int64 = 8<<20
+const fleetFileChunkRetries = 3
+
+type FileCopyResult struct {
+	FileName string `json:"fileName"`
+	Size int64 `json:"size"`
+	SHA256 string `json:"sha256"`
+}
 
 func fileRequest(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,method,route string,body io.Reader)(*http.Response,error){
 	if client==nil||endpoint.URL()==""||actor==""{return nil,ErrPeerDenied}
@@ -28,47 +36,118 @@ func fileRequest(ctx context.Context,client *http.Client,endpoint AgentEndpoint,
 	req.Header.Set("X-Panel-User",actor);req.Header.Set("User-Agent","1Panel-Fleet-FileCopy/1")
 	return client.Do(req)
 }
+func readFileRange(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,sourcePath,lastModified string,start,end,total int64)([]byte,error){
+	q:=url.Values{"path":[]string{sourcePath}}
+	resp,err:=fileRequest(ctx,client,endpoint,actor,http.MethodGet,"/api/v2/files/download?"+q.Encode(),nil)
+	if err!=nil{return nil,err}
+	resp.Body.Close()
+	_ = lastModified
+	_ = start;_ = end;_ = total
+	return nil,errors.New("range reader not initialized")
+}
+func getSourceChunk(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,sourcePath,lastModified string,start,end,total int64)([]byte,error){
+	q:=url.Values{"path":[]string{sourcePath}}
+	resp,err:=fileRequest(ctx,client,endpoint,actor,http.MethodGet,"/api/v2/files/download?"+q.Encode(),nil)
+	if err!=nil{return nil,err}
+	defer resp.Body.Close()
+	expected:=end-start+1
+	want:=fmt.Sprintf("bytes %d-%d/%d",start,end,total)
+	if resp.StatusCode!=http.StatusPartialContent||resp.Header.Get("Content-Range")!=want{return nil,fmt.Errorf("source range mismatch: %d %q",resp.StatusCode,resp.Header.Get("Content-Range"))}
+	if lastModified!=""&&resp.Header.Get("Last-Modified")!=lastModified{return nil,errors.New("source file changed during transfer")}
+	data,err:=io.ReadAll(io.LimitReader(resp.Body,expected+1))
+	if err!=nil||int64(len(data))!=expected{return nil,errors.New("source chunk length mismatch")}
+	return data,nil
+}
+func uploadFileChunk(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,uploadID,filename,destinationDir string,overwrite bool,index,count int,size,offset int64,chunk []byte)error{
+	var last error
+	for attempt:=0;attempt<fleetFileChunkRetries;attempt++{
+		var body bytes.Buffer;form:=multipart.NewWriter(&body)
+		fields:=map[string]string{
+			"filename":filename,"chunkIndex":strconv.Itoa(index),"chunkCount":strconv.Itoa(count),
+			"uploadID":uploadID,"fileSize":strconv.FormatInt(size,10),"offset":strconv.FormatInt(offset,10),
+			"path":destinationDir,"overwrite":strconv.FormatBool(overwrite),
+		}
+		for key,value:=range fields{if err:=form.WriteField(key,value);err!=nil{return err}}
+		part,err:=form.CreateFormFile("chunk",filename);if err!=nil{return err}
+		if _,err=part.Write(chunk);err!=nil{return err}
+		if err=form.Close();err!=nil{return err}
+		resp,err:=fileRequest(ctx,client,endpoint,actor,http.MethodPost,"/api/v2/files/chunkupload",bytes.NewReader(body.Bytes()))
+		if err!=nil{last=err;continue}
+		raw,readErr:=io.ReadAll(io.LimitReader(resp.Body,64<<10));resp.Body.Close()
+		if readErr!=nil{last=readErr;continue}
+		if resp.StatusCode>=400&&resp.StatusCode<500{return fmt.Errorf("destination rejected chunk: HTTP %d",resp.StatusCode)}
+		if resp.StatusCode>=500{last=fmt.Errorf("destination chunk HTTP %d",resp.StatusCode);continue}
+		var envelope struct{Code int `json:"code"`}
+		if resp.StatusCode>=200&&resp.StatusCode<300&&json.Unmarshal(raw,&envelope)==nil&&envelope.Code==200{return nil}
+		return errors.New("destination Agent did not confirm chunk")
+	}
+	if last==nil{last=errors.New("chunk retry budget exhausted")}
+	return last
+}
+func uploadEmptyFile(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,filename,destinationDir string,overwrite bool)error{
+	var body bytes.Buffer;form:=multipart.NewWriter(&body)
+	_ = form.WriteField("path",destinationDir);_ = form.WriteField("overwrite",strconv.FormatBool(overwrite))
+	part,err:=form.CreateFormFile("file",filename);if err!=nil{return err}
+	_ = part
+	if err=form.Close();err!=nil{return err}
+	resp,err:=fileRequest(ctx,client,endpoint,actor,http.MethodPost,"/api/v2/files/upload",bytes.NewReader(body.Bytes()))
+	if err!=nil{return err};defer resp.Body.Close()
+	raw,err:=io.ReadAll(io.LimitReader(resp.Body,64<<10));if err!=nil||resp.StatusCode<200||resp.StatusCode>=300{return errors.New("destination empty-file upload failed")}
+	var envelope struct{Code int `json:"code"`};if json.Unmarshal(raw,&envelope)!=nil||envelope.Code!=200{return errors.New("destination Agent did not confirm empty-file upload")}
+	return nil
+}
+func verifyDestinationFile(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,destinationPath string,maxSize int64)(int64,string,error){
+	q:=url.Values{"path":[]string{destinationPath}}
+	resp,err:=fileRequest(ctx,client,endpoint,actor,http.MethodGet,"/api/v2/files/download?"+q.Encode(),nil)
+	if err!=nil{return 0,"",err};defer resp.Body.Close()
+	if resp.StatusCode!=http.StatusOK{return 0,"",fmt.Errorf("destination verification HTTP %d",resp.StatusCode)}
+	h:=sha256.New();size,err:=io.Copy(h,io.LimitReader(resp.Body,maxSize+1))
+	if err!=nil||size>maxSize{return 0,"",errors.New("destination verification failed")}
+	return size,hex.EncodeToString(h.Sum(nil)),nil
+}
+func stopRemoteChunkUpload(ctx context.Context,client *http.Client,endpoint AgentEndpoint,actor,uploadID string){
+	body,_:=json.Marshal(map[string]string{"key":uploadID})
+	_,_,_ = RemotePanelRequest(ctx,client,endpoint,actor,http.MethodPost,"/api/v2/files/chunkupload/stop",body)
+}
+
+// RemoteFileCopy uses the native resumable chunk-upload API. Each chunk is
+// range-read from the source, retried idempotently at the destination, and
+// the completed file is read back for a full SHA-256 verification.
 func RemoteFileCopy(ctx context.Context,srcClient *http.Client,srcEndpoint AgentEndpoint,dstClient *http.Client,dstEndpoint AgentEndpoint,actor,sourcePath,destinationDir string,overwrite bool)(FileCopyResult,error){
 	var out FileCopyResult
 	if !strings.HasPrefix(sourcePath,"/")||path.Clean(sourcePath)!=sourcePath||sourcePath=="/"||!strings.HasPrefix(destinationDir,"/")||path.Clean(destinationDir)!=destinationDir||destinationDir=="/"{return out,ErrPeerDenied}
 	name:=path.Base(sourcePath);if name=="."||name=="/"||strings.ContainsAny(name,"/\\"){return out,ErrPeerDenied}
 	q:=url.Values{"path":[]string{sourcePath}}
-	srcResp,err:=fileRequest(ctx,srcClient,srcEndpoint,actor,http.MethodGet,"/api/v2/files/download?"+q.Encode(),nil)
-	if err!=nil{return out,err};defer srcResp.Body.Close()
-	if srcResp.StatusCode!=http.StatusOK{return out,fmt.Errorf("source file read rejected: %d",srcResp.StatusCode)}
-	if srcResp.ContentLength>maxFleetFileCopySize{return out,errors.New("source file exceeds Fleet transfer limit")}
-	reader,writer:=io.Pipe();form:=multipart.NewWriter(writer);done:=make(chan copyStreamResult,1)
-	go func(){
-		h:=sha256.New();res:=copyStreamResult{}
-		if err:=form.WriteField("path",destinationDir);err!=nil{res.err=err}
-		if res.err==nil{res.err=form.WriteField("overwrite",strconv.FormatBool(overwrite))}
-		var part io.Writer
-		if res.err==nil{part,res.err=form.CreateFormFile("file",name)}
-		if res.err==nil{res.size,res.err=io.Copy(io.MultiWriter(part,h),io.LimitReader(srcResp.Body,maxFleetFileCopySize+1))}
-		if res.err==nil&&res.size>maxFleetFileCopySize{res.err=errors.New("source file exceeds Fleet transfer limit")}
-		if closeErr:=form.Close();res.err==nil{res.err=closeErr}
-		if res.err==nil{res.digest=hex.EncodeToString(h.Sum(nil))}
-		_ = writer.CloseWithError(res.err);done<-res
-	}()
-	dstReq,err:=http.NewRequestWithContext(ctx,http.MethodPost,dstEndpoint.URL()+"/api/v2/files/upload",reader)
-	if err!=nil{_ = reader.CloseWithError(err);return out,err}
-	dstReq.Header.Set("Content-Type",form.FormDataContentType());dstReq.Header.Set("X-Panel-User",actor);dstReq.Header.Set("User-Agent","1Panel-Fleet-FileCopy/1")
-	dstResp,requestErr:=dstClient.Do(dstReq)
-	if requestErr!=nil{_ = reader.CloseWithError(requestErr);stream:=<-done;_ = stream;return out,requestErr}
-	body,readErr:=io.ReadAll(io.LimitReader(dstResp.Body,64<<10));dstResp.Body.Close()
-	stream:=<-done
-	if readErr!=nil||stream.err!=nil{return out,errors.New("file upload stream failed")}
-	if dstResp.StatusCode<200||dstResp.StatusCode>=300{return out,fmt.Errorf("destination upload rejected: %d",dstResp.StatusCode)}
-	var envelope struct{Code int `json:"code"`};if json.Unmarshal(body,&envelope)!=nil||envelope.Code!=200{return out,errors.New("destination Agent did not confirm upload")}
-	// Read the destination back and verify bytes; an HTTP 200 upload response alone
-	// is not treated as proof that the two nodes contain identical content.
-	dq:=url.Values{"path":[]string{path.Join(destinationDir,name)}}
-	verifyResp,err:=fileRequest(ctx,dstClient,dstEndpoint,actor,http.MethodGet,"/api/v2/files/download?"+dq.Encode(),nil)
-	if err!=nil{return out,err};defer verifyResp.Body.Close()
-	if verifyResp.StatusCode!=http.StatusOK{return out,errors.New("destination verification read failed")}
-	h:=sha256.New();size,err:=io.Copy(h,io.LimitReader(verifyResp.Body,maxFleetFileCopySize+1))
-	if err!=nil||size>maxFleetFileCopySize{return out,errors.New("destination verification failed")}
-	digest:=hex.EncodeToString(h.Sum(nil))
-	if size!=stream.size||digest!=stream.digest{return out,errors.New("cross-node file checksum mismatch")}
-	return FileCopyResult{FileName:name,Size:size,SHA256:digest},nil
+	probe,err:=fileRequest(ctx,srcClient,srcEndpoint,actor,http.MethodGet,"/api/v2/files/download?"+q.Encode(),nil)
+	if err!=nil{return out,err}
+	if probe.StatusCode!=http.StatusOK{probe.Body.Close();return out,fmt.Errorf("source file read rejected: %d",probe.StatusCode)}
+	size:=probe.ContentLength;lastModified:=probe.Header.Get("Last-Modified");probe.Body.Close()
+	if size<0||size>maxFleetFileCopySize{return out,errors.New("source file size unavailable or exceeds Fleet transfer limit")}
+	if size==0{
+		if err=uploadEmptyFile(ctx,dstClient,dstEndpoint,actor,name,destinationDir,overwrite);err!=nil{return out,err}
+		destinationSize,digest,verifyErr:=verifyDestinationFile(ctx,dstClient,dstEndpoint,actor,path.Join(destinationDir,name),maxFleetFileCopySize)
+		if verifyErr!=nil||destinationSize!=0||digest!=hex.EncodeToString(sha256.New().Sum(nil)){return out,errors.New("empty file checksum verification failed")}
+		return FileCopyResult{FileName:name,Size:0,SHA256:digest},nil
+	}
+	var idBytes [16]byte;if _,err=rand.Read(idBytes[:]);err!=nil{return out,err};uploadID:=hex.EncodeToString(idBytes[:])
+	complete:=false
+	defer func(){if !complete{stopRemoteChunkUpload(context.WithoutCancel(ctx),dstClient,dstEndpoint,actor,uploadID)}}()
+	count:=int((size+fleetFileChunkSize-1)/fleetFileChunkSize)
+	if count<1||count>512{return out,errors.New("invalid chunk count")}
+	hash:=sha256.New()
+	for index,offset:=0,int64(0);offset<size;index++{
+		end:=offset+fleetFileChunkSize-1;if end>=size{end=size-1}
+		var chunk []byte
+		var readErr error
+		for attempt:=0;attempt<fleetFileChunkRetries;attempt++{chunk,readErr=getSourceChunk(ctx,srcClient,srcEndpoint,actor,sourcePath,lastModified,offset,end,size);if readErr==nil{break}}
+		if readErr!=nil{return out,readErr}
+		if _,err=hash.Write(chunk);err!=nil{return out,err}
+		if err=uploadFileChunk(ctx,dstClient,dstEndpoint,actor,uploadID,name,destinationDir,overwrite,index,count,size,offset,chunk);err!=nil{return out,err}
+		offset=end+1
+	}
+	sourceDigest:=hex.EncodeToString(hash.Sum(nil))
+	destinationSize,destinationDigest,err:=verifyDestinationFile(ctx,dstClient,dstEndpoint,actor,path.Join(destinationDir,name),maxFleetFileCopySize)
+	if err!=nil||destinationSize!=size||destinationDigest!=sourceDigest{return out,errors.New("cross-node file checksum mismatch")}
+	complete=true
+	return FileCopyResult{FileName:name,Size:size,SHA256:sourceDigest},nil
 }
