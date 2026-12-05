@@ -160,7 +160,7 @@ const handleFavoriteChange = async () => {
 const loadNodes = async () => {
     loading.value = true;
     nodes.value = [];
-    if (!isAdmin.value) {
+    if (!isXpackOrEE.value && !isAdmin.value) {
         changeToLocal();
         loading.value = false;
         return;
@@ -253,7 +253,7 @@ const loadGlobalSetting = async (currentNode?: string) => {
 };
 
 const showNodes = () => {
-    return nodes.value.length > 1 && isAdmin.value;
+    return nodes.value.length > 1 && (isXpackOrEE.value || isAdmin.value);
 };
 
 const taskCount = ref(0);
