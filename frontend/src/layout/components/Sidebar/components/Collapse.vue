@@ -87,7 +87,9 @@ import { countExecutingTask } from '@/api/modules/log';
 import { MsgError, MsgSuccess } from '@/utils/message';
 import i18n from '@/lang';
 import { getAgentSettingInfo } from '@/api/modules/setting';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import type { Setting } from '@/api/interface/setting';
+import { clearOperateNodeOverride } from '@/utils/operate-node';
 import bus from '@/global/bus';
 import { logOutApi } from '@/api/modules/auth';
 import { submitSAML2Navigation } from '@/utils/saml2';
@@ -105,8 +107,8 @@ const currentUser = ref<Login.AuthInfo>();
 const { globalStore, currentNode, currentNodeAddr, defaultNetwork, entrance, isEnterprise, isXpackOrEE, isAdmin } =
     useGlobalStore();
 const menuStore = MenuStore();
-const nodes = ref([]);
-const nodeOptions = ref([]);
+const nodes = ref<Setting.NodeItem[]>([]);
+const nodeOptions = ref<Setting.NodeItem[]>([]);
 const loading = ref();
 const switchingNode = ref(false);
 const popoverVisible = ref(false);
@@ -128,7 +130,7 @@ const loadCurrentName = () => {
         if (currentNode.value === 'local') {
             return globalStore.getMasterAlias();
         }
-        return currentNode.value;
+        return nodes.value.find(item => item.name === currentNode.value)?.displayName || currentNode.value;
     }
     return globalStore.getMasterAlias();
 };
@@ -159,7 +161,6 @@ const handleFavoriteChange = async () => {
 
 const loadNodes = async () => {
     loading.value = true;
-    nodes.value = [];
     if (!isXpackOrEE.value && !isAdmin.value) {
         changeToLocal();
         loading.value = false;
@@ -167,31 +168,49 @@ const loadNodes = async () => {
     }
     await listNodes('all')
         .then(async (res) => {
+            if (!res?.length && !isXpackOrEE.value) {
+                // A failed selector request must not retarget a remote page to local.
+                nodes.value = currentNode.value !== 'local' ? [localNodeOption()] : [];
+                nodeOptions.value = nodes.value;
+                return;
+            }
             nodes.value = res || [];
             if (nodes.value.length === 0) {
                 setDefaultNodeInfo();
             }
             nodeOptions.value = nodes.value || [];
-            if (currentNode.value && currentNode.value !== "local") {
+            if (isXpackOrEE.value && currentNode.value && currentNode.value !== "local") {
                 const activeNode = nodes.value.find((item) => item.name === currentNode.value);
                 if (!activeNode || !activeNode.isBound || activeNode.status !== "Healthy") {
                     await changeNode("local");
                 }
             }
-            loading.value = false;
         })
         .catch(() => {
-            setDefaultNodeInfo();
-            loading.value = false;
-        });
+            if (isXpackOrEE.value) setDefaultNodeInfo();
+        })
+        .finally(() => { loading.value = false; });
 };
-const changeNode = async (command: string) => {
-    if (currentNode.value === command || switchingNode.value) {
-        return;
-    }
+const localNodeOption = (): Setting.NodeItem => ({
+    id: 'local', name: 'local', addr: '127.0.0.1', status: 'Healthy',
+    version: '', isXpack: false, isBound: true,
+});
+
+// Both the native selector and Fleet shortcuts enter this same switch flow.
+// Destinations are existing 1Panel routes, not a new set of remote APIs.
+const fleetRoutes = new Set(['home', 'File', 'ContainerItem', 'Website', 'MySQL', 'AppInstalled', 'FirewallPort', 'CronjobItem', 'FleetManagement']);
+const changeNode = async (command: string, destination = 'home', forceNavigate = false) => {
+    if (switchingNode.value || (currentNode.value === command && !forceNavigate)) return;
+    if (!fleetRoutes.has(destination)) return;
     switchingNode.value = true;
     emit('nodeSwitching', true);
     try {
+        if (!isXpackOrEE.value) {
+            if (!isAdmin.value) return;
+            const fresh = await listNodes('all');
+            nodes.value = fresh.length ? fresh : [localNodeOption()];
+            nodeOptions.value = nodes.value;
+        }
         for (const item of nodes.value) {
             if (item.name == command) {
                 if (command == 'local') {
@@ -203,12 +222,13 @@ const changeNode = async (command: string) => {
                         globalStore.isProductPro = false;
                         globalStore.productProExpires = 0;
                     }
+                    clearOperateNodeOverride();
                     currentNode.value = 'local';
                     currentNodeAddr.value = item.addr;
                     localStorage.removeItem('dashboardCache');
                     localStorage.removeItem('upgradeChecked');
                     loadProductProFromDB();
-                    routerToNameWithQuery('home', { t: Date.now() });
+                    await routerToNameWithQuery(destination, { t: Date.now(), uncached: 'true' });
                     return;
                 }
                 if (!item.isBound) {
@@ -220,7 +240,8 @@ const changeNode = async (command: string) => {
                     return;
                 }
                 const remoteSettings = await getAgentSettingInfo(command);
-                if (!remoteSettings?.data?.systemVersion || props.version != remoteSettings.data.systemVersion) {
+                const expectedVersion = isXpackOrEE.value ? props.version : (await getAgentSettingInfo('local'))?.data?.systemVersion;
+                if (!remoteSettings?.data?.systemVersion || !expectedVersion || expectedVersion !== remoteSettings.data.systemVersion) {
                     MsgError(i18n.global.t('setting.versionNotSame'));
                     return;
                 }
@@ -230,16 +251,21 @@ const changeNode = async (command: string) => {
                     globalStore.isProductPro = false;
                     globalStore.productProExpires = 0;
                 }
+                clearOperateNodeOverride();
+                defaultNetwork.value = remoteSettings.data.defaultNetwork;
                 currentNode.value = command;
                 currentNodeAddr.value = item.addr;
                 if (isEnterprise.value) {
                     await loadCurrentUser(command);
                 }
                 loadProductProFromDB();
-                routerToNameWithQuery('home', { t: Date.now() });
+                await routerToNameWithQuery(destination, { t: Date.now(), uncached: 'true' });
                 return;
             }
         }
+        MsgError(i18n.global.t('xpack.node.nodeUnhealthyHelper'));
+    } catch {
+        MsgError(i18n.global.t('xpack.node.nodeUnhealthyHelper'));
     } finally {
         switchingNode.value = false;
         emit('nodeSwitching', false);
@@ -253,7 +279,7 @@ const loadGlobalSetting = async (currentNode?: string) => {
 };
 
 const showNodes = () => {
-    return nodes.value.length > 1 && (isXpackOrEE.value || isAdmin.value);
+    return (nodes.value.length > 1 || currentNode.value !== 'local') && (isXpackOrEE.value || isAdmin.value);
 };
 
 const taskCount = ref(0);
@@ -310,11 +336,20 @@ const changeUserInfo = () => {
 
 defineExpose({ openUserInfo: changeUserInfo, logout });
 
+const openFleetNode = (request: { name: string; route: string }) => {
+    if (isXpackOrEE.value || !isAdmin.value || !request || !fleetRoutes.has(request.route)) return;
+    popoverVisible.value = false;
+    nodeDrawerVisible.value = false;
+    void changeNode(request.name, request.route, true);
+};
+
 onMounted(() => {
+    bus.on('fleet:open-node', openFleetNode);
     loadNodes();
     checkTask();
     loadCurrentUser();
 });
+onUnmounted(() => { bus.off('fleet:open-node'); });
 </script>
 
 <style scoped lang="scss">
