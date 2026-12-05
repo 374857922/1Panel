@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"time"
 )
 
@@ -25,6 +26,8 @@ type Health struct{
 	UptimeSeconds int64 `json:"uptimeSeconds"`
 	Resources *Resources `json:"resources,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
+	Version string `json:"version,omitempty"`
+	BuildRevision string `json:"buildRevision,omitempty"`
 }
 
 // PinnedCoreAuthorizer retains its public name for compatibility, but the
@@ -60,7 +63,7 @@ func HealthHandlerWithCapabilities(p Pairing,check PeerAuthorizer,capabilities [
 		}
 		host,_:=os.Hostname()
 		w.Header().Set("Content-Type","application/json")
-		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:runtime.GOOS,Arch:runtime.GOARCH,CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second),Resources:collectResources(r.Context()),Capabilities:append([]string(nil),capabilities...)})
+		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:runtime.GOOS,Arch:runtime.GOARCH,CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second),Resources:collectResources(r.Context()),Capabilities:append([]string(nil),capabilities...),Version:buildVersion(),BuildRevision:buildRevision()})
 	}),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
 }
 
@@ -76,10 +79,13 @@ func ProbeHealth(ctx context.Context,client *http.Client,endpoint AgentEndpoint,
 	if resp.StatusCode!=200{return result,bad}
 	data,err:=io.ReadAll(io.LimitReader(resp.Body,16385))
 	if err!=nil||len(data)>16384{return result,bad}
-	if json.Unmarshal(data,&result)!=nil||result.NodeID!=nodeID||result.Protocol!=ProtocolVersion||result.CPUs<1||result.CPUs>65536||result.UptimeSeconds<0||len(result.Hostname)>255||len(result.OS)>32||len(result.Arch)>32{return Health{},bad}
+	if json.Unmarshal(data,&result)!=nil||result.NodeID!=nodeID||result.Protocol!=ProtocolVersion||result.CPUs<1||result.CPUs>65536||result.UptimeSeconds<0||len(result.Hostname)>255||len(result.OS)>32||len(result.Arch)>32||len(result.Version)>128||len(result.BuildRevision)>64{return Health{},bad}
 	if result.Resources!=nil&&!result.Resources.Valid(){return Health{},bad}
 	if len(result.Capabilities)>8{return Health{},bad}
 	seen:=make(map[string]bool,len(result.Capabilities))
 	for _,capability:=range result.Capabilities{if (capability!="docker"&&capability!="panel-proxy"&&capability!="terminal-proxy")||seen[capability]{return Health{},bad};seen[capability]=true}
 	return result,nil
 }
+ 
+func buildVersion() string { if info,ok:=debug.ReadBuildInfo();ok&&info.Main.Version!=""&&info.Main.Version!="(devel)"{return info.Main.Version};return "devel" }
+func buildRevision() string { if info,ok:=debug.ReadBuildInfo();ok{for _,s:=range info.Settings{if s.Key=="vcs.revision"&&len(s.Value)>=7{return s.Value[:12]}}};return "" }

@@ -10,15 +10,20 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func(a API)clientForNode(ctx context.Context,n registry.Node)(*http.Client,fleet.AgentEndpoint,error){
+	var zero fleet.AgentEndpoint
+	if n.State!=registry.Approved||a.LoadCA==nil||a.LoadClient==nil{return nil,zero,registry.ErrStateConflict}
+	cp,ca,err:=a.LoadCA();if err!=nil||ca==nil{return nil,zero,fleet.ErrPeerDenied}
+	if _,err=a.Store.GetCertificate(ctx,n.ID);err!=nil{return nil,zero,err}
+	endpoint,err:=fleet.ParseAgentEndpoint(n.Endpoint);if err!=nil||endpoint.URL()!=n.Endpoint{return nil,zero,fleet.ErrPeerDenied}
+	cert,key,err:=a.LoadClient(cp,n.ID,ca.CertificatePEM());if err!=nil{return nil,zero,err}
+	client,err:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),cert,key,cp,n.ID,endpoint,a.Store.AuthorizeAgentPeer)
+	if err!=nil{return nil,zero,err}
+	return client,endpoint,nil
+}
 func(a API)dockerClient(c *gin.Context)(*http.Client,fleet.AgentEndpoint,registry.Node,bool){
-	cp,ca,n,_,endpoint,yes:=a.loadNode(c)
-	if !yes{return nil,endpoint,n,false}
-	if a.LoadClient==nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return nil,endpoint,n,false}
-	roots:=ca.CertificatePEM()
-	cert,key,err:=a.LoadClient(cp,n.ID,roots)
-	if err!=nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return nil,endpoint,n,false}
-	client,err:=fleet.NewCoreHTTPClient(roots,cert,key,cp,n.ID,endpoint,a.Store.AuthorizeAgentPeer)
-	if err!=nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return nil,endpoint,n,false}
+	n,err:=a.Store.Get(c.Request.Context(),c.Param("id"));if err!=nil{result(c,nil,err);return nil,fleet.AgentEndpoint{},n,false}
+	client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{fail(c,503,"FLEET_CLIENT_UNAVAILABLE");return nil,endpoint,n,false}
 	return client,endpoint,n,true
 }
 func(a API)containers(c *gin.Context){

@@ -56,6 +56,11 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/nodes/:id/docker/containers",a.containers)
 	g.POST("/nodes/:id/docker/action",a.containerAction)
 	g.GET("/nodes/:id/operations",a.operations)
+	g.GET("/nodes/:id/metrics",a.metrics)
+	g.GET("/inventory/containers",a.containerInventory)
+	g.POST("/batch/docker/action",a.batchDockerAction)
+	g.POST("/batch/native",a.batchNative)
+	g.POST("/transfer/file",a.transferFile)
 }
 
 func (a API) guard(c *gin.Context){
@@ -72,7 +77,8 @@ func (a API) guard(c *gin.Context){
 	if c.Request.Method!=http.MethodGet && c.Request.URL.RawQuery!=""{fail(c,400,"FLEET_INVALID_INPUT");return}
 	c.Set("fleet.actor",actor)
 	budget:=10*time.Second
-	if c.FullPath()=="/api/v2/core/fleet/nodes/:id/docker/action"||c.Request.Method==http.MethodPost&&strings.HasSuffix(c.FullPath(),"/nodes/:id/docker/action"){budget=45*time.Second}
+	if strings.HasSuffix(c.FullPath(),"/docker/action")||strings.HasSuffix(c.FullPath(),"/batch/docker/action"){budget=90*time.Second}
+	if strings.HasSuffix(c.FullPath(),"/batch/native")||strings.HasSuffix(c.FullPath(),"/transfer/file"){budget=30*time.Minute}
 	ctx,cancel:=context.WithTimeout(c.Request.Context(),budget)
 	defer cancel()
 	c.Request=c.Request.WithContext(ctx)

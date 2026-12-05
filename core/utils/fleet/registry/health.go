@@ -10,8 +10,29 @@ import (
 )
 
 const FreshFor=3*time.Minute
+const MetricRetention=14*24*time.Hour
 
 func MigrateHealth(db *gorm.DB)error{return db.AutoMigrate(&Node{})}
+
+type MetricSample struct {
+	ID uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	NodeID string `gorm:"not null;size:36;index:idx_fleet_metric_node_time,priority:1" json:"nodeId"`
+	ObservedAt time.Time `gorm:"not null;index:idx_fleet_metric_node_time,priority:2" json:"observedAt"`
+	CPUPercent *float64 `json:"cpuPercent,omitempty"`
+	MemoryPercent *float64 `json:"memoryPercent,omitempty"`
+	MemoryTotal uint64 `json:"memoryTotal"`
+	MemoryAvailable uint64 `json:"memoryAvailable"`
+	RootDiskPercent *float64 `json:"rootDiskPercent,omitempty"`
+	RootDiskTotal uint64 `json:"rootDiskTotal"`
+	RootDiskFree uint64 `json:"rootDiskFree"`
+	Load1 *float64 `json:"load1,omitempty"`
+	Load5 *float64 `json:"load5,omitempty"`
+	Load15 *float64 `json:"load15,omitempty"`
+	NetworkBytesSent uint64 `json:"networkBytesSent"`
+	NetworkBytesRecv uint64 `json:"networkBytesRecv"`
+}
+func(MetricSample)TableName()string{return "fleet_metric_samples"}
+func MigrateMetrics(db *gorm.DB)error{return db.AutoMigrate(&MetricSample{})}
 
 type HealthStatus struct {
 	NodeID string `json:"nodeId"`
@@ -56,7 +77,28 @@ func (m *Management) RecordProbe(ctx context.Context,n Node,started time.Time,st
 		values["health_json"]=string(b)
 		values["last_seen_at"]=started.UTC()
 	}
-	return transition(m.store.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND state = ? AND probe_generation = ? AND (last_probe_at IS NULL OR last_probe_at < ?)",n.ID,Approved,n.ProbeGeneration,started.UTC()).
-		UpdateColumns(values))
+	return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
+		updated:=tx.Model(&Node{}).Where("id = ? AND state = ? AND probe_generation = ? AND (last_probe_at IS NULL OR last_probe_at < ?)",n.ID,Approved,n.ProbeGeneration,started.UTC()).UpdateColumns(values)
+		if err:=transition(updated);err!=nil{return err}
+		if h!=nil&&h.Resources!=nil{
+			r:=h.Resources
+			sample:=MetricSample{NodeID:n.ID,ObservedAt:started.UTC(),CPUPercent:r.CPUPercent,MemoryPercent:r.MemoryPercent,MemoryTotal:r.MemoryTotal,MemoryAvailable:r.MemoryAvailable,RootDiskPercent:r.RootDiskPercent,RootDiskTotal:r.RootDiskTotal,RootDiskFree:r.RootDiskFree,Load1:r.Load1,Load5:r.Load5,Load15:r.Load15,NetworkBytesSent:r.NetworkBytesSent,NetworkBytesRecv:r.NetworkBytesRecv}
+			if err:=tx.Create(&sample).Error;err!=nil{return err}
+			if err:=tx.Where("node_id = ? AND observed_at < ?",n.ID,started.UTC().Add(-MetricRetention)).Delete(&MetricSample{}).Error;err!=nil{return err}
+		}
+		return nil
+	})
+}
+
+func(m *Management)Metrics(ctx context.Context,nodeID string,from,to time.Time,limit int)([]MetricSample,error){
+	if !validID(nodeID)||limit<1||limit>1000{return nil,ErrInvalidInput}
+	now:=m.store.now().UTC()
+	if to.IsZero(){to=now}
+	if from.IsZero(){from=to.Add(-24*time.Hour)}
+	if to.After(now.Add(5*time.Minute))||!from.Before(to)||to.Sub(from)>MetricRetention{return nil,ErrInvalidInput}
+	if _,err:=m.store.Get(ctx,nodeID);err!=nil{return nil,err}
+	items:=make([]MetricSample,0)
+	err:=m.store.db.WithContext(ctx).Where("node_id = ? AND observed_at >= ? AND observed_at <= ?",nodeID,from.UTC(),to.UTC()).Order("observed_at DESC").Limit(limit).Find(&items).Error
+	for i,j:=0,len(items)-1;i<j;i,j=i+1,j-1{items[i],items[j]=items[j],items[i]}
+	return items,err
 }
