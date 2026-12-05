@@ -11,7 +11,8 @@ if [ ! -f "$PREVIOUS" ] || [ -L "$PREVIOUS" ] || [ ! -x "$PREVIOUS" ]; then
     exit 1
 fi
 fleet_check_binary "$PREVIOUS"
-TMP=$BIN.rollback.$
+fleet_require_tools mktemp install mv rm
+TMP=$(mktemp /usr/local/sbin/.fleet-agent-rollback.XXXXXX)
 trap 'rm -f "$TMP"' EXIT HUP INT TERM
 install -o root -g root -m 0755 "$PREVIOUS" "$TMP"
 mv -f "$TMP" "$BIN"

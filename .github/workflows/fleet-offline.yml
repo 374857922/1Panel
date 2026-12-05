@@ -33,6 +33,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Test offline archive verifier
+        run: python3 scripts/fleet-agent/test_verify_offline.py
       - name: Build actual frontend
         working-directory: frontend
         run: npm ci && npm run build:pro && npm run type-check
@@ -53,6 +55,9 @@ jobs:
           printf '%s  %s\n' "$hash" "$target" | sha256sum -c -
           chmod 755 "$target"
           sh scripts/fleet-agent/package-offline.sh "$ARCH" "$hash"
+          archive="dist/1panel-fleet-linux-$ARCH-$(git rev-parse HEAD).tar.gz"
+          digest=$(sha256sum "$archive")
+          python3 scripts/fleet-agent/verify-offline.py "$archive" --sha256 "${digest%% *}" --arch "$ARCH" --stage "$RUNNER_TEMP/verified-fleet-$ARCH"
       - uses: actions/upload-artifact@v4
         with:
           name: 1panel-fleet-linux-${{ matrix.arch }}-offline

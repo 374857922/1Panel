@@ -48,6 +48,8 @@ jobs:
           cache-dependency-path: |
             core/go.sum
             agent/go.sum
+      - name: Test offline archive verification
+        run: python3 scripts/fleet-agent/test_verify_offline.py
       - name: Assert native runner architecture
         env:
           TARGET: ${{ matrix.arch }}

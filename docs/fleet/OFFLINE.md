@@ -39,3 +39,12 @@ already enrolled node use the signed Fleet Agent upgrade mechanism instead
 of replacing it using bootstrap. Validate every service and Core mTLS
 connectivity before moving to another node. Native coordinated database
 migration and unattended rollback remain separate work.
+
+### Safe staging before a coordinated maintenance window
+
+Obtain the verifier from a separately trusted copy of the repository, not from the unverified bundle. On the target use:
+
+```sh
+python3 verify-offline.py bundle.tar.gz --sha256 TRUSTED_ARCHIVE_SHA256 --arch arm64 --stage ./verified-fleet
+```
+The verifier copies and hashes the same archive bytes, rejects traversal, symlinks, hard links, duplicate members, unexpected files, missing manifest entries and wrong ELF architectures, and stages all four checked binaries in a new private directory. It never executes them or modifies the existing installation. A hash taken from the same untrusted transfer is not independent authentication. The manual packaging workflow tests verification on its output before upload; a complete signed release and native maintenance transaction are still separate work.
