@@ -45,5 +45,9 @@
 - `ParseAgentEndpoint`: accepts only explicit-port HTTPS endpoints on private/overlay IP addresses; rejects hostnames, public IPs, credentials, paths, query strings, fragments, and unsafe address classes.
 - `GenerateEnrollmentToken`: generates a 256-bit URL-safe enrollment secret.
 - `HashEnrollmentToken` / `VerifyEnrollmentToken`: validate canonical token encoding and compare token hashes in constant time.
+- `NewCertificateAuthority` / `LoadCertificateAuthority`: create and load a P-256 private CA; private-key PEM is explicitly sensitive.
+- `GenerateAgentKeyAndCSR`: generate the Agent key locally; only the CSR should be sent to Core.
+- `IssueAgentCertificate` / `IssueControlPlaneClientCertificate`: issue node-bound server and per-node Core client certificates using registry-approved identity values.
+- `VerifyAgentCertificate` / `VerifyControlPlaneClientCertificate`: verify the CA chain, EKU, node/control-plane URI identity, certificate lifetime, and registered IP SAN.
 
 Persistence must store only the token hash. Expiry, single-use consumption, rate limiting, and operator approval are responsibilities of the enrollment service and database transaction; the utility package does not claim to enforce them.
