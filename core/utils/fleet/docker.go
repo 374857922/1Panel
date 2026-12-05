@@ -79,10 +79,12 @@ func decodeBounded(r io.Reader,limit int64,v any)error{
 // explicit Docker operations when enabled by the local host administrator.
 func AgentHandler(p Pairing,check PeerAuthorizer,backend DockerBackend)http.Handler{return AgentHandlerWithPanelProxy(p,check,backend,nil)}
 
-func AgentHandlerWithPanelProxy(p Pairing,check PeerAuthorizer,backend DockerBackend,panelProxy http.Handler)http.Handler{
-	capabilities:=make([]string,0,2)
+func AgentHandlerWithPanelProxy(p Pairing,check PeerAuthorizer,backend DockerBackend,panelProxy http.Handler,upgrades ...http.Handler)http.Handler{
+	capabilities:=make([]string,0,4)
 	if backend!=nil{capabilities=append(capabilities,"docker")}
 	if panelProxy!=nil{capabilities=append(capabilities,"panel-proxy","terminal-proxy")}
+	var upgrade http.Handler
+	if len(upgrades)>0&&upgrades[0]!=nil{capabilities=append(capabilities,"agent-upgrade");upgrade=GuardAgentRequests(upgrades[0],[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)}
 	health:=HealthHandlerWithCapabilities(p,check,capabilities)
 	var panel http.Handler
 	if panelProxy!=nil{panel=GuardAgentRequests(panelProxy,[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)}
@@ -115,6 +117,7 @@ func AgentHandlerWithPanelProxy(p Pairing,check PeerAuthorizer,backend DockerBac
 	}),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		if r.URL.Path==HealthPath{health.ServeHTTP(w,r);return}
+		if r.URL.Path==AgentUpgradePath{if upgrade!=nil&&r.Method==http.MethodPost{upgrade.ServeHTTP(w,r)}else{http.NotFound(w,r)};return}
 		if panel!=nil&&(PanelAgentRequestAllowed(r.Method,r.URL,r.Header)||TerminalRoute(r.Method,r.URL)){panel.ServeHTTP(w,r);return}
 		ops.ServeHTTP(w,r)
 	})

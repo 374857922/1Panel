@@ -26,6 +26,8 @@ func run()error{
 	caFP:=flag.String("ca-fingerprint","","independently verified SHA-256 root certificate fingerprint")
 	dockerEnabled:=flag.Bool("docker",false,"enable typed local Docker management (root-equivalent socket access)")
 	panelEnabled:=flag.Bool("panel-proxy",false,"enable allowlisted native 1Panel Agent API proxy over the local Unix socket")
+	updateKeyFile:=flag.String("update-pubkey-file","/etc/1panel/fleet-agent/update.pub","optional Ed25519 public key for signed Fleet Agent self-updates")
+	updateBinary:=flag.String("update-binary","/usr/local/sbin/fleet-agent","Fleet Agent executable path for atomic signed updates")
 	flag.Parse()
 	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] [-docker] [-panel-proxy] init|csr|install|serve")}
 	switch flag.Arg(0){
@@ -69,7 +71,14 @@ func run()error{
 			if e!=nil||st.Mode()&os.ModeSocket==0{return errors.New("panel proxy requires the local 1Panel Agent Unix socket at "+fleet.DefaultPanelAgentSocket)}
 			panel=fleet.NewLocalPanelProxy(fleet.DefaultPanelAgentSocket)
 		}
-		server:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandlerWithPanelProxy(p,check,docker,panel),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Minute,WriteTimeout:30*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16<<10}
+		var upgrade http.Handler
+		if *updateKeyFile!=""{
+			if _,e:=os.Lstat(*updateKeyFile);e==nil{
+				pub,e:=fleet.LoadUpdatePublicKey(*updateKeyFile);if e!=nil{return e}
+				upgrade=fleet.NewAgentUpgradeHandler(*updateBinary,pub,func(){_ = syscall.Kill(os.Getpid(),syscall.SIGTERM)})
+			}else if !os.IsNotExist(e){return e}
+		}
+		server:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandlerWithPanelProxy(p,check,docker,panel,upgrade),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Minute,WriteTimeout:30*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16<<10}
 		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 		defer stop()
 		done:=make(chan struct{})

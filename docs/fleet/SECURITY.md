@@ -75,3 +75,28 @@ The service is still privileged. A vulnerability in the Agent process or a compr
 8. **Real-host validation required:** Test distinct servers, different architectures, latency/loss, firewall rules, agent restarts, Core restarts and large transfers before production use.
 
 Do not weaken the allowlist or disable certificate verification to make a route work. Add a narrowly scoped route with tests and a security review.
+
+
+## Signed Fleet Agent self-updates
+
+Remote self-update is disabled unless a root-owned, non-writable Ed25519 public-key
+file exists at `/etc/1panel/fleet-agent/update.pub`. The Core and every Agent must
+use the same public key. The Agent accepts only a bounded Linux ELF binary whose
+SHA-256 and version/platform manifest are signed by that key. It writes a temporary
+file beside the existing executable, validates the ELF architecture, fsyncs and
+atomically renames it. No shell script, URL fetch, arbitrary path, or command is
+accepted. The service restarts under systemd and Core verifies the reported build
+version before continuing a rolling update.
+
+Generate a dedicated keypair outside the repository:
+
+```sh
+openssl genpkey -algorithm ED25519 -out fleet-update-private.pem
+openssl pkey -in fleet-update-private.pem -pubout -out fleet-update-public.pem
+openssl pkey -pubin -in fleet-update-public.pem -outform DER | tail -c 32 | base64 -w0
+```
+
+Install the PEM public key as root-owned mode 0600 at
+`/etc/1panel/fleet-agent/update.pub` on each target. Configure the Core
+environment variable `1PANEL_FLEET_UPDATE_PUBKEY` with the base64 raw 32-byte
+public key. Store the private key only in a protected CI secret; never commit it.

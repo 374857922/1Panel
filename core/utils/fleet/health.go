@@ -14,6 +14,7 @@ import (
 )
 
 const HealthPath="/fleet/v1/health"
+const AgentUpgradePath="/fleet/v1/agent/upgrade"
 const ProtocolVersion=1
 
 type Health struct{
@@ -83,9 +84,12 @@ func ProbeHealth(ctx context.Context,client *http.Client,endpoint AgentEndpoint,
 	if result.Resources!=nil&&!result.Resources.Valid(){return Health{},bad}
 	if len(result.Capabilities)>8{return Health{},bad}
 	seen:=make(map[string]bool,len(result.Capabilities))
-	for _,capability:=range result.Capabilities{if (capability!="docker"&&capability!="panel-proxy"&&capability!="terminal-proxy")||seen[capability]{return Health{},bad};seen[capability]=true}
+	for _,capability:=range result.Capabilities{if (capability!="docker"&&capability!="panel-proxy"&&capability!="terminal-proxy"&&capability!="agent-upgrade")||seen[capability]{return Health{},bad};seen[capability]=true}
 	return result,nil
 }
  
-func buildVersion() string { if info,ok:=debug.ReadBuildInfo();ok&&info.Main.Version!=""&&info.Main.Version!="(devel)"{return info.Main.Version};return "devel" }
-func buildRevision() string { if info,ok:=debug.ReadBuildInfo();ok{for _,s:=range info.Settings{if s.Key=="vcs.revision"&&len(s.Value)>=7{return s.Value[:12]}}};return "" }
+var FleetBuildVersion = "devel"
+var FleetBuildRevision = ""
+
+func buildVersion() string { if FleetBuildVersion!=""&&FleetBuildVersion!="devel"{return FleetBuildVersion};if info,ok:=debug.ReadBuildInfo();ok&&info.Main.Version!=""&&info.Main.Version!="(devel)"{return info.Main.Version};return "devel" }
+func buildRevision() string { if FleetBuildRevision!=""{return FleetBuildRevision};if info,ok:=debug.ReadBuildInfo();ok{for _,s:=range info.Settings{if s.Key=="vcs.revision"&&len(s.Value)>=7{return s.Value[:12]}}};return "" }

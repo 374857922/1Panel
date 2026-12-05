@@ -92,3 +92,6 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [ ] Stable API and release policy.
 
 **Production gate:** do not merge into `main` or expose the Agent listener publicly until the CI suite passes, real-host tests are complete, credential rotation/revocation is designed, and the privileged API bridge has undergone security review.
+
+- [x] Signed Fleet Agent self-update handler, atomic replacement and systemd restart hook.
+- [ ] Release signing key provisioning, signed amd64/arm64 artifacts and production rollout validation.

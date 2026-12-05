@@ -12,8 +12,8 @@ User=root
 Group=root
 UMask=0077
 ExecStartPre=/usr/bin/test -S /etc/1panel/agent.sock
-ExecStart=/usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent -panel-proxy serve
-Restart=on-failure
+ExecStart=/usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent -panel-proxy -update-pubkey-file /etc/1panel/fleet-agent/update.pub -update-binary /usr/local/sbin/fleet-agent serve
+Restart=always
 RestartSec=5s
 TimeoutStartSec=30s
 TimeoutStopSec=15s
@@ -36,6 +36,7 @@ RestrictRealtime=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallArchitectures=native
 ReadOnlyPaths=/etc/1panel/fleet-agent
+ReadWritePaths=/usr/local/sbin
 
 [Install]
 WantedBy=multi-user.target
