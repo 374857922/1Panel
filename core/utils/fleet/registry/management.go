@@ -271,11 +271,36 @@ func (m *Management) Audit(ctx context.Context,after uint64,limit int)([]AuditEv
 	return items,err
 }
 
+// RecentAudit returns a page newest first. A zero cursor starts at the latest event.
+func (m *Management) RecentAudit(ctx context.Context, before uint64, limit int) ([]AuditEvent, error) {
+	if limit < 1 || limit > 100 || before > 1<<63-1 {
+		return nil, ErrInvalidInput
+	}
+	items := make([]AuditEvent, 0)
+	query := m.store.db.WithContext(ctx).Order("id DESC").Limit(limit)
+	if before != 0 {
+		query = query.Where("id < ?", before)
+	}
+	err := query.Find(&items).Error
+	return items, err
+}
+
 // IssueCertificate is administrator-mediated. Only public certificate
 // material is returned; Agent key custody stays on the Agent.
 func (m *Management) IssueCertificate(ctx context.Context,actor,id,controlPlaneID string,ca *fleet.CertificateAuthority,ttl time.Duration)([]byte,error){
 	return mutate(m,ctx,actor,"certificate.issue",func(s *Store)([]byte,string,error){
 		b,e:=s.IssueAgentCredential(ctx,id,controlPlaneID,ca,ttl);return b,id,e
+	})
+}
+
+// RotateCertificate changes the active leaf pin and records the change atomically.
+func (m *Management) RotateCertificate(ctx context.Context, actor, id, controlPlaneID string, ca *fleet.CertificateAuthority, ttl time.Duration, previous string) ([]byte, error) {
+	if len(previous) != 64 {
+		return nil, ErrInvalidInput
+	}
+	return mutate(m, ctx, actor, "certificate.rotate", func(s *Store) ([]byte, string, error) {
+		cert, err := s.issueAgentCredential(ctx, id, controlPlaneID, ca, ttl, previous)
+		return cert, id, err
 	})
 }
 

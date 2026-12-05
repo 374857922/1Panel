@@ -114,6 +114,11 @@ func ProxyPanelRequest(w http.ResponseWriter,r *http.Request,client *http.Client
 	out.Header.Set("User-Agent","1Panel-Fleet-Proxy/1")
 	resp,err:=client.Do(out)
 	if err!=nil{
+		if errors.Is(err, ErrCircuitOpen) {
+			w.Header().Set("Retry-After", "15")
+			http.Error(w, "remote node temporarily unavailable", http.StatusServiceUnavailable)
+			return ErrCircuitOpen
+		}
 		var maxErr *http.MaxBytesError
 		if errors.As(err,&maxErr){http.Error(w,"request body too large",http.StatusRequestEntityTooLarge);return err}
 		http.Error(w,"remote panel unavailable",http.StatusBadGateway)

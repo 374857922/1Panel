@@ -48,6 +48,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/nodes/:id/revoke",a.revoke)
 	g.DELETE("/nodes/:id",a.remove)
 	g.POST("/nodes/:id/certificate",a.issueCert)
+	g.POST("/nodes/:id/certificate/rotate",a.rotateCert)
 	g.GET("/nodes/:id/certificate",a.certificate)
 	g.GET("/audit",a.audit)
 	g.POST("/nodes/:id/pairing",a.pairing)
@@ -58,6 +59,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/nodes/:id/operations",a.operations)
 	g.GET("/nodes/:id/metrics",a.metrics)
 	g.GET("/inventory/containers",a.containerInventory)
+	g.GET("/inventory/certificates", a.certificateInventory)
 	g.POST("/batch/docker/action",a.batchDockerAction)
 	g.POST("/batch/native",a.batchNative)
 	g.POST("/batch/agent/upgrade",a.batchAgentUpgrade)
@@ -203,16 +205,52 @@ func (a API) certificate(c *gin.Context){
 	if err!=nil{result(c,nil,err);return}
 	node,err:=a.Store.Get(c.Request.Context(),c.Param("id"))
 	if err!=nil{result(c,nil,err);return}
-	target,err:=fleet.ParseAgentEndpoint(node.Endpoint)
-	if err!=nil||fleet.VerifyAgentCertificate(v.Certificate,ca.CertificatePEM(),id,node.ID,target.Address(),time.Now())!=nil{fail(c,409,"FLEET_CERTIFICATE_INVALID");return}
-	ok(c,gin.H{"certificate":string(v.Certificate),"ca":string(ca.CertificatePEM()),"controlPlaneId":id,"fingerprint":v.Fingerprint,"notAfter":v.NotAfter})
+	target, err := fleet.ParseAgentEndpoint(node.Endpoint)
+	if err != nil || target.URL() != node.Endpoint {
+		fail(c, 409, "FLEET_CERTIFICATE_INVALID")
+		return
+	}
+	verifyAt := time.Now()
+	expired := !verifyAt.Before(v.NotAfter)
+	if expired {
+		// Inspect the installed pin at the end of its signed lifetime. Only
+		// this metadata endpoint accepts expired leaves for rotation recovery.
+		verifyAt = v.NotAfter.Add(-time.Nanosecond)
+	}
+	fingerprint, err := fleet.CertificateFingerprint(v.Certificate)
+	if err != nil || fingerprint != v.Fingerprint ||
+		fleet.VerifyAgentCertificate(v.Certificate, ca.CertificatePEM(), id, node.ID, target.Address(), verifyAt) != nil {
+		fail(c, 409, "FLEET_CERTIFICATE_INVALID")
+		return
+	}
+	ok(c, gin.H{"certificate": string(v.Certificate), "ca": string(ca.CertificatePEM()), "controlPlaneId": id,
+		"fingerprint": v.Fingerprint, "notAfter": v.NotAfter, "expired": expired})
 }
-func (a API) audit(c *gin.Context){
-	n,yes:=limit(c);if !yes{return}
-	after,err:=strconv.ParseUint(c.DefaultQuery("after","0"),10,63)
-	if err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return}
-	v,err:=a.Store.Audit(c.Request.Context(),after,n)
-	result(c,v,err)
+func (a API) audit(c *gin.Context) {
+	n, yes := limit(c)
+	if !yes {
+		return
+	}
+	switch c.Query("order") {
+	case "desc":
+		before, err := strconv.ParseUint(c.DefaultQuery("before", "0"), 10, 63)
+		if err != nil || c.Query("after") != "" {
+			fail(c, 400, "FLEET_INVALID_INPUT")
+			return
+		}
+		items, err := a.Store.RecentAudit(c.Request.Context(), before, n)
+		result(c, items, err)
+	case "", "asc":
+		after, err := strconv.ParseUint(c.DefaultQuery("after", "0"), 10, 63)
+		if err != nil || c.Query("before") != "" {
+			fail(c, 400, "FLEET_INVALID_INPUT")
+			return
+		}
+		items, err := a.Store.Audit(c.Request.Context(), after, n)
+		result(c, items, err)
+	default:
+		fail(c, 400, "FLEET_INVALID_INPUT")
+	}
 }
 
 func (a API) batchNodes(c *gin.Context) {

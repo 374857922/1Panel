@@ -56,7 +56,8 @@ func(a API)containerInventory(c *gin.Context){
 			defer func(){<-sem}()
 			ctx,cancel:=context.WithTimeout(c.Request.Context(),12*time.Second);defer cancel()
 			client,endpoint,e:=a.clientForNode(ctx,n);if e!=nil{entry.State="unavailable";entry.Code="FLEET_CLIENT_UNAVAILABLE";mu.Lock();out.Nodes[i]=entry;mu.Unlock();return};defer client.CloseIdleConnections()
-			items,e:=fleet.RemoteDockerList(ctx,client,endpoint);if e!=nil{entry.State="error";entry.Code="DOCKER_UNAVAILABLE"}else{entry.State="online";entry.Containers=len(items);mu.Lock();for _,item:=range items{out.Containers=append(out.Containers,inventoryContainer{NodeID:n.ID,NodeName:entry.Name,Container:item})};mu.Unlock()}
+			watch,stop:=client.watch(ctx);defer stop()
+			items,e:=fleet.RemoteDockerList(watch,client.Client,endpoint);if e!=nil{entry.State="error";entry.Code="DOCKER_UNAVAILABLE"}else{entry.State="online";entry.Containers=len(items);mu.Lock();for _,item:=range items{out.Containers=append(out.Containers,inventoryContainer{NodeID:n.ID,NodeName:entry.Name,Container:item})};mu.Unlock()}
 			mu.Lock();out.Nodes[i]=entry;mu.Unlock()
 		}(i,node)
 	}
@@ -79,7 +80,8 @@ func(a API)batchDockerAction(c *gin.Context){
 		select{case sem<-struct{}{}:case <-c.Request.Context().Done():res.State="not_attempted";res.Code="REQUEST_CANCELLED";out[i]=res;return};defer func(){<-sem}()
 		client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{res.Code="FLEET_CLIENT_UNAVAILABLE";out[i]=res;return};defer client.CloseIdleConnections()
 		action:=fleet.ContainerAction{ID:t.ContainerID,Action:req.Action};op,err:=a.Store.BeginOperation(c.Request.Context(),actor(c),n,action);if err!=nil{res.Code="OPERATION_NOT_RECORDED";out[i]=res;return};res.OperationID=op.ID
-		ctx,cancel:=context.WithTimeout(c.Request.Context(),35*time.Second);err=fleet.RemoteDockerAction(ctx,client,endpoint,action);cancel()
+		watch,stop:=client.watch(c.Request.Context());defer stop()
+		ctx,cancel:=context.WithTimeout(watch,35*time.Second);err=fleet.RemoteDockerAction(ctx,client.Client,endpoint,action);cancel()
 		state:="confirmed";if err!=nil{state="unknown";res.Code="OPERATION_UNCONFIRMED"};finish,cancelFinish:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second);_ = a.Store.FinishOperation(finish,op.ID,state);cancelFinish();res.State=state;out[i]=res
 	}(i,target)}
 	wg.Wait();ok(c,out)
@@ -113,7 +115,8 @@ func(a API)batchNative(c *gin.Context){
 		select{case sem<-struct{}{}:case <-c.Request.Context().Done():res.State="not_attempted";res.Code="REQUEST_CANCELLED";out[i]=res;return};defer func(){<-sem}()
 		client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{res.Code="FLEET_CLIENT_UNAVAILABLE";out[i]=res;return};defer client.CloseIdleConnections()
 		op,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),n,spec.resource,spec.action,"");if err!=nil{res.Code="OPERATION_NOT_RECORDED";out[i]=res;return};res.OperationID=op.ID
-		ctx,cancel:=context.WithTimeout(c.Request.Context(),spec.timeout);status,body,callErr:=fleet.RemotePanelRequest(ctx,client,endpoint,actor(c),spec.method,spec.path,t.Body);cancel()
+		watch,stop:=client.watch(c.Request.Context());defer stop()
+		ctx,cancel:=context.WithTimeout(watch,spec.timeout);status,body,callErr:=fleet.RemotePanelRequest(ctx,client.Client,endpoint,actor(c),spec.method,spec.path,t.Body);cancel()
 		state:="unknown"
 		if callErr==nil&&status>=200&&status<300{var envelope struct{Code int `json:"code"`};if json.Unmarshal(body,&envelope)==nil&&envelope.Code==200{state="confirmed"}else{state="rejected";res.Code="AGENT_API_REJECTED"}}else if callErr==nil&&status>=400&&status<500{state="rejected";res.Code="AGENT_HTTP_REJECTED"}else{res.Code="OPERATION_UNCONFIRMED"}
 		finish,cancelFinish:=context.WithTimeout(context.WithoutCancel(c.Request.Context()),3*time.Second);_ = a.Store.FinishOperation(finish,op.ID,state);cancelFinish();res.State=state;out[i]=res

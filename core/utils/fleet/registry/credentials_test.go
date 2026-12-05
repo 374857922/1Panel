@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
+	"gorm.io/gorm"
 )
 
 func TestCredentialLifecycle(t *testing.T){
@@ -72,4 +73,56 @@ func TestCredentialRejectsAlteredCSR(t *testing.T){
 	ca,err:=fleet.NewCertificateAuthority(cp,s.now(),5*365*24*time.Hour)
 	if err!=nil{t.Fatal(err)}
 	if _,err:=s.IssueAgentCredential(ctx,n.ID,cp,ca,24*time.Hour);!errors.Is(err,ErrStateConflict){t.Fatalf("altered CSR: %v",err)}
+}
+
+func TestRotateCertificateReplacesPinAndGeneration(t *testing.T) {
+	s, db, csr := setup(t)
+	for _, migrate := range []func(*gorm.DB) error{MigrateManagement, MigrateCredentials} {
+		if err := migrate(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	m := &Management{store: s}
+	cp := "a1b2c3d4-e5f6-4789-8abc-0123456789ab"
+	now := s.now()
+	ca, err := fleet.NewCertificateAuthority(cp, now, 365*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite := issue(t, s, "edge", "https://10.0.0.2:9443")
+	node, err := s.Consume(ctx, invite.Token, csr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Approve(ctx, "admin", node.ID, node.CSRFingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.IssueCertificate(ctx, "admin", node.ID, cp, ca, 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	before, err := m.GetNativeProxyTarget(ctx, "edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { return now.Add(time.Minute) }
+	if _, err := m.RotateCertificate(ctx, "admin", node.ID, cp, ca, 24*time.Hour, before.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	after, err := m.GetNativeProxyTarget(ctx, "edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Fingerprint == after.Fingerprint || before.ProbeGeneration+1 != after.ProbeGeneration {
+		t.Fatalf("unexpected rotation: before=%+v after=%+v", before, after)
+	}
+	if err := m.AuthorizeAgentPeer(ctx, node.ID, before.Fingerprint); err == nil {
+		t.Fatal("previous pin is still authorized")
+	}
+	if err := m.AuthorizeAgentPeer(ctx, node.ID, after.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RotateCertificate(ctx, "admin", node.ID, cp, ca, 24*time.Hour, before.Fingerprint); !errors.Is(err, ErrStateConflict) {
+		t.Fatalf("replayed rotation: %v", err)
+	}
 }

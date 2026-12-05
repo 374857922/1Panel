@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"errors"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -111,7 +112,14 @@ func proxyTerminal(w http.ResponseWriter,r *http.Request,transport http.RoundTri
 			resp.Header.Del("Location")
 			return nil
 		},
-		ErrorHandler:func(w http.ResponseWriter,_ *http.Request,_ error){http.Error(w,"remote terminal unavailable",502)},
+		ErrorHandler:func(w http.ResponseWriter,_ *http.Request,err error){
+			if errors.Is(err, ErrCircuitOpen) {
+				w.Header().Set("Retry-After", "15")
+				http.Error(w, "remote node temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			http.Error(w,"remote terminal unavailable",502)
+		},
 	}
 	proxy.ServeHTTP(w,r)
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
+	"gorm.io/gorm"
 )
 
 func TestProbeLifecycle(t *testing.T){

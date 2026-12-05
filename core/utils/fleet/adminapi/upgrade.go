@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
@@ -42,6 +41,9 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,_,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE");return};nodes[i]=n}
 	if dryRun{ok(c,gin.H{"state":"ready","version":version,"sha256":digest,"targets":targets});return}
 	results:=make([]batchActionResult,len(nodes))
+	for i, n := range nodes {
+		results[i] = batchActionResult{NodeID: n.ID, State: "not_attempted", Code: "ROLLING_UPGRADE_STOPPED"}
+	}
 	for i,n:=range nodes{
 		res:=batchActionResult{NodeID:n.ID,State:"not_attempted"}
 		op,e:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),n,"agent","upgrade","")
@@ -49,7 +51,8 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 		res.OperationID=op.ID
 		client,endpoint,e:=a.clientForNode(c.Request.Context(),n)
 		if e!=nil{res.State="unknown";res.Code="FLEET_CLIENT_UNAVAILABLE";finishOperation(a.Store,c,op.ID,"unknown");results[i]=res;break}
-		upgradeCtx,cancel:=context.WithTimeout(c.Request.Context(),3*time.Minute)
+		watch,stop:=client.watch(c.Request.Context())
+		upgradeCtx,cancel:=context.WithTimeout(watch,3*time.Minute)
 		artifact,e:=os.Open(tmpName)
 		if e==nil{
 			req,reqErr:=http.NewRequestWithContext(upgradeCtx,http.MethodPost,endpoint.URL()+fleet.AgentUpgradePath,artifact)
@@ -60,16 +63,13 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 			}
 			_ = artifact.Close()
 		}
-		if e==nil||e!=nil{
-			// The Agent may restart before its HTTP response reaches Core. Always
-			// verify the reported version rather than treating a dropped response
-			// as proof that the update failed or succeeded.
-			e=waitForAgentVersion(upgradeCtx,client,endpoint,n.ID,version)
-		}
-		cancel();client.CloseIdleConnections()
+		// The Agent may restart before its HTTP response reaches Core.
+		// Confirm the running version using the same authorization lifetime.
+		e=waitForAgentVersion(upgradeCtx,client.Client,endpoint,n.ID,version)
+		cancel();stop();client.CloseIdleConnections()
 		state:="confirmed";if e!=nil{state="unknown";res.Code="AGENT_VERSION_NOT_CONFIRMED"};res.State=state
 		finishOperation(a.Store,c,op.ID,state);results[i]=res
-		if state!="confirmed"{for j:=i+1;j<len(results);j++{results[j]=batchActionResult{NodeID:nodes[j].ID,State:"not_attempted",Code:"ROLLING_UPGRADE_STOPPED"}};break}
+		if state!="confirmed"{break}
 	}
 	ok(c,results)
 }

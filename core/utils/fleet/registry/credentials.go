@@ -13,8 +13,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// AgentCredential contains only public certificate material. One initial
-// credential per node is supported; rotation requires a separate workflow.
+// AgentCredential contains only public certificate material. Only the active
+// credential is pinned for a node.
 type AgentCredential struct {
 	NodeID string `gorm:"primaryKey;size:36" json:"nodeId"`
 	Fingerprint string `gorm:"not null;uniqueIndex;size:64" json:"fingerprint"`
@@ -33,6 +33,10 @@ func MigrateCredentials(db *gorm.DB) error { return db.AutoMigrate(&AgentCredent
 // Agent private key or Core client key is persisted here. Never expose this
 // internal method without administrator authentication and audit.
 func (s *Store) IssueAgentCredential(ctx context.Context, id, controlPlaneID string, ca *fleet.CertificateAuthority, ttl time.Duration) ([]byte,error){
+	return s.issueAgentCredential(ctx, id, controlPlaneID, ca, ttl, "")
+}
+
+func (s *Store) issueAgentCredential(ctx context.Context, id, controlPlaneID string, ca *fleet.CertificateAuthority, ttl time.Duration, previous string) ([]byte,error) {
 	if !validID(id)||!validID(controlPlaneID)||ca==nil{return nil,ErrInvalidInput}
 	now:=s.now().UTC().Truncate(time.Second)
 	var cert []byte
@@ -43,8 +47,14 @@ func (s *Store) IssueAgentCredential(ctx context.Context, id, controlPlaneID str
 		if err:=tx.Where("id = ?",id).Take(&node).Error;err!=nil{return err}
 		var prior AgentCredential
 		err:=tx.Where("node_id = ?",id).Take(&prior).Error
-		if err==nil{return ErrStateConflict}
-		if !errors.Is(err,gorm.ErrRecordNotFound){return err}
+		switch {
+		case err == nil && (previous == "" || prior.Fingerprint != previous):
+			return ErrStateConflict
+		case errors.Is(err, gorm.ErrRecordNotFound) && previous != "":
+			return ErrStateConflict
+		case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
+			return err
+		}
 		canonical,fp,err:=fleet.ValidateEnrollmentCSR(node.CSR)
 		if err!=nil||fp!=node.CSRFingerprint{return ErrStateConflict}
 		target,err:=fleet.ParseAgentEndpoint(node.Endpoint)
@@ -57,7 +67,20 @@ func (s *Store) IssueAgentCredential(ctx context.Context, id, controlPlaneID str
 		leaf,err:=x509.ParseCertificate(block.Bytes)
 		if err!=nil{return err}
 		sum:=sha256.Sum256(leaf.Raw)
-		return tx.Create(&AgentCredential{NodeID:id,Fingerprint:hex.EncodeToString(sum[:]),Certificate:cert,NotBefore:leaf.NotBefore,NotAfter:leaf.NotAfter,CreatedAt:now}).Error
+		credential := AgentCredential{NodeID:id,Fingerprint:hex.EncodeToString(sum[:]),Certificate:cert,NotBefore:leaf.NotBefore,NotAfter:leaf.NotAfter,CreatedAt:now}
+		if previous == "" {
+			return tx.Create(&credential).Error
+		}
+		if !credential.NotBefore.After(prior.NotBefore) {
+			return ErrStateConflict
+		}
+		if err := transition(tx.Model(&AgentCredential{}).Where("node_id = ? AND fingerprint = ?", id, previous).Updates(credential)); err != nil {
+			return err
+		}
+		return tx.Model(&Node{}).Where("id = ?", id).UpdateColumns(map[string]any{
+			"probe_generation": gorm.Expr("probe_generation + 1"),
+			"last_probe_at": nil, "probe_state": "", "health_json": "", "probe_latency_ms": 0,
+		}).Error
 	})
 	if err!=nil{return nil,err}
 	return cert,nil

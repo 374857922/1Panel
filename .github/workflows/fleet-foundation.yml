@@ -6,7 +6,7 @@ on:
       - "feat/fleet-*"
     paths:
       - "core/utils/fleet/**"
-      - "core/utils/xpack/helper/multi_node_helper.go"
+      - "core/utils/xpack/helper/multi_node*.go"
       - "scripts/fleet-agent/**"
       - "core/init/migration/**"
       - "core/router/**"
@@ -19,7 +19,7 @@ on:
   pull_request:
     paths:
       - "core/utils/fleet/**"
-      - "core/utils/xpack/helper/multi_node_helper.go"
+      - "core/utils/xpack/helper/multi_node*.go"
       - "scripts/fleet-agent/**"
       - "core/init/migration/**"
       - "core/router/**"
@@ -54,7 +54,7 @@ jobs:
 
       - name: Test Fleet security primitives
         working-directory: core
-        run: go test -race -count=1 ./utils/fleet/...
+        run: go test -race -count=1 ./utils/fleet/... ./utils/xpack/helper
 
       - name: Vet Fleet security primitives
         working-directory: core

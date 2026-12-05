@@ -32,8 +32,10 @@ func(a API)transferFile(c *gin.Context){
 	dstClient,dstEndpoint,err:=a.clientForNode(c.Request.Context(),dst);if err!=nil{fail(c,503,"FLEET_DESTINATION_UNAVAILABLE");return};defer dstClient.CloseIdleConnections()
 	outOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),src,"file","copy-out","");if err!=nil{result(c,nil,err);return}
 	inOp,err:=a.Store.BeginNativeOperation(c.Request.Context(),actor(c),dst,"file","copy-in","");if err!=nil{finishOperation(a.Store,c,outOp.ID,"rejected");result(c,nil,err);return}
-	ctx,cancel:=context.WithTimeout(c.Request.Context(),30*time.Minute)
-	copied,copyErr:=fleet.RemoteFileCopy(ctx,srcClient,srcEndpoint,dstClient,dstEndpoint,actor(c),req.SourcePath,req.DestinationDir,req.Overwrite)
+	watch,stop:=srcClient.watch(c.Request.Context(),dstClient)
+	defer stop()
+	ctx,cancel:=context.WithTimeout(watch,30*time.Minute)
+	copied,copyErr:=fleet.RemoteFileCopy(ctx,srcClient.Client,srcEndpoint,dstClient.Client,dstEndpoint,actor(c),req.SourcePath,req.DestinationDir,req.Overwrite)
 	cancel()
 	state:="confirmed";if copyErr!=nil{state="unknown"}
 	finishOperation(a.Store,c,outOp.ID,state);finishOperation(a.Store,c,inOp.ID,state)

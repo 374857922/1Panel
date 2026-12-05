@@ -29,7 +29,7 @@ func (b *BaseApi) CheckBackupUsed(c *gin.Context) {
 		return
 	}
 
-	helper.Success(c)
+	helper.SuccessWithData(c, gin.H{"referenceCheckVersion": 1})
 }
 
 // @Tags Backup Account

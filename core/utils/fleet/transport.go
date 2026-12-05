@@ -102,8 +102,8 @@ func NewAgentTLSConfig(roots, cert, key []byte, controlPlaneID, nodeID string, e
 }
 
 // GuardAgentRequests rechecks identity, validity and authorization for every
-// request, including reused connections. It does not cancel already-running
-// handlers; streaming and terminal sessions need their own revocation policy.
+// request, including reused connections. Long-running handlers receive a
+// canceled context when the authority denies their credential.
 func GuardAgentRequests(next http.Handler, roots []byte, controlPlaneID,nodeID string, check PeerAuthorizer) http.Handler {
 	roots=append([]byte(nil),roots...)
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
@@ -116,7 +116,14 @@ func GuardAgentRequests(next http.Handler, roots []byte, controlPlaneID,nodeID s
 		err:=authorize(ctx,check,nodeID,leaf)
 		cancel()
 		if err!=nil || next==nil { http.Error(w,"forbidden",http.StatusForbidden);return }
-		next.ServeHTTP(w,r)
+		watch, stop := WatchAuthorization(r.Context(), 5*time.Second, func(ctx context.Context) error {
+			if VerifyControlPlaneClientCertificate(leafPEM(leaf), roots, controlPlaneID, nodeID, time.Now()) != nil {
+				return ErrPeerDenied
+			}
+			return authorize(ctx, check, nodeID, leaf)
+		})
+		defer stop()
+		next.ServeHTTP(w, r.WithContext(watch))
 	})
 }
 
@@ -128,8 +135,7 @@ type boundTransport struct {
 }
 
 // RoundTrip refuses other destinations before dialing and rechecks current
-// peer authorization before returning a response. Keep-alive is disabled so
-// every request performs a fresh authorized handshake.
+// peer authorization before returning a response, including on reused connections.
 func (t *boundTransport) RoundTrip(r *http.Request) (*http.Response,error) {
 	if r==nil || r.URL==nil || r.URL.Scheme!="https" || r.URL.User!=nil || r.URL.Opaque!="" || r.URL.Fragment!="" || (r.Host!="" && r.Host!=r.URL.Host) {
 		return nil,ErrInvalidAgentEndpoint
@@ -185,4 +191,32 @@ func NewCoreStreamingHTTPClient(roots,cert,key []byte,controlPlaneID,nodeID stri
 	client.Timeout=0
 	if bound,ok:=client.Transport.(*boundTransport);ok{bound.base.ResponseHeaderTimeout=10*time.Minute}
 	return client,nil
+}
+
+// CloseIdleConnections lets the owning client release pooled connections.
+func (t *boundTransport) CloseIdleConnections() {
+	t.base.CloseIdleConnections()
+}
+
+// NewPooledCoreStreamingHTTPClient allows reuse within a single pinned Agent
+// identity. The caller must check current registry state before each request.
+func NewPooledCoreStreamingHTTPClient(roots, cert, key []byte, controlPlaneID, nodeID string, endpoint AgentEndpoint, fingerprint string, check PeerAuthorizer) (*http.Client, error) {
+	if check == nil {
+		return nil, ErrPeerDenied
+	}
+	client, err := NewCoreStreamingHTTPClient(roots, cert, key, controlPlaneID, nodeID, endpoint, func(ctx context.Context, id, presented string) error {
+		if presented != fingerprint {
+			return ErrPeerDenied
+		}
+		return check(ctx, id, presented)
+	})
+	if err != nil {
+		return nil, err
+	}
+	base := client.Transport.(*boundTransport).base
+	base.DisableKeepAlives = false
+	base.MaxConnsPerHost = 0
+	base.MaxIdleConnsPerHost = 4
+	base.IdleConnTimeout = 30 * time.Second
+	return client, nil
 }

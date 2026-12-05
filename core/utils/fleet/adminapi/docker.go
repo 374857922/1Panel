@@ -11,18 +11,68 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func(a API)clientForNode(ctx context.Context,n registry.Node)(*http.Client,fleet.AgentEndpoint,error){
-	var zero fleet.AgentEndpoint
-	if n.State!=registry.Approved||a.LoadCA==nil||a.LoadClient==nil{return nil,zero,registry.ErrStateConflict}
-	cp,ca,err:=a.LoadCA();if err!=nil||ca==nil{return nil,zero,fleet.ErrPeerDenied}
-	if _,err=a.Store.GetCertificate(ctx,n.ID);err!=nil{return nil,zero,err}
-	endpoint,err:=fleet.ParseAgentEndpoint(n.Endpoint);if err!=nil||endpoint.URL()!=n.Endpoint{return nil,zero,fleet.ErrPeerDenied}
-	cert,key,err:=a.LoadClient(cp,n.ID,ca.CertificatePEM());if err!=nil{return nil,zero,err}
-	client,err:=fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(),cert,key,cp,n.ID,endpoint,a.Store.AuthorizeAgentPeer)
-	if err!=nil{return nil,zero,err}
-	return client,endpoint,nil
+type managedNodeClient struct {
+	*http.Client
+	check func(context.Context) error
 }
-func(a API)dockerClient(c *gin.Context)(*http.Client,fleet.AgentEndpoint,registry.Node,bool){
+
+// watch ties the entire operation, including streaming bodies and multi-node
+// copies, to the registry identities checked when the clients were built.
+func (c *managedNodeClient) watch(ctx context.Context, others ...*managedNodeClient) (context.Context, context.CancelFunc) {
+	return fleet.WatchAuthorization(ctx, 5*time.Second, func(ctx context.Context) error {
+		if err := c.check(ctx); err != nil {
+			return err
+		}
+		for _, other := range others {
+			if err := other.check(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (a API) clientForNode(ctx context.Context, n registry.Node) (*managedNodeClient, fleet.AgentEndpoint, error) {
+	var zero fleet.AgentEndpoint
+	if n.State != registry.Approved || a.LoadCA == nil || a.LoadClient == nil {
+		return nil, zero, registry.ErrStateConflict
+	}
+	target, err := a.Store.GetNativeProxyTarget(ctx, n.Name)
+	if err != nil || target.ID != n.ID || target.Endpoint != n.Endpoint || target.ProbeGeneration != n.ProbeGeneration || target.Fingerprint == "" {
+		return nil, zero, registry.ErrStateConflict
+	}
+	check := func(ctx context.Context) error {
+		current, err := a.Store.GetNativeProxyTarget(ctx, n.Name)
+		if err != nil || current != target {
+			return fleet.ErrPeerDenied
+		}
+		return nil
+	}
+	cp, ca, err := a.LoadCA()
+	if err != nil || ca == nil {
+		return nil, zero, fleet.ErrPeerDenied
+	}
+	endpoint, err := fleet.ParseAgentEndpoint(n.Endpoint)
+	if err != nil || endpoint.URL() != n.Endpoint {
+		return nil, zero, fleet.ErrPeerDenied
+	}
+	cert, key, err := a.LoadClient(cp, n.ID, ca.CertificatePEM())
+	if err != nil {
+		return nil, zero, err
+	}
+	authorize := func(ctx context.Context, id, fingerprint string) error {
+		if id != target.ID || fingerprint != target.Fingerprint {
+			return fleet.ErrPeerDenied
+		}
+		return check(ctx)
+	}
+	client, err := fleet.NewCoreStreamingHTTPClient(ca.CertificatePEM(), cert, key, cp, n.ID, endpoint, authorize)
+	if err != nil {
+		return nil, zero, err
+	}
+	return &managedNodeClient{Client: client, check: check}, endpoint, nil
+}
+func(a API)dockerClient(c *gin.Context)(*managedNodeClient,fleet.AgentEndpoint,registry.Node,bool){
 	n,err:=a.Store.Get(c.Request.Context(),c.Param("id"));if err!=nil{result(c,nil,err);return nil,fleet.AgentEndpoint{},n,false}
 	client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{if errors.Is(err,registry.ErrStateConflict){result(c,nil,err)}else{fail(c,503,"FLEET_CLIENT_UNAVAILABLE")};return nil,endpoint,n,false}
 	return client,endpoint,n,true
@@ -31,7 +81,9 @@ func(a API)containers(c *gin.Context){
 	client,endpoint,_,yes:=a.dockerClient(c)
 	if !yes{return}
 	defer client.CloseIdleConnections()
-	items,err:=fleet.RemoteDockerList(c.Request.Context(),client,endpoint)
+	ctx, stop := client.watch(c.Request.Context())
+	defer stop()
+	items,err:=fleet.RemoteDockerList(ctx,client.Client,endpoint)
 	if err!=nil{fail(c,502,"FLEET_DOCKER_UNAVAILABLE");return}
 	ok(c,items)
 }
@@ -45,8 +97,10 @@ func(a API)containerAction(c *gin.Context){
 	op,err:=a.Store.BeginOperation(c.Request.Context(),actor(c),node,action)
 	if err!=nil{result(c,nil,err);return}
 	client.Timeout=40*time.Second
-	ctx,cancel:=context.WithTimeout(c.Request.Context(),35*time.Second)
-	err=fleet.RemoteDockerAction(ctx,client,endpoint,action)
+	watch, stop := client.watch(c.Request.Context())
+	defer stop()
+	ctx,cancel:=context.WithTimeout(watch,35*time.Second)
+	err=fleet.RemoteDockerAction(ctx,client.Client,endpoint,action)
 	cancel()
 	state:="confirmed"
 	if err!=nil{state="unknown"}

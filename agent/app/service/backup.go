@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -25,6 +26,7 @@ import (
 	"github.com/1Panel-dev/1Panel/agent/utils/encrypt"
 	"github.com/1Panel-dev/1Panel/agent/utils/files"
 	"github.com/jinzhu/copier"
+	"gorm.io/gorm"
 )
 
 type BackupService struct{}
@@ -397,11 +399,17 @@ func (u *BackupService) LoadBackupOptions() ([]dto.BackupOption, error) {
 }
 
 func (u *BackupService) CheckUsed(name string, isPublic bool) error {
-	account, _ := backupRepo.Get(repo.WithByName(name), backupRepo.WithByPublic(isPublic))
-	if account.ID == 0 {
+	account, err := backupRepo.Get(repo.WithByName(name), backupRepo.WithByPublic(isPublic))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
-	cronjobs, _ := cronjobRepo.List()
+	if err != nil {
+		return err
+	}
+	cronjobs, err := cronjobRepo.List()
+	if err != nil {
+		return err
+	}
 	for _, job := range cronjobs {
 		if job.DownloadAccountID == account.ID {
 			return buserr.New("ErrBackupInUsed")

@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -86,6 +88,51 @@ func TestFleetMutualTLS(t *testing.T){
 		if err==nil{resp.Body.Close();t.Fatalf("unbound destination accepted: %s",target)}
 		if !strings.Contains(err.Error(),ErrInvalidAgentEndpoint.Error()){t.Fatalf("unexpected destination error: %v",err)}
 	}
+	t.Run("pooled requests keep the pin and recheck authorization", func(t *testing.T) {
+		var revoked atomic.Bool
+		check := func(ctx context.Context, id, fp string) error {
+			if revoked.Load() {
+				return ErrPeerDenied
+			}
+			return coreCheck(ctx, id, fp)
+		}
+		pooled, err := NewPooledCoreStreamingHTTPClient(roots, coreCert, coreKey, testControlPlaneID, testNodeID, endpoint, agentFP, check)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pooled.CloseIdleConnections()
+		pooled.Transport.(*boundTransport).base.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+		}
+
+		for _, wantReuse := range []bool{false, true, false} {
+			req, err := http.NewRequest(http.MethodGet, endpoint.URL(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reused bool
+			trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused }}
+			resp, err := pooled.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != http.StatusOK || reused != wantReuse {
+				t.Fatalf("status=%d reused=%t, want reuse=%t: %v", resp.StatusCode, reused, wantReuse, err)
+			}
+			if wantReuse {
+				pooled.CloseIdleConnections()
+			}
+		}
+		revoked.Store(true)
+		if resp, err := pooled.Get(endpoint.URL()); !errors.Is(err, ErrPeerDenied) {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			t.Fatalf("reused peer authorization: %v", err)
+		}
+	})
 	// The integration server uses a loopback listener while TLS validates
 	// the registered private IP in the certificate, not the test socket.
 	if _,_,err:=net.SplitHostPort(server.Listener.Addr().String());err!=nil{t.Fatal(err)}

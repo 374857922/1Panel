@@ -30,13 +30,25 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-type testDocker struct{id string;calls atomic.Int32}
+type testDocker struct {
+	id string
+	calls atomic.Int32
+	block atomic.Bool
+	entered chan struct{}
+	cancelled chan struct{}
+}
 func(d *testDocker)List(context.Context)([]fleet.ContainerSummary,error){
 	return []fleet.ContainerSummary{{ID:d.id,Names:[]string{"/test"},Image:"test",State:"running"}},nil
 }
-func(d *testDocker)Operate(_ context.Context,a fleet.ContainerAction)error{
+func(d *testDocker)Operate(ctx context.Context,a fleet.ContainerAction)error{
 	if a.ID!=d.id{return fleet.ErrDockerUnavailable}
 	d.calls.Add(1)
+	if d.block.Load() {
+		close(d.entered)
+		<-ctx.Done()
+		close(d.cancelled)
+		return ctx.Err()
+	}
 	return nil
 }
 
@@ -80,7 +92,7 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		p:=fleet.Pairing{ControlPlaneID:cp,NodeID:n.ID,Endpoint:endpoint.URL(),CA:string(ca.CertificatePEM()),AgentCertificate:string(ac),CoreCertificate:string(cc)}
 		check,e:=fleet.PinnedCoreAuthorizer(p);if e!=nil{t.Fatal(e)}
 		cfg,e:=fleet.NewAgentTLSConfig([]byte(p.CA),ac,ak,cp,n.ID,endpoint,check);if e!=nil{t.Fatal(e)}
-		d:=&testDocker{id:id}
+		d:=&testDocker{id:id,entered:make(chan struct{}),cancelled:make(chan struct{})}
 		filePath:=filepath.Join(t.TempDir(),"same-name.bin")
 		panel:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			if r.Method==http.MethodGet&&r.URL.Path=="/api/v2/internal/terminal/capabilities"{w.Header().Set("Content-Type","application/json");_,_=io.WriteString(w,`{"code":200,"data":{"apiKeyLeaseVersion":1}}`);return}
@@ -323,4 +335,57 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		states["docker.start.started"]!=1||states["docker.start.unknown"]!=1{
 		t.Fatalf("Docker audit lifecycle incomplete: %#v",states)
 	}
+
+	t.Run("batch cancels after a lifecycle generation change", func(t *testing.T) {
+		health := &fleet.Health{Protocol: fleet.ProtocolVersion, NodeID: b.ID, Capabilities: []string{"docker"}}
+		if err := m.RecordProbe(ctx, b, time.Now().UTC(), "online", health, 1); err != nil {
+			t.Fatal(err)
+		}
+		dbk.block.Store(true)
+		body, err := json.Marshal(batchDockerRequest{Action: "stop", Targets: []batchDockerTarget{{NodeID: b.ID, ContainerID: dbk.id}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		request := httptest.NewRequest(http.MethodPost, "https://panel.invalid/fleet/batch/docker/action", bytes.NewReader(body)).WithContext(requestCtx)
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			router.ServeHTTP(response, request)
+		}()
+		select {
+		case <-dbk.entered:
+		case <-done:
+			t.Fatalf("batch returned before dispatch: %s", response.Body.String())
+		case <-time.After(3 * time.Second):
+			t.Fatal("Agent did not receive batch request")
+		}
+		for _, enabled := range []bool{false, true} {
+			if err := m.SetEnabled(ctx, "admin", b.ID, enabled); err != nil {
+				t.Fatal(err)
+			}
+		}
+		select {
+		case <-dbk.cancelled:
+		case <-time.After(9 * time.Second):
+			t.Fatal("Agent did not observe cancellation")
+		}
+		select {
+		case <-done:
+		case <-requestCtx.Done():
+			t.Fatal("batch result did not return")
+		}
+		var result struct{ Data []batchActionResult }
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || len(result.Data) != 1 ||
+			result.Data[0].State != "unknown" || result.Data[0].OperationID == "" {
+			t.Fatalf("unexpected batch result: %s", response.Body.String())
+		}
+		operations, err := m.Operations(ctx, b.ID, 10)
+		if err != nil || len(operations) == 0 || operations[0].ID != result.Data[0].OperationID || operations[0].State != "unknown" {
+			t.Fatalf("cancellation outcome was not persisted: %+v %v", operations, err)
+		}
+	})
 }

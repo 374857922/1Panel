@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -29,7 +30,7 @@ func run()error{
 	updateKeyFile:=flag.String("update-pubkey-file","/etc/1panel/fleet-agent/update.pub","optional Ed25519 public key for signed Fleet Agent self-updates")
 	updateBinary:=flag.String("update-binary","/usr/local/sbin/fleet-agent","Fleet Agent executable path for atomic signed updates")
 	flag.Parse()
-	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] [-docker] [-panel-proxy] init|csr|install|serve")}
+	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] [-docker] [-panel-proxy] init|csr|install|rotate|serve")}
 	switch flag.Arg(0){
 	case "init","csr":
 		var csr []byte
@@ -39,11 +40,18 @@ func run()error{
 		_,fp,err:=fleet.ValidateEnrollmentCSR(csr)
 		if err!=nil{return err}
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"csr":string(csr),"fingerprint":fp})
-	case "install":
+	case "install", "rotate":
 		data,err:=io.ReadAll(io.LimitReader(os.Stdin,262145))
 		if err!=nil||len(data)>262144{return errors.New("invalid pairing input")}
 		var p fleet.Pairing
 		if err=json.Unmarshal(data,&p);err!=nil{return errors.New("invalid pairing JSON")}
+		if flag.Arg(0) == "rotate" {
+			if err := fleet.RotateAgentPairing(*dir, p, *caFP, time.Now()); err != nil {
+				return err
+			}
+			fmt.Println("Fleet pairing replaced; restart Fleet Agent to activate it")
+			return nil
+		}
 		if err=fleet.InstallAgentPairing(*dir,p,*caFP,time.Now());err!=nil{return err}
 		fmt.Println("Fleet pairing installed")
 		return nil
@@ -52,8 +60,17 @@ func run()error{
 		if err!=nil{return err}
 		endpoint,err:=fleet.ParseAgentEndpoint(p.Endpoint)
 		if err!=nil{return err}
-		check,err:=fleet.PinnedCoreAuthorizer(p)
+		pinned,err:=fleet.PinnedCoreAuthorizer(p)
 		if err!=nil{return err}
+		// A local operator can revoke this pairing immediately without restarting
+		// the Agent. Any result other than a missing marker fails closed.
+		revokedFile := filepath.Join(*dir, "core-revoked")
+		check := func(ctx context.Context, nodeID, fingerprint string) error {
+			if _, err := os.Lstat(revokedFile); !os.IsNotExist(err) {
+				return fleet.ErrPeerDenied
+			}
+			return pinned(ctx, nodeID, fingerprint)
+		}
 		cfg,err:=fleet.NewAgentTLSConfig([]byte(p.CA),[]byte(p.AgentCertificate),key,p.ControlPlaneID,p.NodeID,endpoint,check)
 		if err!=nil{return err}
 		addr:=net.JoinHostPort(endpoint.Address().String(),fmt.Sprint(endpoint.Port()))

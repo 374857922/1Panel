@@ -9,6 +9,8 @@
                 <el-button v-if="currentNode !== 'local'" :disabled="busy" @click="returnToCore">返回主控</el-button>
                 <el-switch v-model="autoRefresh" active-text="自动刷新（30秒）" />
                 <el-button :disabled="busy" @click="refreshAllAction">刷新数据</el-button>
+                <el-button :disabled="busy" @click="showCertificateInventory = true">{{ t('fleetDialogs.certificateInventory') }}</el-button>
+                <el-button :disabled="busy" @click="showAudit = true">{{ t('fleetDialogs.audit') }}</el-button>
                 <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openNativeBatch">多节点批量运维</el-button>
                 <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openAgentUpgrade">Agent 滚动升级</el-button>
                 <el-button :disabled="busy || transferNodes.length < 2" @click="openFileTransfer">跨节点文件传输</el-button>
@@ -257,62 +259,16 @@
             </el-table>
         </el-card>
 
-        <el-dialog v-model="showEnrollment" title="注册新服务器" width="620px" destroy-on-close>
-            <el-alert
-                title="注册流程：创建一次性邀请 → 目标服务器生成 CSR → 提交 CSR → 核对指纹并审批 → 签发证书 → 导入配对文件"
-                type="info"
-                :closable="false"
-                show-icon
-            />
-            <el-form :model="enrollment" label-width="112px" class="dialog-form">
-                <el-form-item label="节点名称">
-                    <el-input v-model="enrollment.name" maxlength="64" placeholder="例如：oracle-seoul-01" />
-                </el-form-item>
-                <el-form-item label="Agent 地址">
-                    <el-input v-model="enrollment.endpoint" placeholder="https://10.0.0.2:9443" />
-                </el-form-item>
-                <el-form-item>
-                    <el-button type="primary" :disabled="busy || !enrollment.name || !enrollment.endpoint" @click="createInvitation">
-                        生成 10 分钟邀请
-                    </el-button>
-                </el-form-item>
-                <el-form-item v-if="enrollment.token" label="一次性令牌">
-                    <el-input v-model="enrollment.token" type="textarea" :rows="2" readonly />
-                    <el-button class="copy-button" @click="copyText(enrollment.token)">复制令牌</el-button>
-                </el-form-item>
-                <el-form-item v-if="enrollment.token" label="Agent CSR">
-                    <el-input v-model="enrollment.csr" type="textarea" :rows="5" placeholder="粘贴 bootstrap.sh 输出 JSON 中的 csr 字段" />
-                </el-form-item>
-                <el-form-item v-if="enrollment.token">
-                    <el-button type="success" :disabled="busy || !enrollment.csr" @click="submitEnrollment">提交注册申请</el-button>
-                </el-form-item>
-            </el-form>
-            <p class="helper-text">
-                目标服务器先运行 scripts/fleet-agent/bootstrap.sh 生成密钥和 CSR。私钥留在目标服务器，不要复制到主控端。
-                CSR 指纹必须通过独立可信渠道核对。
-            </p>
-            <template #footer>
-                <el-button @click="showEnrollment = false">关闭</el-button>
-            </template>
-        </el-dialog>
+        <FleetEnrollmentDialog
+            v-model="showEnrollment"
+            v-model:enrollment="enrollment"
+            :busy="busy"
+            @create-invitation="createInvitation"
+            @submit-enrollment="submitEnrollment"
+            @copy-token="copyText"
+        />
 
-        <el-dialog v-model="showEdit" title="编辑服务器信息" width="500px" destroy-on-close>
-            <el-form :model="editForm" label-width="100px">
-                <el-form-item label="显示名称">
-                    <el-input v-model="editForm.displayName" maxlength="128" show-word-limit />
-                </el-form-item>
-                <el-form-item label="分组">
-                    <el-input v-model="editForm.group" maxlength="64" show-word-limit placeholder="例如：韩国、美国、生产环境" />
-                </el-form-item>
-                <el-form-item label="备注">
-                    <el-input v-model="editForm.remark" type="textarea" :rows="3" maxlength="512" show-word-limit />
-                </el-form-item>
-            </el-form>
-            <template #footer>
-                <el-button @click="showEdit = false">取消</el-button>
-                <el-button type="primary" :disabled="busy" @click="saveNodeMetadata">保存修改</el-button>
-            </template>
-        </el-dialog>
+        <FleetNodeEditDialog v-model="showEdit" v-model:edit-form="editForm" :busy="busy" @save="saveNodeMetadata" />
 
         <el-drawer v-model="detailVisible" :title="detailTitle" size="680px" destroy-on-close>
             <div v-if="selected" class="detail-content">
@@ -348,8 +304,9 @@
                 <div class="detail-actions">
                     <el-button v-if="selected.state === 'pending'" type="primary" @click="showApprove = true">核验并审批</el-button>
                     <template v-if="selected.state === 'approved'">
-                        <el-button v-if="!certificate" type="primary" :disabled="busy" @click="issueCertificate">签发 Agent 证书</el-button>
-                        <el-button v-if="certificate" :disabled="busy" @click="exportPairing">导出配对文件</el-button>
+                        <el-button v-if="certificateState === 'missing'" type="primary" :disabled="busy" @click="issueCertificate">签发 Agent 证书</el-button>
+                        <el-button v-if="certificate && !certificate.expired" :disabled="busy" @click="exportPairing">导出配对文件</el-button>
+                        <el-button v-if="certificate" :disabled="busy" @click="openRotation">{{ t('fleetDialogs.rotateCertificate') }}</el-button>
                         <el-button :disabled="busy" @click="probeCurrent">立即探测</el-button>
                         <el-button :disabled="busy" @click="changeNodeState('disable')">禁用节点</el-button>
                     </template>
@@ -365,8 +322,16 @@
                     <el-button class="copy-button" @click="copyText(selected.csrFingerprint)">复制指纹</el-button>
                 </div>
 
+                <el-alert
+                    v-if="certificateState === 'unavailable'"
+                    :title="t('fleetDialogs.certificateUnavailable')"
+                    type="warning"
+                    :closable="false"
+                >
+                    <el-button text :disabled="busy" @click="retryCertificate">{{ t('fleetDialogs.auditRefresh') }}</el-button>
+                </el-alert>
                 <template v-if="certificate">
-                    <h3>Agent 证书</h3>
+                    <h3>Agent 证书 <el-tag v-if="certificate.expired" type="danger">{{ t('fleetDialogs.certificateExpired') }}</el-tag></h3>
                     <el-descriptions :column="2" border>
                         <el-descriptions-item label="SHA-256 指纹" :span="2"><span class="break-text">{{ certificate.fingerprint }}</span></el-descriptions-item>
                         <el-descriptions-item label="有效期至">{{ formatTime(certificate.notAfter) }}</el-descriptions-item>
@@ -567,18 +532,22 @@
             </template>
         </el-dialog>
 
-        <el-dialog v-model="showApprove" title="审批服务器注册" width="520px">
-            <p>请确认目标服务器身份和 CSR 指纹均已通过独立可信渠道核验。</p>
-            <el-input v-model="approvalFingerprint" placeholder="粘贴并核对 CSR SHA-256 指纹" />
-            <template #footer>
-                <el-button @click="showApprove = false">取消</el-button>
-                <el-button
-                    type="primary"
-                    :disabled="busy || !selected || approvalFingerprint !== selected.csrFingerprint"
-                    @click="approveNode"
-                >确认审批</el-button>
-            </template>
-        </el-dialog>
+        <FleetApprovalDialog
+            v-model="showApprove"
+            v-model:fingerprint="approvalFingerprint"
+            :expected-fingerprint="selected?.csrFingerprint"
+            :busy="busy"
+            @approve="approveNode"
+        />
+        <FleetCertificateInventoryDialog v-model="showCertificateInventory" @select="openNodeDetail" />
+        <FleetAuditDialog v-model="showAudit" />
+        <FleetCertificateRotationDialog
+            v-if="rotationTarget"
+            v-model="showRotation"
+            :node="rotationTarget.node"
+            :fingerprint="rotationTarget.fingerprint"
+            @refresh="refreshAfterRotation"
+        />
         <el-dialog v-model="terminalVisible" :title="'远程终端 · ' + terminalNodeLabel" width="min(1000px, 96vw)" destroy-on-close :close-on-click-modal="false" @opened="connectFleetTerminal" @close="closeFleetTerminal">
             <Terminal v-if="terminalVisible" ref="fleetTerminalRef" style="height: 60vh" />
         </el-dialog>
@@ -586,6 +555,15 @@
 </template>
 
 <script setup lang="ts">
+import { isAxiosError } from 'axios';
+import { useI18n } from 'vue-i18n';
+import FleetAuditDialog from './FleetAuditDialog.vue';
+import FleetCertificateInventoryDialog from './FleetCertificateInventoryDialog.vue';
+import FleetCertificateRotationDialog from './FleetCertificateRotationDialog.vue';
+import { downloadFleetPairing } from './pairing-download';
+import FleetApprovalDialog from './FleetApprovalDialog.vue';
+import FleetNodeEditDialog from './FleetNodeEditDialog.vue';
+import FleetEnrollmentDialog from './FleetEnrollmentDialog.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import Terminal from '@/components/terminal/index.vue';
 import bus from '@/global/bus';
@@ -594,12 +572,13 @@ import {
     fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation,
     fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch, fleetBatch,
     fleetMetrics, fleetContainerInventory, fleetBatchDockerAction, fleetBatchNative, fleetTransferFile, fleetBatchAgentUpgrade,
-    type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
+    type FleetPairing, type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
     type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction, type FleetBatchAction, type FleetBatchResult,
     type FleetMetricSample, type FleetContainerInventory, type FleetNativeAction, type FleetBatchOperationResult,
 } from '@/api/modules/fleet';
 
 const { currentNode } = useGlobalStore();
+const { t } = useI18n();
 const terminalVisible = ref(false);
 const terminalNode = ref('');
 const terminalNodeLabel = ref('');
@@ -672,6 +651,11 @@ const appliedFilters = ref({ ...filters.value });
 const selected = ref<FleetNode>();
 const health = ref<FleetHealth>();
 const certificate = ref<FleetCertificate>();
+const certificateState = ref<'idle' | 'missing' | 'ready' | 'unavailable'>('idle');
+const showAudit = ref(false);
+const showCertificateInventory = ref(false);
+const showRotation = ref(false);
+const rotationTarget = ref<{ node: FleetNode; fingerprint: string }>();
 const containers = ref<FleetContainer[]>([]);
 const metricSamples = ref<FleetMetricSample[]>([]);
 const fleetInventory = ref<FleetContainerInventory>({ nodes: [], containers: [] });
@@ -830,6 +814,7 @@ function executeBatch() {
                 selected.value = (await fleetNodeDetail(id)).data;
                 clearDetailData();
                 health.value = (await fleetHealth(id)).data;
+                if (selected.value.state === 'approved') await loadCertificate(id);
             }
         }
     });
@@ -861,24 +846,28 @@ function probeSelected() {
 function clearDetailData() {
     health.value = undefined;
     certificate.value = undefined;
+    certificateState.value = 'idle';
     containers.value = [];
     operations.value = [];
     metricSamples.value = [];
     approvalFingerprint.value = '';
 }
 function openDetail(node: FleetNode) {
+    return openNodeDetail(node.id, node);
+}
+function openNodeDetail(id: string, node?: FleetNode) {
     return run(async () => {
         selected.value = node;
         clearDetailData();
-        detailVisible.value = true;
-        const [detail, status] = await Promise.all([fleetNodeDetail(node.id), fleetHealth(node.id)]);
+        if (node) detailVisible.value = true;
+        const [detail, status] = await Promise.all([fleetNodeDetail(id), fleetHealth(id)]);
         selected.value = detail.data;
         health.value = status.data;
-        if (node.state === 'approved') {
-            try { metricSamples.value = (await fleetMetrics(node.id)).data || []; } catch { metricSamples.value = []; }
-            try { certificate.value = (await fleetCertificate(node.id)).data; }
-            catch { certificate.value = undefined; }
-            operations.value = (await fleetOperations(node.id)).data || [];
+        detailVisible.value = true;
+        if (selected.value.state === 'approved') {
+            await loadCertificate(id);
+            try { metricSamples.value = (await fleetMetrics(id)).data || []; } catch { metricSamples.value = []; }
+            operations.value = (await fleetOperations(id)).data || [];
         }
     });
 }
@@ -952,12 +941,44 @@ function approveNode() {
         notice.value = '节点已审批。下一步请签发证书并导入配对文件。';
     });
 }
+async function loadCertificate(id: string) {
+    certificate.value = undefined;
+    certificateState.value = 'idle';
+    try {
+        certificate.value = (await fleetCertificate(id)).data;
+        certificateState.value = 'ready';
+    } catch (requestError) {
+        certificateState.value = isAxiosError(requestError) && requestError.response?.status === 404
+            ? 'missing'
+            : 'unavailable';
+    }
+}
+function retryCertificate() {
+    const node = selected.value;
+    if (node?.state === 'approved') return run(() => loadCertificate(node.id));
+}
+function openRotation() {
+    const node = selected.value;
+    if (!node || node.state !== 'approved' || !certificate.value) return;
+    rotationTarget.value = { node, fingerprint: certificate.value.fingerprint };
+    showRotation.value = true;
+}
+function refreshAfterRotation(id: string) {
+    return run(async () => {
+        if (selected.value?.id !== id) return;
+        await loadCertificate(id);
+        const [detail, status] = await Promise.all([fleetNodeDetail(id), fleetHealth(id), loadNodes(), loadSummary()]);
+        selected.value = detail.data;
+        health.value = status.data;
+        containers.value = [];
+    });
+}
 function issueCertificate() {
     return run(async () => {
         const node = selected.value;
-        if (!node || node.state !== 'approved' || certificate.value) return;
+        if (!node || node.state !== 'approved' || certificateState.value !== 'missing') return;
         await fleetPost(node.id, 'certificate');
-        certificate.value = (await fleetCertificate(node.id)).data;
+        await loadCertificate(node.id);
         notice.value = 'Agent 证书已签发。下一步导出配对文件，并在目标服务器导入。';
     });
 }
@@ -978,13 +999,8 @@ function exportPairing() {
     return run(async () => {
         const node = selected.value;
         if (!node || node.state !== 'approved') return;
-        const { data } = await fleetPost<{ caFingerprint?: string }>(node.id, 'pairing');
-        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = 'fleet-pairing-' + node.id + '.json';
-        anchor.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const { data } = await fleetPost<FleetPairing>(node.id, 'pairing');
+        downloadFleetPairing(data);
         notice.value = data.caFingerprint
             ? '配对文件已导出。CA SHA-256 指纹：' + data.caFingerprint + '，请通过独立可信渠道核对。'
             : '配对文件已导出，请在目标端独立核对 CA 指纹。';
@@ -1002,8 +1018,7 @@ function changeNodeState(action: 'disable' | 'enable' | 'revoke') {
         selected.value = (await fleetNodeDetail(node.id)).data;
         health.value = (await fleetHealth(node.id)).data;
         if (selected.value.state === 'approved') {
-            try { certificate.value = (await fleetCertificate(node.id)).data; }
-            catch { certificate.value = undefined; }
+            await loadCertificate(node.id);
         }
         notice.value = '服务器已' + label + '。';
     });
@@ -1222,7 +1237,7 @@ async function copyText(value: string) {
 }
 async function refreshAutomatically() {
     if (!autoRefresh.value || busy.value || document.hidden || selectedRows.value.length ||
-        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value) return;
+        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showRotation.value || showCertificateInventory.value) return;
     busy.value = true;
     try {
         await Promise.all([loadNodes(), loadSummary(), loadGroups()]);
@@ -1261,7 +1276,6 @@ onUnmounted(() => { if (refreshTimer !== undefined) window.clearInterval(refresh
 .muted { color: var(--el-text-color-secondary); font-size: 12px; }
 .break-text { overflow-wrap: anywhere; }
 .table-footer { margin-top: 14px; }
-.dialog-form { margin-top: 18px; }
 .copy-button { margin-top: 6px; }
 .helper-text { margin-top: 12px; line-height: 1.6; font-size: 12px; }
 .detail-content { display: flex; flex-direction: column; gap: 16px; }

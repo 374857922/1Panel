@@ -12,23 +12,35 @@
 - Existing 1Panel node selector: Fleet nodes are returned by `POST /api/v2/core/nodes/list`. A node is selectable only when approved, recently healthy, and advertising `panel-proxy`. The selector checks the remote 1Panel version before switching and returns to local when the selected node is no longer eligible.
 - Native Agent API bridge: selecting a Fleet node routes supported existing 1Panel pages through the Core's mTLS connection to that node's fixed local Agent Unix socket. Initial route groups include files, containers, hosts, websites, databases, cronjobs, toolbox, apps, settings, backups, commands, groups, scripts and logs.
 - Streaming file/API traffic: request and response bodies are streamed; request bodies are capped at 4 GiB. No automatic retries are made for operations with uncertain outcomes.
+- Native terminal WebSocket: supported terminal routes use the verified administrator session and terminal lease revalidation.
+- Historical metrics: stored samples and node charts for CPU, memory and disk.
+- Cross-node file transfer: Core streams the file between nodes and verifies the SHA-256 digest.
+- Signed Fleet Agent rolling upgrade: upgrade one node at a time, verify its reported version before continuing, and stop on failure.
 - Optional direct Docker lifecycle endpoints: list, start, stop and restart with durable operation records and explicit unconfirmed outcomes.
-- Node administration UI: display-name/group/remark editing, batch health probing, disable/enable/revoke, and permanent cleanup of revoked records.
+- Node administration UI: display-name/group/remark editing, batch health probing, disable/enable/revoke, certificate expiry inventory and manual rotation, and newest-first audit history.
 - Target-side deployment scripts: local identity bootstrap, CA-pinned pairing import, hardened systemd unit, and optional Docker-socket enablement.
 
-The native bridge is intentionally an allowlisted Agent API proxy, not a generic URL/host proxy. Browser cookies, Authorization/API tokens, CSRF tokens and client-supplied forwarding metadata are not forwarded. Core creates forwarding metadata from the inbound connection. The Core requires a direct TLS connection, validates the interactive super-admin session and CSRF state before routing remote native API requests. If TLS is terminated by a reverse proxy, re-encrypt the upstream connection to Core; untrusted forwarded-proto headers do not satisfy the TLS check.
+The native bridge is intentionally an allowlisted Agent API proxy, not a generic URL/host proxy. Browser cookies, Authorization/API tokens, CSRF tokens and client-supplied forwarding metadata are not forwarded. Core creates forwarding metadata from the inbound connection. Core requires TLS on the inbound connection, validates the interactive super-admin session and CSRF state before routing remote native API requests. If TLS is terminated by a reverse proxy, re-encrypt the upstream connection to Core; untrusted forwarded-proto headers do not satisfy the TLS check.
+
+Native proxy requests share pinned mTLS connections per node, certificate fingerprint and lifecycle generation. Core checks the registry before forwarding. On the next request after one minute, Core reloads the credentials. Certificate expiry or a change in routing identity invalidates the cache sooner.
 
 ## Deliberate limitations
 
-- Linux community build only. Windows/macOS Agents and enterprise/xpack modules are not supported by this MVP.
-- Terminal and WebSocket upgrades, container exec/console, public-share access, MCP/API-key remote access, and remote Core-only APIs (user management, Core database/settings, authentication) are excluded.
-- No automatic certificate rotation, CRL distribution, Agent-side dynamic revocation push, or cancellation of already-running requests after revocation. Core rejects new requests after a node is disabled/revoked; an operation already accepted by the remote Agent may finish.
-- No file-transfer resume/checksum protocol or time-series metrics database yet.
+- The Fleet routes and remote native proxy are compiled only with `linux && !xpack && !enterprise`.
+- Remote operations require an interactive super-admin session. API-key and MCP access, public shares, and remote Core-only APIs (user management, Core database/settings, authentication) are excluded.
+- Core automatically renews short-lived client certificates. Automatic Agent server certificate renewal, coordinated CA rotation, CRL distribution and centralized revocation propagation are pending. Core rechecks in-flight native requests, Docker management, native batches, both endpoints of file transfers, and signed rolling upgrades every five seconds. A registry denial cancels downstream I/O. Operations whose outcomes cannot be confirmed remain recorded as unknown. The Agent also rechecks long-running requests for local revocation. An operation that has already committed its changes may still finish.
+- Cross-node transfers do not support resuming an interrupted transfer.
 - No automatic firewall editing. Open the Agent listener only from the Core address on a private/overlay network.
 - The direct Fleet Docker API is narrower than the native container UI. The native 1Panel container page is the preferred interface.
-- No production-grade multi-node backup/restore orchestration or coordinated bulk deployment yet.
+- Before deleting a public backup account, Core checks for scheduled-job references on approved Fleet nodes. A node that fails to respond successfully blocks deletion. Update the native 1Panel Agent on approved nodes to a version that advertises the strict reference-check response before using this guard. Coordinated multi-node backup and restore are pending.
 
 Do not expose the Agent listener to the public Internet. The Fleet Agent runs as root to access the existing privileged Agent socket; its systemd unit drops Linux capabilities and applies filesystem and process hardening, but this does not make the privileged bridge low-risk. Use it only for trusted administrators on a controlled network.
+
+## Local emergency revocation
+
+On the target host, a local operator can create an empty `core-revoked` file in the protected directory passed to Fleet Agent with `-dir`. Its presence rejects every Core credential for that pairing, including newly renewed credentials. Existing requests receive cancellation on the next five-second check. Remove the marker only after the pairing is safe to use again.
+
+The native proxy opens a node circuit after three consecutive upstream transport failures. Requests return HTTP 503 during the 15-second cooldown. One request tests recovery afterward. Circuit opening and recovery emit Core log events. To receive JSON notifications, set `1PANEL_FLEET_ALERT_WEBHOOK_URL` on Core to a trusted HTTPS endpoint. Events include the node ID, event name and UTC timestamp. Delivery uses a bounded, asynchronous queue and records failures in Core logs.
 
 ## Architecture
 

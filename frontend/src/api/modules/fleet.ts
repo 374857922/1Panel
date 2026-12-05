@@ -61,6 +61,47 @@ export interface FleetCertificate {
     controlPlaneId: string;
     fingerprint: string;
     notAfter: string;
+    expired?: boolean;
+}
+
+export type FleetCertificateStatus = 'missing' | 'expired' | 'not_yet_valid' | 'expiring' | 'valid';
+export type FleetCertificateFilter = FleetCertificateStatus | 'attention' | 'all';
+
+export interface FleetCertificateInventoryItem {
+    nodeId: string;
+    name: string;
+    displayName: string;
+    endpoint: string;
+    nodeState: 'approved' | 'disabled';
+    status: FleetCertificateStatus;
+    notAfter?: string;
+}
+
+export interface FleetCertificateInventoryPage {
+    items: FleetCertificateInventoryItem[];
+    nextAfter?: string;
+}
+
+export interface FleetPairing {
+    controlPlaneId: string;
+    nodeId: string;
+    endpoint: string;
+    ca: string;
+    agentCertificate: string;
+    coreCertificate: string;
+    caFingerprint: string;
+}
+
+export interface FleetAuditEvent {
+    id: number;
+    actor: string;
+    action: string;
+    targetId: string;
+    resourceType?: string;
+    resourceId?: string;
+    operationId?: string;
+    outcome?: string;
+    createdAt: string;
 }
 
 export interface FleetContainer {
@@ -114,6 +155,16 @@ export const fleetNodes = (params: FleetNodeQuery = {}) =>
 export const fleetNodeDetail = (id: string) => http.get<FleetNode>(nodePath(id), {}, cfg);
 export const fleetHealth = (id: string) => http.get<FleetHealth>(nodePath(id) + '/health', {}, cfg);
 export const fleetCertificate = (id: string) => http.get<FleetCertificate>(nodePath(id) + '/certificate', {}, cfg);
+export const fleetRotateCertificate = (id: string, previousFingerprint: string) =>
+    http.postWithConfig<FleetPairing>(
+        nodePath(id) + '/certificate/rotate',
+        { previousFingerprint, confirm: true },
+        cfg,
+    );
+export const fleetCertificateInventory = (status: FleetCertificateFilter, after?: string, limit = 50) =>
+    http.get<FleetCertificateInventoryPage>(prefix + '/inventory/certificates', { status, after, limit }, cfg);
+export const fleetRecentAudit = (before?: number, limit = 50) =>
+    http.get<FleetAuditEvent[]>(prefix + '/audit', { order: 'desc', before, limit }, cfg);
 export const fleetInvitations = (after = '') =>
     http.get<FleetInvitation[]>(prefix + '/enrollments', { limit: 50, after }, cfg);
 export const fleetRevokeInvitation = (id: string) =>

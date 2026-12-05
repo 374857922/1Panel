@@ -19,8 +19,11 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Per-node Agent and Core client certificates.
 - [x] Public pairing export with CA SHA-256 fingerprint.
 - [x] Target-side CA-pinned pairing import.
-- [ ] Automated certificate rotation and overlap window.
-- [ ] Agent-side dynamic revocation/CRL or short-lived authorization leases.
+- [x] On-demand renewal of short-lived Core client certificates.
+- [x] Audited, operator-driven Agent server certificate rotation.
+- [ ] Automatic Agent server certificate renewal and coordinated CA rotation with an overlap window.
+- [x] Local Agent emergency revocation for the currently paired Core.
+- [ ] Centralized Agent revocation propagation, CRLs or authorization leases.
 - [ ] Tested CA backup/restore and disaster recovery runbook.
 
 ## Stage 2 — Node registry and health **Implemented**
@@ -31,7 +34,8 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Online/stale/unreachable state and latency.
 - [x] Optional periodic monitor.
 - [ ] Alert routing and notification policies.
-- [ ] Historical metrics and fleet-wide charts.
+- [x] Per-node historical metrics and charts.
+- [ ] Fleet-wide historical charts.
 - [x] Database-side search/filter, group discovery and fleet summary counts.
 - [x] Cursor-based frontend pagination to avoid loading the entire fleet.
 - [ ] Large fleet pagination/search UX validation with 1,000+ real nodes.
@@ -45,9 +49,11 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Header allowlist, server-generated forwarding metadata and credential stripping.
 - [x] Streaming uploads/downloads with bounded request size.
 - [x] Node state rechecked for new requests.
-- [ ] WebSocket/terminal transport with explicit authentication and revocation.
-- [ ] Per-node circuit breaker, bounded queues and adaptive timeouts.
-- [ ] Agent-side dynamic revocation and in-flight cancellation.
+- [x] Native terminal WebSocket with administrator session and terminal lease revalidation.
+- [x] Reusable pinned mTLS connections with a live per-request registry check.
+- [x] Per-node native proxy circuit breaker with opening and recovery log events and optional HTTPS webhook delivery.
+- [ ] Adaptive request timeouts and integration with panel-configured alert channels.
+- [x] In-flight native proxy and management operation cancellation on registry denial and Agent-local revocation.
 - [ ] API compatibility contract across multiple 1Panel versions.
 
 ## Stage 4 — Native UI integration **Implemented, needs real-host validation**
@@ -69,19 +75,22 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Native files, containers, hosts/firewall/process/SSH, websites, databases, cronjobs, apps, settings, backups, commands, groups, scripts and logs routes are included in the bridge allowlist.
 - [x] Optional typed Docker list/start/stop/restart API with audit.
 - [x] Large request/response streaming.
-- [ ] Resumable file transfer, checksum verification and progress reporting.
+- [x] Cross-node file transfer with SHA-256 verification.
+- [ ] Resumable transfer and progress reporting.
 - [ ] Safe bulk operations with concurrency caps, dry-run and per-node results.
 - [ ] Centralized deployment/app orchestration.
 - [ ] Firewall rule preview and rollback guard for remote nodes.
+- [x] Reference checks on approved nodes before deleting a public backup account.
 - [ ] Coordinated multi-node backup and restore.
 
-## Stage 6 — Operational resilience **Planned**
+## Stage 6 — Operational resilience **Partial**
 
 - [ ] Credential rotation, revocation propagation and recovery.
 - [ ] Circuit breakers, backoff and request deadlines by operation class.
 - [ ] Audit export and tamper-evident retention.
-- [ ] Agent self-update with signed artifacts and rollback.
-- [ ] Version compatibility matrix and rolling upgrades.
+- [x] Signed Agent self-update with atomic replacement and systemd restart.
+- [x] Sequential rolling upgrade with per-node version verification and stop on failure.
+- [ ] Automated rollback and version compatibility matrix.
 
 ## Stage 7 — Release and production qualification **Planned**
 
@@ -93,5 +102,4 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 
 **Production gate:** do not merge into `main` or expose the Agent listener publicly until the CI suite passes, real-host tests are complete, credential rotation/revocation is designed, and the privileged API bridge has undergone security review.
 
-- [x] Signed Fleet Agent self-update handler, atomic replacement and systemd restart hook.
 - [ ] Release signing key provisioning, signed amd64/arm64 artifacts and production rollout validation.

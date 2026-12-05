@@ -64,6 +64,29 @@ func TestPairingStorageAndHealth(t *testing.T){
 	if err=InstallAgentPairing(agent,p,fp,pairNow);!os.IsExist(err){t.Fatalf("pair overwrite: %v",err)}
 	got,key,err:=LoadAgentPairing(agent,pairNow)
 	if err!=nil||got!=p{t.Fatalf("pair load: %v",err)}
+	t.Run("rotate stored pairing", func(t *testing.T) {
+		replacement, err := ca.IssueAgentCertificate(csr, testControlPlaneID, testNodeID, endpoint.Address(), pairNow, 90*24*time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := p
+		next.AgentCertificate = string(replacement)
+		if err := RotateAgentPairing(agent, next, "wrong", pairNow); err == nil {
+			t.Fatal("rotation accepted the wrong root fingerprint")
+		}
+		for range 2 {
+			if err := RotateAgentPairing(agent, next, fp, pairNow); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := RotateAgentPairing(agent, p, fp, pairNow); err == nil {
+			t.Fatal("rotation allowed a rollback to the older leaf")
+		}
+		installed, _, err := LoadAgentPairing(agent, pairNow)
+		if err != nil || installed != next {
+			t.Fatalf("unexpected installed pairing: %v", err)
+		}
+	})
 	check,err:=PinnedCoreAuthorizer(p)
 	if err!=nil{t.Fatal(err)}
 	if _,_,err=LoadAgentPairing(agent,pairNow.Add(26*time.Hour));err!=nil{t.Fatalf("expired Core certificate prevented Agent restart: %v",err)}

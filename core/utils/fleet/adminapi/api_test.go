@@ -2,10 +2,13 @@ package adminapi
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +29,7 @@ func TestAdminRegistration(t *testing.T){
 	for _,migrate:=range []func(*gorm.DB)error{registry.Migrate,registry.MigrateCredentials,registry.MigrateManagement}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
 	r:=gin.New()
 	cp:="a1b2c3d4-e5f6-4789-8abc-0123456789ab"
-	ca,err:=fleet.NewCertificateAuthority(cp,time.Now().UTC().Truncate(time.Second),5*365*24*time.Hour)
+	ca,err:=fleet.NewCertificateAuthority(cp,time.Now().UTC().Truncate(time.Second).Add(-7*24*time.Hour),5*365*24*time.Hour)
 	if err!=nil{t.Fatal(err)}
 	caReady:=false
 	var exportedClient []byte
@@ -80,6 +83,15 @@ func TestAdminRegistration(t *testing.T){
 	var batch struct{Data []registry.BatchResult `json:"data"`}
 	if err:=json.Unmarshal(call("POST","/batch",batchBody,true,true,200),&batch);err!=nil||len(batch.Data)!=1||batch.Data[0].State!="confirmed"{t.Fatalf("batch result: %+v %v",batch,err)}
 	if data:=call("GET","/nodes/"+id,"",true,true,200);!bytes.Contains(data,[]byte(`"group":"Batch"`))||!bytes.Contains(data,[]byte("US A")){t.Fatal("group mutation lost metadata")}
+	call("GET", "/inventory/certificates", "", false, true, 403)
+	call("GET", "/inventory/certificates", "", true, false, 403)
+	call("GET", "/inventory/certificates?status=unknown", "", true, true, 400)
+	call("GET", "/inventory/certificates?after=invalid", "", true, true, 400)
+	var inventory struct{ Data registry.CertificateInventoryPage }
+	if err := json.Unmarshal(call("GET", "/inventory/certificates", "", true, true, 200), &inventory); err != nil ||
+		len(inventory.Data.Items) != 1 || inventory.Data.Items[0].NodeID != id || inventory.Data.Items[0].Status != "missing" {
+		t.Fatalf("unexpected inventory without CA: %+v (%v)", inventory, err)
+	}
 	call("POST","/nodes/"+id+"/certificate","",true,true,503)
 	caReady=true
 	signed:=call("POST","/nodes/"+id+"/certificate","",true,true,200)
@@ -92,6 +104,49 @@ func TestAdminRegistration(t *testing.T){
 	fp,err:=fleet.CertificateFingerprint(ca.CertificatePEM())
 	if err!=nil{t.Fatal(err)}
 	if _,err=bundle.Data.Validate(fp,time.Now());err!=nil{t.Fatal(err)}
+
+	issuedAt := time.Now().UTC().Truncate(time.Second).Add(-48 * time.Hour)
+	ip, err := fleet.ParseAgentEndpoint(bundle.Data.Endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, err := ca.IssueAgentCertificate(csr, cp, id, ip.Address(), issuedAt, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredFingerprint, err := fleet.CertificateFingerprint(expired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(expired)
+	if block == nil {
+		t.Fatal("missing certificate PEM")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&registry.AgentCredential{}).Where("node_id = ?", id).Updates(map[string]any{
+		"certificate": expired, "fingerprint": expiredFingerprint, "not_before": leaf.NotBefore, "not_after": leaf.NotAfter,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	metadata := call("GET", "/nodes/"+id+"/certificate", "", true, true, 200)
+	if !bytes.Contains(metadata, []byte(`"expired":true`)) || !bytes.Contains(metadata, []byte(expiredFingerprint)) {
+		t.Fatalf("missing expired certificate metadata: %s", metadata)
+	}
+	call("POST", "/nodes/"+id+"/pairing", "", true, true, 409)
+	rotation := `{"previousFingerprint":"` + expiredFingerprint + `","confirm":true}`
+	rotated := call("POST", "/nodes/"+id+"/certificate/rotate", rotation, true, true, 200)
+	var replacement struct{ Data fleet.Pairing }
+	if err := json.Unmarshal(rotated, &replacement); err != nil || replacement.Data.AgentCertificate == string(expired) {
+		t.Fatalf("invalid replacement pairing: %v", err)
+	}
+	if _, err := replacement.Data.Validate(fp, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/nodes/"+id+"/certificate/rotate", rotation, true, true, 409)
+
 	call("POST","/nodes/"+id+"/probe","",true,true,503)
 	call("POST","/nodes/"+id+"/disable","",true,true,200)
 	call("POST","/nodes/"+id+"/pairing","",true,true,409)
@@ -103,4 +158,17 @@ func TestAdminRegistration(t *testing.T){
 	call("GET","/nodes/"+id,"",true,true,404)
 	audit:=call("GET","/audit","",true,true,200)
 	if bytes.Contains(audit,[]byte(i.Data.Token)){t.Fatal("token leaked")}
+	var newest struct{ Data []registry.AuditEvent }
+	if err := json.Unmarshal(call("GET", "/audit?order=desc&limit=2", "", true, true, 200), &newest); err != nil ||
+		len(newest.Data) != 2 || newest.Data[0].ID <= newest.Data[1].ID {
+		t.Fatalf("invalid newest audit page: %+v (%v)", newest, err)
+	}
+	before := strconv.FormatUint(newest.Data[1].ID, 10)
+	var older struct{ Data []registry.AuditEvent }
+	if err := json.Unmarshal(call("GET", "/audit?order=desc&limit=2&before="+before, "", true, true, 200), &older); err != nil ||
+		len(older.Data) != 2 || older.Data[0].ID >= newest.Data[1].ID || older.Data[0].ID <= older.Data[1].ID {
+		t.Fatalf("invalid next audit page: %+v (%v)", older, err)
+	}
+	call("GET", "/audit?order=desc&after=1", "", true, true, 400)
+	call("GET", "/audit?order=asc&before=1", "", true, true, 400)
 }

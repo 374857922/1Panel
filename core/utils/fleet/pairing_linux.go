@@ -132,6 +132,54 @@ func InstallAgentPairing(dir string,p Pairing,expectedCA string,now time.Time)er
 	if _,err=tls.X509KeyPair([]byte(p.AgentCertificate),[]byte(id.Key));err!=nil{return ErrInvalidCertificate}
 	return writeFleetJSON(dir,"agent-pairing.json",savedPairing{Pairing:p,CAFingerprint:expectedCA})
 }
+// RotateAgentPairing replaces the pairing only for the same enrolled identity,
+// endpoint and local private key. An expired stored leaf can be replaced.
+func RotateAgentPairing(dir string, p Pairing, expectedCA string, now time.Time) error {
+	if _, err := p.Validate(expectedCA, now); err != nil {
+		return err
+	}
+	if err := checkCADirectory(dir); err != nil {
+		return err
+	}
+	lock, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return err
+	}
+	var saved savedPairing
+	if err := readFleetJSON(dir, "agent-pairing.json", &saved); err != nil {
+		return err
+	}
+	if p.ControlPlaneID != saved.Pairing.ControlPlaneID || p.NodeID != saved.Pairing.NodeID || p.Endpoint != saved.Pairing.Endpoint {
+		return ErrInvalidCertificate
+	}
+	id, err := loadIdentity(dir)
+	if err != nil {
+		return err
+	}
+	if _, err := tls.X509KeyPair([]byte(p.AgentCertificate), []byte(id.Key)); err != nil {
+		return ErrInvalidCertificate
+	}
+	prior, err := parseLeafCertificate([]byte(saved.Pairing.AgentCertificate))
+	if err != nil {
+		return err
+	}
+	next, err := parseLeafCertificate([]byte(p.AgentCertificate))
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(prior.Raw, next.Raw) && saved.CAFingerprint == expectedCA {
+		return nil
+	}
+	if !next.NotBefore.After(prior.NotBefore) {
+		return ErrInvalidCertificate
+	}
+	return replaceFleetJSON(dir, "agent-pairing.json", savedPairing{Pairing: p, CAFingerprint: expectedCA})
+}
+
 func LoadAgentPairing(dir string,now time.Time)(Pairing,[]byte,error){
 	var saved savedPairing
 	if err:=readFleetJSON(dir,"agent-pairing.json",&saved);err!=nil{return Pairing{},nil,err}

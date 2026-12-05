@@ -25,6 +25,7 @@ All Fleet administrative routes are registered under `/api/v2/core/fleet`. They 
 | POST | `/nodes/:id/revoke` | Revoke node credentials |
 | DELETE | `/nodes/:id` | Delete a revoked node |
 | POST | `/nodes/:id/certificate` | Issue node certificate |
+| POST | `/nodes/:id/certificate/rotate` | Rotate the Agent server certificate |
 | GET | `/nodes/:id/certificate` | Retrieve/verify node certificate |
 | POST | `/nodes/:id/pairing` | Export public pairing data and CA fingerprint |
 | POST | `/nodes/:id/probe` | Probe the paired Agent |
@@ -32,7 +33,8 @@ All Fleet administrative routes are registered under `/api/v2/core/fleet`. They 
 | GET | `/nodes/:id/docker/containers` | Optional direct Docker container list |
 | POST | `/nodes/:id/docker/action` | Optional direct Docker lifecycle operation |
 | GET | `/nodes/:id/operations` | Read recent direct Docker operation records |
-| GET | `/audit` | Read Fleet audit events |
+| GET | `/inventory/certificates` | Inspect certificate validity and expiry for approved and disabled nodes |
+| GET | `/audit` | Read Fleet audit events. Use `order=desc&before=<id>` for newest-first pages. |
 
 
 ### Node list filters and pagination
@@ -71,6 +73,21 @@ CSR consumption accepts:
 Approval requires the exact CSR fingerprint displayed by the target CLI.
 
 Pairing export includes the CA certificate, CA SHA-256 fingerprint, node endpoint and public certificates. It never includes the target private key. The target import command still requires the CA fingerprint copied independently from the Core UI.
+
+### Agent server certificate inventory
+
+`GET /inventory/certificates` lists the recorded certificate lifetime of approved and disabled nodes. The default `status=attention` includes missing, expired, not-yet-valid and expiring certificates. The warning window is 30 days. Other filters are `all`, `missing`, `expired`, `not_yet_valid`, `expiring` and `valid`. Pass the returned `nextAfter` as `after` to load another page. The response contains certificate metadata only and is available while Agents are offline.
+
+### Manual Agent server certificate rotation
+
+Schedule a maintenance window. The Core replaces the active pin as soon as the rotation is committed. Native traffic resumes after the target imports the returned pairing and restarts with the new certificate.
+
+1. Obtain the current Agent certificate fingerprint from `GET /nodes/:id/certificate`. Expired certificates remain visible for maintenance and are flagged with `expired: true`.
+2. Call `POST /nodes/:id/certificate/rotate` as an interactive super-admin with JSON fields `previousFingerprint` and `confirm: true`. The previous fingerprint prevents concurrent or repeated requests from replacing the certificate again.
+3. Save the returned pairing data. If the response is lost after the commit, recover it with the standard pairing export.
+4. On the Agent host, pass the pairing JSON on stdin to `fleet-agent -dir PATH -ca-fingerprint VERIFIED_SHA256 rotate`, then restart the Fleet Agent and run a Core probe.
+
+The replacement keeps the enrolled node ID, endpoint and existing Agent key. This workflow renews the server certificate under the current Core CA.
 
 ## Existing node selector endpoint
 
