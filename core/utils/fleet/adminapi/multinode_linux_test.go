@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -94,10 +96,32 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		cfg,e:=fleet.NewAgentTLSConfig([]byte(p.CA),ac,ak,cp,n.ID,endpoint,check);if e!=nil{t.Fatal(e)}
 		d:=&testDocker{id:id,entered:make(chan struct{}),cancelled:make(chan struct{})}
 		filePath:=filepath.Join(t.TempDir(),"same-name.bin")
+		var taskMu sync.Mutex
+		tasks:=map[string]int{}
 		panel:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			if r.Method==http.MethodGet&&r.URL.Path=="/api/v2/internal/terminal/capabilities"{w.Header().Set("Content-Type","application/json");_,_=io.WriteString(w,`{"code":200,"data":{"apiKeyLeaseVersion":1}}`);return}
 			if r.Header.Get("Cookie")!=""||r.Header.Get("Authorization")!=""||r.Header.Get("X-CSRF-Token")!=""{http.Error(w,"credential header leaked",400);return}
 			if r.Header.Get("X-Panel-User")!="admin"{http.Error(w,"audit identity missing",400);return}
+			// Orchestrator requests intentionally carry no browser forwarding headers.
+			if r.Header.Get("X-Forwarded-Host")==""&&r.Method==http.MethodPost{
+				taskMu.Lock();defer taskMu.Unlock()
+				var req struct{TaskID string `json:"taskID"`;Name string `json:"name"`}
+				if json.NewDecoder(r.Body).Decode(&req)!=nil{http.Error(w,"bad task request",400);return}
+				w.Header().Set("Content-Type","application/json")
+				switch r.URL.Path{
+				case "/api/v2/containers/compose":
+					if _,e:=uuid.Parse(req.TaskID);e!=nil||req.Name!=name||req.TaskID=="a1b2c3d4-e5f6-4789-8abc-0123456789ab"{http.Error(w,"wrong native target",400);return}
+					if _,exists:=tasks[req.TaskID];exists{http.Error(w,"duplicate native task",409);return}
+					tasks[req.TaskID]=0
+					_,_=io.WriteString(w,`{"code":200}`);return
+				case "/api/v2/logs/tasks/search":
+					count,exists:=tasks[req.TaskID];if !exists{_,_=io.WriteString(w,`{"code":200,"data":{"items":[]}}`);return}
+					tasks[req.TaskID]=count+1
+					state:="Executing";if count>0{state="Success"}
+					_ = json.NewEncoder(w).Encode(map[string]any{"code":200,"data":map[string]any{"items":[]map[string]string{{"id":req.TaskID,"status":state}}}});return
+				default:http.Error(w,"unexpected orchestration request",400);return
+				}
+			}
 			if fleet.TerminalRoute(r.Method,r.URL){
 				if r.Header.Get("X-Panel-User-ID")!="admin-id"||r.Header.Get("X-Panel-Auth-Session-ID")!=strings.Repeat("a",64)||r.URL.Query().Get("operateNode")!=""{http.Error(w,"terminal identity or routing",400);return}
 				if !websocket.IsWebSocketUpgrade(r){w.WriteHeader(200);return}
@@ -335,6 +359,29 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		states["docker.start.started"]!=1||states["docker.start.unknown"]!=1{
 		t.Fatalf("Docker audit lifecycle incomplete: %#v",states)
 	}
+
+	t.Run("native create runs once and reconciles each task",func(t *testing.T){
+		if err:=m.SetEnabled(ctx,"admin",a.ID,true);err!=nil{t.Fatal(err)}
+		targets:=[]nativeBatchTarget{}
+		for _,node:=range []registry.Node{a,b}{
+			n,err:=m.Get(ctx,node.ID);if err!=nil{t.Fatal(err)}
+			h:=&fleet.Health{Protocol:fleet.ProtocolVersion,NodeID:n.ID,CPUs:2,Capabilities:[]string{"panel-proxy","docker"}}
+			if err=m.RecordProbe(ctx,n,time.Now().UTC(),"online",h,1);err!=nil{t.Fatal(err)}
+			body,_:=json.Marshal(map[string]any{"create":map[string]any{"name":n.Name,"from":"edit","file":"services: {}","taskID":cp},"operate":map[string]any{"operation":"start"}})
+			targets=append(targets,nativeBatchTarget{NodeID:n.ID,Body:body})
+		}
+		req,_:=json.Marshal(nativeBatchRequest{Action:"compose.deploy",Targets:targets,Confirm:true})
+		var results struct{Data []batchActionResult}
+		if err:=json.Unmarshal(call("POST","/batch/native",string(req),200),&results);err!=nil||len(results.Data)!=2{t.Fatalf("native batch %+v %v",results,err)}
+		seen:=map[string]bool{}
+		for _,item:=range results.Data{
+			if item.State!="submitted"||item.TaskID==""||seen[item.TaskID]{t.Fatalf("unexpected initial task %+v",item)}
+			seen[item.TaskID]=true
+			var result struct{Data batchActionResult}
+			if err:=json.Unmarshal(call("POST","/nodes/"+item.NodeID+"/operations/"+item.OperationID+"/reconcile","{}",200),&result);err!=nil||result.Data.State!="confirmed"{t.Fatalf("reconcile %+v %v",result,err)}
+			op,e:=m.Operation(ctx,item.NodeID,item.OperationID);if e!=nil||op.State!="confirmed"||op.ResourceID!=item.TaskID||op.FinishedAt==nil{t.Fatalf("stored result %+v %v",op,e)}
+		}
+	})
 
 	t.Run("batch cancels after a lifecycle generation change", func(t *testing.T) {
 		health := &fleet.Health{Protocol: fleet.ProtocolVersion, NodeID: b.ID, Capabilities: []string{"docker"}}

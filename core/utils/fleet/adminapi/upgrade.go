@@ -40,7 +40,7 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 	if !fleet.VerifyUpdateSignatureForPlatform(pub,version,digest,signature,"linux",artifactArch){fail(c,403,"FLEET_UPDATE_SIGNATURE_INVALID");return}
 	seen:=map[string]bool{};nodes:=make([]registry.Node,len(targets))
 	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,h,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil||h.Health==nil||h.Health.Arch!=artifactArch{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE_OR_ARCH_MISMATCH");return};nodes[i]=n}
-	if dryRun{ok(c,gin.H{"state":"ready","version":version,"architecture":artifactArch,"sha256":digest,"targets":targets});return}
+	if dryRun{ready:=make([]batchActionResult,len(nodes));for i,n:=range nodes{ready[i]=batchActionResult{NodeID:n.ID,State:"ready",Code:"SIGNATURE_AND_ARCH_VERIFIED"}};ok(c,ready);return}
 	results:=make([]batchActionResult,len(nodes))
 	for i, n := range nodes {
 		results[i] = batchActionResult{NodeID: n.ID, State: "not_attempted", Code: "ROLLING_UPGRADE_STOPPED"}

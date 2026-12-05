@@ -187,6 +187,7 @@ func nativeResponseState(status int,body []byte,callErr error)(string,string){
 	if status>=400&&status<500{return "rejected","AGENT_HTTP_REJECTED"}
 	if status<200||status>=300{return "unknown","OPERATION_UNCONFIRMED"}
 	var envelope struct{Code int `json:"code"`}
-	if json.Unmarshal(body,&envelope)==nil&&envelope.Code==200{return "confirmed",""}
+	if json.Unmarshal(body,&envelope)!=nil||envelope.Code==0{return "unknown","AGENT_RESPONSE_UNCONFIRMED"}
+	if envelope.Code==200{return "confirmed",""}
 	return "rejected","AGENT_API_REJECTED"
 }

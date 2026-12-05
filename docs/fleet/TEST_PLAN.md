@@ -65,3 +65,11 @@ A green CI run is necessary but not sufficient. Production acceptance also requi
 - firewall and systemd review on the target distribution;
 - large file transfer and failure-injection results;
 - security review of every newly added Agent API route.
+
+## Real-host read-only acceptance runner
+
+After deploying Core and at least two distinct Linux 1Panel Agents, run
+`python3 scripts/fleet-agent/acceptance.py --core https://panel.internal:9443 --nodes node-a node-b --ca /path/to/panel-ca.pem`
+in a private operator shell with FLEET_TEST_COOKIE and FLEET_TEST_CSRF set to the current administrator session cookie header and CSRF token. Do not commit or paste the values into logs. System-trusted HTTPS can omit --ca.
+
+The runner verifies the two registered node identities, health and original native routes for settings, dashboard, containers, Compose, apps, file existence, task list and backup options. It does not run mutations or prove correct physical-host routing beyond registered identity; separately compare output against each host and execute disposable Compose/file/backup/restore/upgrade scenarios on dedicated test nodes. CI checks runner syntax only; real execution requires actual installed hosts and administrator credentials.

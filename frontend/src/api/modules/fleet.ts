@@ -116,6 +116,8 @@ export interface FleetOperation {
     id: string;
     nodeId: string;
     containerId: string;
+    resourceType?: string;
+    resourceId?: string;
     actor: string;
     action: string;
     state: string;

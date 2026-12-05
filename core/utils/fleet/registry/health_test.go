@@ -57,6 +57,12 @@ func TestMetricHistoryAndRetention(t *testing.T){
 	cpu,mem,disk:=23.5,61.2,72.1
 	h:=&fleet.Health{NodeID:n.ID,Protocol:fleet.ProtocolVersion,CPUs:4,Resources:&fleet.Resources{CPUPercent:&cpu,MemoryPercent:&mem,RootDiskPercent:&disk,MemoryTotal:1000,MemoryAvailable:388,RootDiskTotal:2000,RootDiskFree:558,NetworkBytesSent:12345,NetworkBytesRecv:67890}}
 	if err=m.RecordProbe(ctx,n,now,"online",h,12);err!=nil{t.Fatal(err)}
+	page,err:=m.ResourceInventory(ctx,"","",50)
+	if err!=nil||len(page.Nodes)!=1||page.Nodes[0].Resources==nil||page.Nodes[0].CPUs!=4{t.Fatalf("inventory %+v %v",page,err)}
+	s.now=func()time.Time{return now.Add(4*time.Minute)}
+	page,err=m.ResourceInventory(ctx,"","",50)
+	if err!=nil||len(page.Nodes)!=1||page.Nodes[0].Resources!=nil||page.Nodes[0].Connectivity!="stale"{t.Fatalf("stale inventory %+v %v",page,err)}
+	s.now=func()time.Time{return now}
 	items,err:=m.Metrics(ctx,n.ID,time.Time{},time.Time{},100)
 	if err!=nil||len(items)!=1||items[0].CPUPercent==nil||*items[0].CPUPercent!=cpu||items[0].NetworkBytesRecv!=67890{t.Fatalf("metric history: %+v %v",items,err)}
 	if _,err=m.Metrics(ctx,n.ID,now.Add(-15*24*time.Hour),now,100);!errors.Is(err,ErrInvalidInput){t.Fatalf("retention window accepted: %v",err)}

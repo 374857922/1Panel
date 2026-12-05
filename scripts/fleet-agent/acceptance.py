@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Read-only smoke test against an installed Core and at least two real Agents.
+
+Credentials are taken from environment, not arguments, and never printed.
+No deployment, restore, upgrade or shell commands are dispatched.
+"""
+import argparse
+import json
+import os
+import ssl
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", required=True, help="HTTPS Core origin, e.g. https://panel.internal:9443")
+    parser.add_argument("--nodes", nargs="+", required=True, help="At least two canonical registered node names")
+    parser.add_argument("--ca", help="Optional trusted TLS CA PEM")
+    parser.add_argument("--timeout", type=int, default=30)
+    args = parser.parse_args()
+    url = urllib.parse.urlsplit(args.core)
+    if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("", "/"):
+        parser.error("--core must be an HTTPS origin without user information or path")
+    if len(set(args.nodes)) < 2 or len(set(args.nodes)) != len(args.nodes):
+        parser.error("provide at least two distinct node names")
+    cookie = os.environ.get("FLEET_TEST_COOKIE", "")
+    csrf = os.environ.get("FLEET_TEST_CSRF", "")
+    if not cookie or not csrf:
+        parser.error("set FLEET_TEST_COOKIE and FLEET_TEST_CSRF in a private shell")
+    context = ssl.create_default_context(cafile=args.ca)
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), NoRedirect())
+    origin = args.core.rstrip("/")
+    failures = []
+
+    def request(path, node="local", payload=None):
+        body = None if payload is None else json.dumps(payload).encode()
+        req = urllib.request.Request(origin + "/api/v2" + path, data=body, headers={
+            "Cookie": cookie, "X-CSRF-Token": csrf,
+            "Content-Type": "application/json", "Accept": "application/json",
+            "CurrentNode": urllib.parse.quote(node, safe=""),
+        })
+        with opener.open(req, timeout=args.timeout) as response:
+            data = response.read(4 * 1024 * 1024 + 1)
+        if len(data) > 4 * 1024 * 1024:
+            raise ValueError("response too large")
+        result = json.loads(data)
+        if result.get("code") != 200:
+            raise ValueError("native response was not successful")
+        return result.get("data")
+
+    def check(label, fn):
+        try:
+            result = fn()
+            print("PASS", label, flush=True)
+            return result
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            # Avoid dumping response bodies, which may contain private config.
+            print("FAIL", label, type(exc).__name__, flush=True)
+            failures.append(label)
+            return None
+
+    found = {}
+    after = ""
+    for _ in range(100):
+        rows = check("registry page", lambda: request("/core/fleet/nodes?" + urllib.parse.urlencode({"limit": 50, "after": after})))
+        if not isinstance(rows, list):
+            break
+        found.update({row["name"]: row for row in rows})
+        if len(rows) < 50:
+            break
+        after = rows[-1]["id"]
+    check("resource inventory", lambda: request("/core/fleet/inventory/resources?limit=50"))
+    identities = set()
+    for name in args.nodes:
+        row = found.get(name)
+        if not row or row.get("state") != "approved":
+            failures.append(name + ": registry")
+            print("FAIL", name, "not approved or not found", flush=True)
+            continue
+        node_id = row["id"]
+        if node_id in identities:
+            failures.append(name + ": duplicate identity")
+            continue
+        identities.add(node_id)
+
+        def health():
+            result = request("/core/fleet/nodes/" + node_id + "/health")
+            if result.get("connectivity") != "online" or result.get("health", {}).get("nodeId") != node_id:
+                raise ValueError("wrong or offline node")
+            if "panel-proxy" not in result["health"].get("capabilities", []):
+                raise ValueError("native proxy unavailable")
+            return result
+
+        check(name + " health identity", health)
+        check(name + " settings", lambda: request("/settings/search", name, {}))
+        check(name + " dashboard", lambda: request("/dashboard/base/os", name))
+        check(name + " Docker list", lambda: request("/containers/status", name))
+        check(name + " Compose list", lambda: request("/containers/compose/search", name, {"page": 1, "pageSize": 5, "name": ""}))
+        check(name + " apps", lambda: request("/apps/installed/search", name, {"page": 1, "pageSize": 5, "name": ""}))
+        check(name + " file existence", lambda: request("/files/batch/check", name, {"paths": ["/etc/os-release"]}))
+        check(name + " tasks", lambda: request("/logs/tasks/search", name, {"page": 1, "pageSize": 5, "type": "", "status": ""}))
+        check(name + " backup options", lambda: request("/backups/options", name))
+    print("RESULT", "FAIL" if failures else "PASS", "checks_failed=" + str(len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

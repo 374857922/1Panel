@@ -16,6 +16,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const maxFleetFileCopySize int64 = (4<<30)-(1<<20)
@@ -135,7 +136,7 @@ func RemoteFileCopy(ctx context.Context,srcClient *http.Client,srcEndpoint Agent
 	}
 	var idBytes [16]byte;if _,err=rand.Read(idBytes[:]);err!=nil{return out,err};uploadID:=hex.EncodeToString(idBytes[:])
 	complete:=false
-	defer func(){if !complete{stopRemoteChunkUpload(context.WithoutCancel(ctx),dstClient,dstEndpoint,actor,uploadID)}}()
+	defer func(){if !complete{cleanup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),5*time.Second);defer cancel();stopRemoteChunkUpload(cleanup,dstClient,dstEndpoint,actor,uploadID)}}()
 	count:=int((size+fleetFileChunkSize-1)/fleetFileChunkSize)
 	if count<1||count>512{return out,errors.New("invalid chunk count")}
 	hash:=sha256.New()

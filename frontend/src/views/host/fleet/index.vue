@@ -471,6 +471,9 @@
                         <el-table-column prop="actor" label="操作人" width="100" />
                         <el-table-column prop="action" label="操作" width="90" />
                         <el-table-column prop="state" label="结果" width="100" />
+                        <el-table-column label="任务" width="120">
+                            <template #default="{ row }"><el-button v-if="row.resourceId && ['compose','app','backup'].includes(row.resourceType) && ['submitted','started'].includes(row.state)" link type="primary" :disabled="busy" @click="reconcileHistory(row)">核对任务</el-button></template>
+                        </el-table-column>
                     </el-table>
                 </template>
             </div>
@@ -853,7 +856,7 @@ async function loadInvitations() {
     invitations.value = (await fleetInvitations()).data || [];
 }
 async function refreshAll() {
-    await Promise.all([loadSummary(), loadGroups(), loadNodes()]);
+    await Promise.all([loadSummary(), loadGroups(), loadNodes(), loadResources()]);
     if (showInvitations.value) await loadInvitations();
 }
 function refreshAllAction() {
@@ -1302,6 +1305,12 @@ function executeFileTransfer() {
         notice.value = '跨节点文件传输完成，SHA-256 校验通过。';
     });
 }
+function reconcileHistory(row: FleetOperation) {
+    return run(async () => {
+        await fleetReconcileNativeTask(row.nodeId, row.id);
+        operations.value = (await fleetOperations(row.nodeId)).data || [];
+    });
+}
 function refreshOperations() {
     return run(async () => {
         if (selected.value) operations.value = (await fleetOperations(selected.value.id)).data || [];
@@ -1360,10 +1369,10 @@ async function copyText(value: string) {
 }
 async function refreshAutomatically() {
     if (!autoRefresh.value || busy.value || document.hidden || selectedRows.value.length ||
-        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showRotation.value || showCertificateInventory.value) return;
+        showBatch.value || showEnrollment.value || showEdit.value || showApprove.value || detailVisible.value || showInvitations.value || showAudit.value || showRotation.value || showCertificateInventory.value || showNativeBatch.value || showAgentUpgrade.value || showFileTransfer.value || chosenContainers.value.length) return;
     busy.value = true;
     try {
-        await Promise.all([loadNodes(), loadSummary(), loadGroups()]);
+        await Promise.all([loadNodes(), loadSummary(), loadGroups(), loadResources()]);
         if (error.value === '自动刷新失败，可手动刷新节点数据。') error.value = '';
     } catch {
         if (!error.value) error.value = '自动刷新失败，可手动刷新节点数据。';
@@ -1372,7 +1381,7 @@ async function refreshAutomatically() {
     }
 }
 onMounted(() => {
-    void run(async () => { await refreshAll(); await loadResources(); });
+    void refreshAllAction();
     refreshTimer = window.setInterval(() => { void refreshAutomatically(); }, 30000);
 });
 onUnmounted(() => { if (refreshTimer !== undefined) window.clearInterval(refreshTimer); });

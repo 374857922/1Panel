@@ -102,6 +102,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Validate real-host acceptance runner syntax
+        run: python3 scripts/fleet-agent/acceptance.py --help
+
       - name: Validate Fleet Agent deployment scripts
         run: |
           set -eu
