@@ -176,4 +176,11 @@ func TestAdminRegistration(t *testing.T){
 	call("GET","/operations?state=invalid","",true,true,400)
 	call("GET","/operations?before=invalid","",true,true,400)
 	call("GET","/operations","",true,true,200)
+	call("GET","/inventory/apps","",false,true,403)
+	call("GET","/inventory/apps?limit=9","",true,true,400)
+	call("GET","/inventory/apps?page=0","",true,true,400)
+	call("GET","/inventory/metrics?hours=48","",true,true,400)
+	call("GET","/health/alerts","",false,true,403)
+	call("GET","/health/alerts?before=invalid","",true,true,400)
+	call("GET","/health/alerts","",true,true,200)
 }

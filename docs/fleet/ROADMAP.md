@@ -103,3 +103,12 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 **Production gate:** do not merge into `main` or expose the Agent listener publicly until the CI suite passes, real-host tests are complete, credential rotation/revocation is designed, and the privileged API bridge has undergone security review.
 
 - [ ] Release signing key provisioning, signed amd64/arm64 artifacts and production rollout validation.
+
+### Recent management improvements
+
+- [x] Cross-node installed application inventory and catalog-resolved install/upgrade forms (native per-app parameters still JSON).
+- [x] Historical utilization comparison for up to eight nodes, 1/6/24h windows with five-minute averages.
+- [x] Availability transition audit and reuse of existing HTTPS alert webhook delivery.
+- [ ] Persistent resumable file transfer and live progress.
+- [ ] Durable background job dispatcher, scheduled multi-node backup policies, and coordinated native Agent/Core upgrades.
+- [ ] Real-host end-to-end acceptance of the complete Fleet workflow.

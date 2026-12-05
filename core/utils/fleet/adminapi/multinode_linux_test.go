@@ -421,18 +421,22 @@ func TestTwoNodeDockerIsolation(t *testing.T){
 		}
 		var results struct{Data []batchActionResult}
 		body,_:=json.Marshal(nativeBatchRequest{Action:"app.install",Targets:targets,DryRun:true})
+		results.Data=nil
 		if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=2{t.Fatalf("install preview %+v %v",results,e)}
 		for _,row:=range results.Data{if row.State!="ready"||row.OperationID!=""{t.Fatalf("preflight %+v",row)}}
 		body,_=json.Marshal(nativeBatchRequest{Action:"app.install",Targets:targets,Confirm:true})
+		results.Data=nil
 		if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=2{t.Fatalf("install %+v %v",results,e)}
 		for _,row:=range results.Data{if row.State!="submitted"||row.TaskID==""{t.Fatalf("install dispatch %+v",row)}}
 		for _,node:=range []registry.Node{a,b}{
 			payload,_:=json.Marshal(map[string]any{"installId":1,"operate":"sync","expectedName":"stale-name"})
 			body,_=json.Marshal(nativeBatchRequest{Action:"app.operate",Targets:[]nativeBatchTarget{{NodeID:node.ID,Body:payload}},Confirm:true})
-			if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=1||results.Data[0].Code!="APP_PREFLIGHT_FAILED"||results.Data[0].OperationID!=""{t.Fatalf("stale selection %+v %v",results,e)}
+			results.Data=nil
+		if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=1||results.Data[0].Code!="APP_PREFLIGHT_FAILED"||results.Data[0].OperationID!=""{t.Fatalf("stale selection %+v %v",results,e)}
 			payload,_=json.Marshal(map[string]any{"installId":1,"operate":"sync","expectedName":node.Name})
 			body,_=json.Marshal(nativeBatchRequest{Action:"app.operate",Targets:[]nativeBatchTarget{{NodeID:node.ID,Body:payload}},Confirm:true})
-			if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=1||results.Data[0].State!="confirmed"{t.Fatalf("sync %+v %v",results,e)}
+			results.Data=nil
+		if e:=json.Unmarshal(call("POST","/batch/native",string(body),200),&results);e!=nil||len(results.Data)!=1||results.Data[0].State!="confirmed"{t.Fatalf("sync %+v %v",results,e)}
 		}
 	})
 

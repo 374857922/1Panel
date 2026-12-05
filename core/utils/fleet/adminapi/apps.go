@@ -50,7 +50,7 @@ func nativeJSON(ctx context.Context,client *http.Client,endpoint fleet.AgentEndp
  return nil
 }
 func(a API)appInventory(c *gin.Context){
- count,yes:=limit(c);if !yes{return};if count>8{fail(c,400,"FLEET_APP_INVENTORY_LIMIT");return}
+ count,err:=strconv.Atoi(c.DefaultQuery("limit","8"));if err!=nil||count<1||count>8{fail(c,400,"FLEET_APP_INVENTORY_LIMIT");return}
  page,err:=strconv.Atoi(c.DefaultQuery("page","1"));name:=strings.TrimSpace(c.Query("q"))
  if err!=nil||page<1||page>1000||len(name)>128{fail(c,400,"FLEET_INVALID_INPUT");return}
  ctx:=c.Request.Context();who:=actor(c)
