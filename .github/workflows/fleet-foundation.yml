@@ -9,6 +9,7 @@ on:
       - "core/init/migration/**"
       - "core/router/**"
       - "core/cmd/fleet-ca/**"
+      - "core/cmd/fleet-agent/**"
       - ".github/workflows/fleet-foundation.yml"
   pull_request:
     paths:
@@ -16,6 +17,7 @@ on:
       - "core/init/migration/**"
       - "core/router/**"
       - "core/cmd/fleet-ca/**"
+      - "core/cmd/fleet-agent/**"
       - ".github/workflows/fleet-foundation.yml"
   workflow_dispatch:
 
@@ -50,7 +52,7 @@ jobs:
 
       - name: Compile Fleet CA utility
         working-directory: core
-        run: go test ./cmd/fleet-ca
+        run: go test ./cmd/fleet-ca ./cmd/fleet-agent
 
       # The upstream Go web package embeds generated frontend files that
       # are absent from a fresh checkout. Supply test-only fixtures for

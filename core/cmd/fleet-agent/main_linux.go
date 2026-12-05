@@ -1,0 +1,78 @@
+//go:build linux
+
+// fleet-agent is a standalone, opt-in Fleet bootstrap and health listener.
+// It never proxies arbitrary commands or starts the privileged 1Panel Agent.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
+)
+
+func run()error{
+	dir:=flag.String("dir","","existing absolute 0700 directory")
+	caFP:=flag.String("ca-fingerprint","","independently verified SHA-256 root certificate fingerprint")
+	flag.Parse()
+	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] init|csr|install|serve")}
+	switch flag.Arg(0){
+	case "init","csr":
+		var csr []byte
+		var err error
+		if flag.Arg(0)=="init"{csr,err=fleet.InitAgentIdentity(*dir)}else{csr,err=fleet.AgentCSR(*dir)}
+		if err!=nil{return err}
+		_,fp,err:=fleet.ValidateEnrollmentCSR(csr)
+		if err!=nil{return err}
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"csr":string(csr),"fingerprint":fp})
+	case "install":
+		data,err:=io.ReadAll(io.LimitReader(os.Stdin,262145))
+		if err!=nil||len(data)>262144{return errors.New("invalid pairing input")}
+		var p fleet.Pairing
+		if err=json.Unmarshal(data,&p);err!=nil{return errors.New("invalid pairing JSON")}
+		if err=fleet.InstallAgentPairing(*dir,p,*caFP,time.Now());err!=nil{return err}
+		fmt.Println("Fleet pairing installed")
+		return nil
+	case "serve":
+		p,key,err:=fleet.LoadAgentPairing(*dir,time.Now())
+		if err!=nil{return err}
+		endpoint,err:=fleet.ParseAgentEndpoint(p.Endpoint)
+		if err!=nil{return err}
+		check,err:=fleet.PinnedCoreAuthorizer(p)
+		if err!=nil{return err}
+		cfg,err:=fleet.NewAgentTLSConfig([]byte(p.CA),[]byte(p.AgentCertificate),key,p.ControlPlaneID,p.NodeID,endpoint,check)
+		if err!=nil{return err}
+		addr:=net.JoinHostPort(endpoint.Address().String(),fmt.Sprint(endpoint.Port()))
+		listener,err:=net.Listen("tcp",addr)
+		if err!=nil{return err}
+		defer listener.Close()
+		server:=&http.Server{TLSConfig:cfg,Handler:fleet.HealthHandler(p,check),ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:10*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:16<<10}
+		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
+		defer stop()
+		done:=make(chan struct{})
+		go func(){
+			select{case <-ctx.Done():
+				timeout,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+				defer cancel()
+				_ = server.Shutdown(timeout)
+			case <-done:}
+		}()
+		defer close(done)
+		fmt.Println("Fleet health listener:",addr)
+		err=server.ServeTLS(listener,"","")
+		if errors.Is(err,http.ErrServerClosed){return nil}
+		return err
+	default:return errors.New("unknown operation")
+	}
+}
+func main(){if err:=run();err!=nil{fmt.Fprintln(os.Stderr,"Fleet agent operation failed:",err);os.Exit(1)}}

@@ -1,0 +1,66 @@
+package fleet
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"runtime"
+	"time"
+)
+
+const HealthPath="/fleet/v1/health"
+const ProtocolVersion=1
+
+type Health struct{
+	Protocol int `json:"protocol"`
+	NodeID string `json:"nodeId"`
+	Hostname string `json:"hostname"`
+	OS string `json:"os"`
+	Arch string `json:"arch"`
+	CPUs int `json:"cpus"`
+	UptimeSeconds int64 `json:"uptimeSeconds"`
+}
+
+func PinnedCoreAuthorizer(p Pairing)(PeerAuthorizer,error){
+	fp,err:=CertificateFingerprint([]byte(p.CoreCertificate))
+	if err!=nil{return nil,err}
+	return func(ctx context.Context,node,actual string)error{
+		if ctx.Err()!=nil||node!=p.NodeID||subtle.ConstantTimeCompare([]byte(fp),[]byte(actual))!=1{return ErrPeerDenied}
+		return nil
+	},nil
+}
+
+// HealthHandler deliberately exposes only a fixed read-only endpoint.
+// It does not forward requests to the existing privileged 1Panel Agent.
+func HealthHandler(p Pairing,check PeerAuthorizer)http.Handler{
+	start:=time.Now()
+	return GuardAgentRequests(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		w.Header().Set("Cache-Control","no-store")
+		if r.Method!=http.MethodGet||r.URL.Path!=HealthPath||r.URL.RawPath!=""||r.URL.RawQuery!=""||r.ContentLength!=0||len(r.TransferEncoding)!=0{
+			http.NotFound(w,r);return
+		}
+		host,_:=os.Hostname()
+		w.Header().Set("Content-Type","application/json")
+		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:runtime.GOOS,Arch:runtime.GOARCH,CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second)})
+	}),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
+}
+
+func ProbeHealth(ctx context.Context,client *http.Client,endpoint AgentEndpoint,nodeID string)(Health,error){
+	var result Health
+	if client==nil||endpoint.URL()==""||!isFleetUUID(nodeID){return result,ErrPeerDenied}
+	req,err:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint.URL()+HealthPath,nil)
+	if err!=nil{return result,err}
+	resp,err:=client.Do(req)
+	if err!=nil{return result,err}
+	defer resp.Body.Close()
+	bad:=errors.New("invalid Fleet health response")
+	if resp.StatusCode!=200{return result,bad}
+	data,err:=io.ReadAll(io.LimitReader(resp.Body,16385))
+	if err!=nil||len(data)>16384{return result,bad}
+	if json.Unmarshal(data,&result)!=nil||result.NodeID!=nodeID||result.Protocol!=ProtocolVersion||result.CPUs<1||result.CPUs>65536||result.UptimeSeconds<0||len(result.Hostname)>255||len(result.OS)>32||len(result.Arch)>32{return Health{},bad}
+	return result,nil
+}

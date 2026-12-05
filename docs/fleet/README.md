@@ -76,3 +76,7 @@ go build -o fleet-ca ./cmd/fleet-ca
 Set `1PANEL_FLEET_CA_DIR` and `1PANEL_FLEET_CONTROL_PLANE_ID` in the Core service environment. Never regenerate a missing CA automatically. Back up the bundle securely. Agent listener, automatic enrollment, client credential provisioning, online health checks and proxying remain unimplemented; lifecycle states are not connectivity states.
 
 The backend CI router test uses temporary embed fixtures for upstream generated Web assets. It does not build or distribute the frontend or a production binary. Full build verification with actual frontend assets remains a release gate.
+
+## Agent bootstrap and read-only listener
+
+The standalone Linux `fleet-agent` command is built from the Core module to reuse the same certificate and endpoint validation code without coupling the upstream Go modules. It is opt-in and does not start or expose the existing privileged Agent. `init` creates a local key and prints only public CSR and fingerprint; `csr` re-exports the existing CSR. `install` accepts public pairing JSON on stdin and requires a separately verified CA DER SHA-256 fingerprint. `serve` binds the exact registered private IP and port and exposes only GET /fleet/v1/health under TLS 1.3, pinned Core client certificate and per-request checks. Keys are kept in exclusive 0600 files in a trusted 0700 directory; no implicit rotation. Core client credentials are stored separately for each node. No automatic enrollment, service installation, arbitrary proxying or production release is implied.
