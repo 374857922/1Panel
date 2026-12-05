@@ -16,6 +16,8 @@ import (
 )
 
 const maxPairingFile=256<<10
+const coreClientCertificateValidity=24*time.Hour
+const coreClientCertificateRenewBefore=6*time.Hour
 
 type localIdentity struct{
 	Key string `json:"key"`
@@ -49,6 +51,31 @@ func writeFleetJSON(dir,name string,v any)error{
 	defer d.Close()
 	return d.Sync()
 }
+// replaceFleetJSON atomically replaces an existing protected Fleet file.
+// It refuses symlinks and unexpected ownership/permissions before publishing.
+func replaceFleetJSON(dir,name string,v any)error{
+	if err:=checkCADirectory(dir);err!=nil{return err}
+	target:=filepath.Join(dir,name)
+	st,err:=os.Lstat(target)
+	if err!=nil{return err}
+	if !st.Mode().IsRegular()||st.Mode().Perm()!=0600||!ownedByProcess(st){return ErrInvalidCertificate}
+	data,err:=json.Marshal(v)
+	if err!=nil{return err}
+	if len(data)>maxPairingFile{return ErrInvalidCertificate}
+	tmp,err:=os.CreateTemp(dir,".fleet-replace-")
+	if err!=nil{return err}
+	defer os.Remove(tmp.Name())
+	if err=tmp.Chmod(0600);err!=nil{tmp.Close();return err}
+	if _,err=tmp.Write(data);err!=nil{tmp.Close();return err}
+	if err=tmp.Sync();err!=nil{tmp.Close();return err}
+	if err=tmp.Close();err!=nil{return err}
+	if err=os.Rename(tmp.Name(),target);err!=nil{return err}
+	d,err:=os.Open(dir)
+	if err!=nil{return err}
+	defer d.Close()
+	return d.Sync()
+}
+
 func readFleetJSON(dir,name string,v any)error{
 	if err:=checkCADirectory(dir);err!=nil{return err}
 	fd,err:=syscall.Open(filepath.Join(dir,name),syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK,0)
@@ -108,7 +135,7 @@ func InstallAgentPairing(dir string,p Pairing,expectedCA string,now time.Time)er
 func LoadAgentPairing(dir string,now time.Time)(Pairing,[]byte,error){
 	var saved savedPairing
 	if err:=readFleetJSON(dir,"agent-pairing.json",&saved);err!=nil{return Pairing{},nil,err}
-	if _,err:=saved.Pairing.Validate(saved.CAFingerprint,now);err!=nil{return Pairing{},nil,err}
+	if _,err:=saved.Pairing.validateStored(saved.CAFingerprint,now);err!=nil{return Pairing{},nil,err}
 	id,err:=loadIdentity(dir)
 	if err!=nil{return Pairing{},nil,err}
 	if _,err=tls.X509KeyPair([]byte(saved.Pairing.AgentCertificate),[]byte(id.Key));err!=nil{return Pairing{},nil,ErrInvalidCertificate}
@@ -126,17 +153,44 @@ func LoadCoreClient(dir,cp,node string,roots []byte,now time.Time)([]byte,[]byte
 	return []byte(v.Certificate),[]byte(v.Key),nil
 }
 
-// PrepareCoreClient is idempotent for an existing valid credential. The
-// caller must authorize the node before invoking it.
+// PrepareCoreClient returns the current node-scoped Core client certificate,
+// renewing it before expiry. New certificates are short-lived; legacy 90-day
+// credentials are migrated on first use. The Agent trusts the pinned CA and
+// SPIFFE identity, so a leaf renewal does not require re-pairing.
 func PrepareCoreClient(dir,cp,node string,ca *CertificateAuthority,now time.Time)([]byte,error){
-	if ca==nil||!isFleetUUID(cp)||!isFleetUUID(node){return nil,ErrInvalidCertificate}
-	cert,_,err:=LoadCoreClient(dir,cp,node,ca.CertificatePEM(),now)
-	if err==nil{return cert,nil}
-	if !os.IsNotExist(err){return nil,err}
-	cert,key,err:=ca.IssueControlPlaneClientCertificate(cp,node,now,90*24*time.Hour)
+	if ca==nil||!isFleetUUID(cp)||!isFleetUUID(node)||now.IsZero(){return nil,ErrInvalidCertificate}
+	name:="client-"+node+".json"
+	var existing coreIdentity
+	exists:=true
+	err:=readFleetJSON(dir,name,&existing)
+	if err==nil{
+		if _,e:=tls.X509KeyPair([]byte(existing.Certificate),[]byte(existing.Key));e!=nil{return nil,ErrInvalidCertificate}
+		if e:=verifyControlPlaneClientCertificateLifetime([]byte(existing.Certificate),ca.CertificatePEM(),cp,node);e!=nil{return nil,e}
+		leaf,e:=parseLeafCertificate([]byte(existing.Certificate))
+		if e!=nil{return nil,e}
+		legacyLifetime:=leaf.NotAfter.Sub(leaf.NotBefore)>coreClientCertificateValidity+5*time.Minute
+		validNow:=VerifyControlPlaneClientCertificate([]byte(existing.Certificate),ca.CertificatePEM(),cp,node,now)==nil
+		if !legacyLifetime&&validNow&&leaf.NotAfter.Sub(now)>coreClientCertificateRenewBefore{
+			return []byte(existing.Certificate),nil
+		}
+	}else if os.IsNotExist(err){
+		exists=false
+	}else{
+		return nil,err
+	}
+	cert,key,err:=ca.IssueControlPlaneClientCertificate(cp,node,now,coreClientCertificateValidity)
 	if err!=nil{return nil,err}
-	err=writeFleetJSON(dir,"client-"+node+".json",coreIdentity{Certificate:string(cert),Key:string(key)})
-	if err!=nil&&!os.IsExist(err){return nil,err}
-	cert,_,err=LoadCoreClient(dir,cp,node,ca.CertificatePEM(),now)
-	return cert,err
+	updated:=coreIdentity{Certificate:string(cert),Key:string(key)}
+	if exists{
+		err=replaceFleetJSON(dir,name,updated)
+	}else{
+		err=writeFleetJSON(dir,name,updated)
+		if os.IsExist(err){
+			// Another request created the identity concurrently. Re-read it
+			// rather than overwriting a credential we did not inspect.
+			return PrepareCoreClient(dir,cp,node,ca,now)
+		}
+	}
+	if err!=nil{return nil,err}
+	return cert,nil
 }
