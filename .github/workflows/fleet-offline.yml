@@ -1,0 +1,61 @@
+name: Fleet offline component packages
+on:
+  workflow_dispatch:
+    inputs:
+      kvm_amd64_sha256:
+        description: Independently verified upstream KVM amd64 SHA256
+        required: true
+        type: string
+      kvm_arm64_sha256:
+        description: Independently verified upstream KVM arm64 SHA256
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            agent/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build actual frontend
+        working-directory: frontend
+        run: npm ci && npm run build:pro && npm run type-check
+      - name: Fetch and verify genuine upstream helper
+        env:
+          ARCH: ${{ matrix.arch }}
+          AMD_HASH: ${{ inputs.kvm_amd64_sha256 }}
+          ARM_HASH: ${{ inputs.kvm_arm64_sha256 }}
+        run: |
+          set -eu
+          case "$ARCH" in amd64) hash=$AMD_HASH ;; arm64) hash=$ARM_HASH ;; esac
+          case "$hash" in ''|*[!0-9a-f]*) exit 2;; esac
+          test "${#hash}" -eq 64
+          mkdir -p agent/utils/vm/helper/bin
+          target="agent/utils/vm/helper/bin/1panel-kvm-$ARCH"
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 \
+            "https://resource.fit2cloud.com/1panel/resource/kvm/1panel-kvm-$ARCH" -o "$target"
+          printf '%s  %s\n' "$hash" "$target" | sha256sum -c -
+          chmod 755 "$target"
+          sh scripts/fleet-agent/package-offline.sh "$ARCH" "$hash"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1panel-fleet-linux-${{ matrix.arch }}-offline
+          path: dist/1panel-fleet-linux-*
+          if-no-files-found: error
+          retention-days: 14

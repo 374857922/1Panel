@@ -1,0 +1,41 @@
+# Offline component bundle — existing Linux 1Panel only
+
+Development candidate, not a production installer. The bundle contains the
+community Core (embedded real frontend), native Agent (genuine verified KVM
+helper), Fleet Agent, Fleet CA and deployment helpers, all for one Linux
+architecture. It contains no Docker images, distro packages, app-store data,
+database, credentials, or upstream first-install/1pctl scripts.
+
+## Build
+
+Build the frontend with `npm ci && npm run build:pro` in frontend. Obtain the
+genuine architecture-specific upstream KVM helper through a trusted channel,
+verify an independently obtained SHA-256, and place it under
+agent/utils/vm/helper/bin/1panel-kvm-ARCH. Run
+`sh scripts/fleet-agent/package-offline.sh ARCH EXPECTED_KVM_SHA256`.
+The manual Fleet offline component packages workflow also accepts those
+independently verified hashes; it refuses placeholder helper assets.
+
+## Deploy
+
+Use a trusted transfer channel and verify the archive checksum independently.
+Extract into a new protected directory; run `sha256sum -c SHA256SUMS` there.
+Never run scripts from an untrusted archive. The checksum alone is not a
+signature. The package does not perform a fresh install or unattended native
+Core/Agent upgrade. Back up the existing configuration, service definitions,
+and databases; use the existing installation's documented maintenance and
+migration procedure with a tested recovery path. Do not blindly replace
+native components across incompatible upstream versions.
+
+Run `sh dependencies.sh --plan` to list missing CLI packages. The explicit
+local `sudo sh dependencies.sh --apply` uses configured distro repositories
+and their normal transaction prompts; it may need network access. For an
+air-gapped host, provide trusted distro packages/local repositories in
+advance. No repository setup or Docker installation is attempted.
+
+Run `sh preflight.sh ./fleet-agent` on the target. Enroll using bootstrap,
+install and activate scripts as described in Fleet documentation. On an
+already enrolled node use the signed Fleet Agent upgrade mechanism instead
+of replacing it using bootstrap. Validate every service and Core mTLS
+connectivity before moving to another node. Native coordinated database
+migration and unattended rollback remain separate work.

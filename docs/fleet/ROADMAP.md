@@ -138,3 +138,6 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Read-only deployment preflight and node environment inventory for package managers, firewall/network tools, systemd and SELinux visibility; RPM minimal-image compatibility; CentOS Stream and openEuler userspace smoke targets. Actual package installation, SELinux policy deployment and active provider verification remain pending.
 
 - [x] Separate retryable systemd activation from immutable pairing import; validate stored pairing without returning secrets, retain credentials after service failures and refuse overwriting custom service units. Expanded distro smoke loop including Anolis OS 23.4; independent VM service startup acceptance pending.
+
+- [x] Architecture-specific offline component packaging with real frontend, native binaries, verified genuine KVM helper and checksum manifest; manual workflow with independent hash inputs. Existing installation only; fresh offline distro/Docker provisioning and native upgrade transaction remain pending.
+- [x] Local opt-in fixed-package dependency installer (APT/DNF/YUM/Zypper); no repository changes, no automatic Docker/firewall/SELinux mutation.

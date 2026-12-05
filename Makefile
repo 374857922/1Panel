@@ -58,3 +58,8 @@ build_fleet_linux:
 	@case "$(FLEET_ARCH)" in amd64|arm64) ;; *) echo "unsupported Fleet architecture"; exit 1;; esac
 	cd $(CORE_PATH) && CGO_ENABLED=0 GOOS=linux GOARCH=$(FLEET_ARCH) $(GOBUILD) -trimpath -o $(BUILD_PATH)/fleet/linux-$(FLEET_ARCH)/fleet-agent ./cmd/fleet-agent
 	cd $(CORE_PATH) && CGO_ENABLED=0 GOOS=linux GOARCH=$(FLEET_ARCH) $(GOBUILD) -trimpath -o $(BUILD_PATH)/fleet/linux-$(FLEET_ARCH)/fleet-ca ./cmd/fleet-ca
+
+# Requires an already built frontend and independently verified KVM helper.
+.PHONY: package_fleet_offline
+package_fleet_offline:
+	sh scripts/fleet-agent/package-offline.sh "$(FLEET_ARCH)" "$(KVM_SHA256)"
