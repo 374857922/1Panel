@@ -150,7 +150,8 @@ func(a API)batchNative(c *gin.Context){
 	for i,target:=range req.Targets{wg.Add(1);go func(i int,t nativeBatchTarget){defer wg.Done();res:=batchActionResult{NodeID:t.NodeID,State:"rejected"}
 		n,_,err:=a.eligibleNode(c.Request.Context(),t.NodeID,"panel-proxy");if err!=nil{res.Code="NODE_OR_PANEL_PROXY_UNAVAILABLE";out[i]=res;return}
 		composeCreate:=req.Action=="compose.create"||req.Action=="compose.deploy"
-		if req.DryRun&&!composeCreate{res.State="ready";out[i]=res;return}
+		appAction:=req.Action=="app.install"||req.Action=="app.operate"
+		if req.DryRun&&!composeCreate&&!appAction{res.State="ready";out[i]=res;return}
 		select{case sem<-struct{}{}:case <-c.Request.Context().Done():res.State="not_attempted";res.Code="REQUEST_CANCELLED";out[i]=res;return};defer func(){<-sem}()
 		client,endpoint,err:=a.clientForNode(c.Request.Context(),n);if err!=nil{res.Code="FLEET_CLIENT_UNAVAILABLE";out[i]=res;return};defer client.CloseIdleConnections()
 		if composeCreate{
@@ -165,9 +166,14 @@ func(a API)batchNative(c *gin.Context){
 				res.Code="COMPOSE_PREFLIGHT_FAILED";out[i]=res;return
 			}
 		}
-		if req.DryRun{res.State="ready";out[i]=res;return}
 		var payload map[string]json.RawMessage
 		_ = json.Unmarshal(t.Body,&payload)
+		if appAction{
+			watch,stop:=client.watch(c.Request.Context());check,cancel:=context.WithTimeout(watch,25*time.Second)
+			err:=resolveAppPayload(check,client.Client,endpoint,actor(c),req.Action,payload);cancel();stop()
+			if err!=nil{res.Code="APP_PREFLIGHT_FAILED";out[i]=res;return}
+		}
+		if req.DryRun{res.State="ready";out[i]=res;return}
 		// Each dispatch has its own Core-generated native task ID. Never
 		// replay a browser-supplied task ID on multiple nodes.
 		taskID:=uuid.NewString()

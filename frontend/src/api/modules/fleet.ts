@@ -307,3 +307,8 @@ export interface FleetOperationRow extends FleetOperation {
 }
 export const fleetOperationPage = (params: { nodeId?: string; state?: string; resourceType?: string; before?: string; limit?: number } = {}) =>
     http.get<{ items: FleetOperationRow[]; nextBefore?: string }>(prefix + '/operations', { limit: 50, ...params }, cfg);
+
+export interface FleetAppSummary { id: number; name: string; appKey: string; appName: string; version: string; status: string; httpPort: number; ready: number; total: number }
+export interface FleetAppNode { nodeId: string; name: string; state: string; code?: string; total: number; apps: FleetAppSummary[] }
+export const fleetAppInventory = (params: { after?: string; group?: string; page?: number; q?: string }) =>
+    http.get<{ nodes: FleetAppNode[]; nextAfter?: string; page: number; pageSize: number }>(prefix + '/inventory/apps', { limit: 8, ...params }, { ...cfg, timeout: 50000 });

@@ -61,6 +61,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/nodes/:id/operations/:operation/reconcile",a.reconcileNativeTask)
 	g.GET("/nodes/:id/metrics",a.metrics)
 	g.GET("/inventory/containers",a.containerInventory)
+	g.GET("/inventory/apps",a.appInventory)
 	g.GET("/inventory/resources",a.resourceInventory)
 	g.GET("/inventory/certificates", a.certificateInventory)
 	g.POST("/batch/docker/action",a.batchDockerAction)
@@ -83,6 +84,7 @@ func (a API) guard(c *gin.Context){
 	if c.Request.Method!=http.MethodGet && c.Request.URL.RawQuery!=""{fail(c,400,"FLEET_INVALID_INPUT");return}
 	c.Set("fleet.actor",actor)
 	budget:=10*time.Second
+	if strings.HasSuffix(c.FullPath(),"/inventory/apps"){budget=45*time.Second}
 	if strings.HasSuffix(c.FullPath(),"/docker/action")||strings.HasSuffix(c.FullPath(),"/batch/docker/action"){budget=90*time.Second}
 	if strings.HasSuffix(c.FullPath(),"/batch/native")||strings.HasSuffix(c.FullPath(),"/transfer/file"){budget=30*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/batch/agent/upgrade"){budget=90*time.Minute}

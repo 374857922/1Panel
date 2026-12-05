@@ -53,12 +53,13 @@ func prepareNativeBody(action string,raw json.RawMessage,confirm bool)(json.RawM
 	case "compose.update":
 		if name==""||stringField(m,"path")==""||stringField(m,"detailPath")==""||stringField(m,"content")==""{return nil,bad}
 	case "app.install":
-		if name==""||!positiveID(m,"appDetailId"){return nil,bad}
+		if name==""||(!positiveID(m,"appDetailId")&&!(validAppSegment(stringField(m,"appKey"))&&validAppSegment(stringField(m,"version")))){return nil,bad}
+		if stringField(m,"appKey")!=""&&!validAppSegment(stringField(m,"version")){return nil,bad}
 	case "app.operate":
 		if !positiveID(m,"installId"){return nil,bad}
-		switch strings.ToLower(stringField(m,"operate")){
+		switch stringField(m,"operate"){
 		case "start","stop","restart","rebuild","sync":
-		case "upgrade":if !positiveID(m,"detailId")||!confirm{return nil,bad}
+		case "upgrade":if (!positiveID(m,"detailId")&&!validAppSegment(stringField(m,"targetVersion")))||!confirm{return nil,bad}
 		case "delete":if !confirm{return nil,bad}
 		default:return nil,bad
 		}
@@ -78,6 +79,7 @@ func nativeTaskExpected(action string,m map[string]json.RawMessage)bool{
 	switch action{
 	case "compose.create","compose.deploy","compose.update","app.install","backup.create","backup.restore":return true
 	case "app.operate":
+		if stringField(m,"operate")=="sync"{return false}
 		// Some native lifecycle paths are synchronous, some create a task
 		// depending on the installed app. Treat all as submitted until verified.
 		return true
