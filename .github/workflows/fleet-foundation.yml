@@ -1,0 +1,43 @@
+name: Fleet foundation
+
+on:
+  push:
+    branches:
+      - "feat/fleet-*"
+    paths:
+      - "core/utils/fleet/**"
+      - ".github/workflows/fleet-foundation.yml"
+  pull_request:
+    paths:
+      - "core/utils/fleet/**"
+      - ".github/workflows/fleet-foundation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fleet-foundation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fleet-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - name: Test Fleet security primitives
+        working-directory: core
+        run: go test -race -count=1 ./utils/fleet
+
+      - name: Vet Fleet security primitives
+        working-directory: core
+        run: go vet ./utils/fleet
