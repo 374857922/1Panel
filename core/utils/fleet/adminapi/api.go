@@ -36,6 +36,8 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/enrollments",a.invitations)
 	g.POST("/enrollments/consume",a.consume)
 	g.POST("/enrollments/:id/revoke",a.revokeInvitation)
+	g.GET("/summary",a.summary)
+	g.GET("/groups",a.groups)
 	g.GET("/nodes",a.list)
 	g.GET("/nodes/:id",a.detail)
 	g.POST("/nodes/:id/approve",a.approve)
@@ -131,12 +133,32 @@ func (a API) consume(c *gin.Context){
 	result(c,n,err)
 }
 func (a API) revokeInvitation(c *gin.Context){result(c,nil,a.Store.RevokeInvitation(c.Request.Context(),actor(c),c.Param("id")))}
-func (a API) list(c *gin.Context){
-	n,yes:=limit(c);if !yes{return}
-	v,err:=a.Store.List(c.Request.Context(),registry.Search{After:c.Query("after"),State:c.Query("state"),Group:c.Query("group"),Limit:n})
-	result(c,v,err)
+func (a API) list(c *gin.Context) {
+	n, yes := limit(c)
+	if !yes {
+		return
+	}
+	v, err := a.Store.List(c.Request.Context(), registry.Search{
+		After: c.Query("after"), State: c.Query("state"), Group: c.Query("group"),
+		Query: c.Query("q"), Connectivity: c.Query("connectivity"), Limit: n,
+	})
+	result(c, v, err)
 }
-func (a API) detail(c *gin.Context){v,err:=a.Store.Get(c.Request.Context(),c.Param("id"));result(c,v,err)}
+func (a API) groups(c *gin.Context) {
+	v, err := a.Store.Groups(c.Request.Context())
+	result(c, v, err)
+}
+func (a API) summary(c *gin.Context) {
+	v, err := a.Store.Summary(c.Request.Context())
+	result(c, v, err)
+}
+func (a API) detail(c *gin.Context) {
+	v, err := a.Store.Get(c.Request.Context(), c.Param("id"))
+	if err == nil {
+		v.Connectivity = registry.Connectivity(v, time.Now())
+	}
+	result(c, v, err)
+}
 func (a API) approve(c *gin.Context){
 	var v struct{Fingerprint string `json:"fingerprint"`}
 	if !read(c,&v){return}
