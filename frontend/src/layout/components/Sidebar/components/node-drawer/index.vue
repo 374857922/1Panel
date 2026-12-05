@@ -29,7 +29,7 @@
                                             link
                                             v-if="isAdmin && isXpackOrEE"
                                             :type="row.isFavorite ? 'warning' : 'info'"
-                                            :loading="favoriteLoadingIDs.includes(row.id)"
+                                            :loading="typeof row.id === 'number' && favoriteLoadingIDs.includes(row.id)"
                                             @click.stop="toggleFavorite(row)"
                                         >
                                             <SvgIcon iconName="p-pushpin" className="node-pin-icon" />
