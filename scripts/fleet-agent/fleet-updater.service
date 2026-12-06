@@ -1,0 +1,13 @@
+[Unit]
+Description=1Panel Fleet independent maintenance runner
+After=local-fs.target
+ConditionPathExists=/etc/1panel/fleet-updater.json
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 /usr/local/lib/1panel-fleet/fleet-updater-runner.py
+TimeoutStartSec=45min
+NoNewPrivileges=true

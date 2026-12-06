@@ -33,8 +33,8 @@ def regular(path):
     return info
 
 
-def quiescent():
-    for unit in SERVICES:
+def quiescent(services=SERVICES):
+    for unit in services:
         result = subprocess.run(["systemctl", "show", unit, "--no-pager",
                                  "--property=LoadState,ActiveState,MainPID"],
                                 check=True, capture_output=True, text=True, timeout=15)
@@ -75,7 +75,7 @@ def sqlite_snapshot(source, target):
     os.chmod(target, 0o600)
 
 
-def snapshot(base, destination, check=quiescent, binaries=BINARIES):
+def snapshot(base, destination, check=quiescent, binaries=BINARIES, mandatory=MANDATORY):
     base = base.resolve(strict=True)
     dbdir = base / "1panel" / "db"
     if not dbdir.is_dir() or dbdir.resolve(strict=True) != dbdir:
@@ -88,7 +88,7 @@ def snapshot(base, destination, check=quiescent, binaries=BINARIES):
     check()
     files = sorted(dbdir.iterdir())
     databases = [p for p in files if p.suffix == ".db"]
-    if not MANDATORY <= {p.name for p in databases}:
+    if not mandatory <= {p.name for p in databases}:
         raise ValueError("missing required native databases")
     # Refuse unknown objects rather than silently omitting them.
     allowed = {p.name + suffix for p in databases for suffix in ("", "-wal", "-shm", "-journal")}

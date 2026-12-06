@@ -107,7 +107,7 @@ def atomic_replace_file(src, dst, mode, uid=None, gid=None):
         raise
 
 
-def verify_snapshot_manifest(snapshot_dir):
+def verify_snapshot_manifest(snapshot_dir, mandatory=MANDATORY_DBS):
     snap = snapshot_dir.resolve(strict=True)
     if not snap.is_dir():
         raise ValueError("snapshot directory does not exist")
@@ -147,7 +147,7 @@ def verify_snapshot_manifest(snapshot_dir):
             bins[name] = {"path": p, "sha256": expected, "mode": mode, "uid": uid, "gid": gid}
         else:
             raise ValueError("unexpected snapshot manifest path: " + rel)
-    if not MANDATORY_DBS <= set(dbs):
+    if not mandatory <= set(dbs):
         raise ValueError("snapshot missing mandatory native databases")
     return snap, report, dbs, bins
 
@@ -207,11 +207,11 @@ def write_transaction_record(snapshot_dir, record):
         raise
 
 
-def apply_upgrade(stage_dir, snapshot_dir, arch, check=quiescent, binaries=BINARIES, installer=atomic_replace_file):
+def apply_upgrade(stage_dir, snapshot_dir, arch, check=quiescent, binaries=BINARIES, installer=atomic_replace_file, mandatory=MANDATORY_DBS):
     check()
     binary_paths = [Path(p) for p in binaries]
     binary_names = [p.name for p in binary_paths]
-    snap, _, _, snap_bins = verify_snapshot_manifest(snapshot_dir)
+    snap, _, _, snap_bins = verify_snapshot_manifest(snapshot_dir, mandatory)
     for name in binary_names:
         if name not in snap_bins:
             raise ValueError("cold snapshot missing binary: " + name)
@@ -228,11 +228,11 @@ def apply_upgrade(stage_dir, snapshot_dir, arch, check=quiescent, binaries=BINAR
         for live in binary_paths:
             snap_meta = snap_bins[live.name]
             staged = staged_bins[live.name]
+            replaced.append(live)
             installer(staged["path"], live, snap_meta["mode"], snap_meta["uid"], snap_meta["gid"])
             if file_hash(live) != staged["sha256"]:
                 raise ValueError("installed binary verification failed: " + live.name)
-            replaced.append(live)
-    except Exception:
+        except Exception:
         # Automatically compensate any already-replaced binaries from the verified cold snapshot.
         for live in reversed(replaced):
             snap_meta = snap_bins[live.name]
@@ -251,7 +251,7 @@ def apply_upgrade(stage_dir, snapshot_dir, arch, check=quiescent, binaries=BINAR
     return record
 
 
-def rollback_upgrade(snapshot_dir, base_dir, check=quiescent, binaries=BINARIES):
+def rollback_upgrade(snapshot_dir, base_dir, check=quiescent, binaries=BINARIES, mandatory=MANDATORY_DBS):
     check()
     base = Path(base_dir).resolve(strict=True)
     dbdir = base / "1panel" / "db"
@@ -259,7 +259,7 @@ def rollback_upgrade(snapshot_dir, base_dir, check=quiescent, binaries=BINARIES)
         raise ValueError("invalid 1Panel database directory")
 
     binary_paths = [Path(p) for p in binaries]
-    snap, _, snap_dbs, snap_bins = verify_snapshot_manifest(snapshot_dir)
+    snap, _, snap_dbs, snap_bins = verify_snapshot_manifest(snapshot_dir, mandatory)
     for live in binary_paths:
         if live.name not in snap_bins:
             raise ValueError("cold snapshot missing binary: " + live.name)

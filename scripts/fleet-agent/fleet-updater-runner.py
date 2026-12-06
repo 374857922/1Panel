@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Independent, root-provisioned maintenance runner; no remote shell or package scripts."""
+import argparse
+import fcntl
+import hashlib
+import http.client
+import importlib.util
+import json
+import os
+import platform
+import re
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONFIG = Path("/etc/1panel/fleet-updater.json")
+UPDATER = "/usr/local/sbin/fleet-updater"
+TAG = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})-fleet(?:-(dev|beta)\.([1-9][0-9]{0,5}))?$")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+TERMINAL = {"confirmed", "rolled_back", "rejected", "unknown"}
+
+def load_helper(name):
+    path = HERE / (name + ".py")
+    secure(path, file=True)
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+def secure(path, file=False, private=False):
+    p = Path(path)
+    if not p.is_absolute() or p.resolve(strict=True) != p:
+        raise ValueError("unsafe local path")
+    st = p.lstat()
+    if st.st_uid != 0 or st.st_mode & 0o022:
+        raise ValueError("path not root protected")
+    if file and (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1):
+        raise ValueError("not a regular file")
+    if not file and not stat.S_ISDIR(st.st_mode):
+        raise ValueError("not a directory")
+    if private and stat.S_IMODE(st.st_mode) != (0o600 if file else 0o700):
+        raise ValueError("invalid private permissions")
+    return p
+
+def read_json(path):
+    p = secure(path, file=True, private=True)
+    if p.stat().st_size > 65536:
+        raise ValueError("record too large")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+def durable_json(path, value):
+    fd, tmp = tempfile.mkstemp(prefix=".updater-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(value, out, separators=(",", ":"))
+            out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, path)
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+def version_key(version):
+    match = TAG.fullmatch(version)
+    if not match:
+        raise ValueError("invalid Fleet version")
+    a,b,c,channel,n = match.groups()
+    return int(a),int(b),int(c),{"dev":0,"beta":1,None:2}[channel],int(n or 0)
+
+def settings():
+    cfg = read_json(CONFIG)
+    if set(cfg) != {"role","baseDir","cacheDir","jobDir","workDir","publicKeyFile","initialVersion","corePort"}:
+        raise ValueError("unexpected updater settings")
+    if cfg["role"] not in ("core","agent") or type(cfg["corePort"]) is not int or not 0 <= cfg["corePort"] <= 65535:
+        raise ValueError("invalid updater role/port")
+    if cfg["role"] == "core" and cfg["corePort"] == 0:
+        raise ValueError("Core loopback port required")
+    version_key(cfg["initialVersion"])
+    for name in ("cacheDir","jobDir","workDir"):
+        cfg[name] = secure(cfg[name], private=True)
+    if len({cfg[n] for n in ("cacheDir","jobDir","workDir")}) != 3:
+        raise ValueError("separate directories required")
+    cfg["baseDir"] = secure(cfg["baseDir"])
+    cfg["publicKeyFile"] = secure(cfg["publicKeyFile"], file=True)
+    return cfg
+
+def systemctl(*args):
+    return subprocess.run(["/usr/bin/systemctl", *args], check=True, capture_output=True, text=True, timeout=90).stdout
+
+def service_state(unit):
+    return dict(line.split("=",1) for line in systemctl("show",unit,"--property=LoadState,ActiveState,MainPID","--no-pager").splitlines() if "=" in line)
+
+def components(role):
+    services = ["1panel-agent.service","fleet-agent.service"]
+    bins = [Path("/usr/local/bin/1panel-agent"),Path("/usr/local/sbin/fleet-agent")]
+    mandatory = {"agent.db","task.db","alert.db"}
+    if role == "core":
+        services.insert(1,"1panel-core.service")
+        bins.insert(1,Path("/usr/local/bin/1panel-core"))
+        mandatory.add("core.db")
+    return services,bins,mandatory
+
+def require_stopped(services):
+    for unit in services:
+        state = service_state(unit)
+        if state != {"LoadState":"loaded","ActiveState":"inactive","MainPID":"0"}:
+            raise ValueError("writer not stopped: "+unit)
+
+def stop_services(services):
+    for unit in reversed(services):
+        systemctl("stop",unit)
+    require_stopped(services)
+
+def start_services(services):
+    for unit in services:
+        systemctl("start",unit)
+
+class UnixHTTP(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect("/etc/1panel/agent.sock")
+
+def native_ready():
+    conn = UnixHTTP("localhost",timeout=5)
+    try:
+        conn.request("POST","/api/v2/settings/search",body="{}",headers={"Content-Type":"application/json","X-Panel-User":"fleet-updater"})
+        res = conn.getresponse()
+        body = res.read(262145)
+        if res.status != 200 or len(body)>262144:
+            return False
+        data = json.loads(body)
+        return data.get("code")==200 and isinstance(data.get("data"),dict) and bool(data["data"].get("systemVersion"))
+    finally:
+        conn.close()
+
+def health(cfg, services, bins, expected, seconds=90):
+    # Confirm running executable identity, native API response and Core
+    # loopback listener. Remote pinned mTLS health is additionally required
+    # by the Core coordinator after a child update.
+    deadline = time.monotonic()+seconds
+    streak = 0
+    while time.monotonic()<deadline:
+        try:
+            ready = True
+            for unit, binary in zip(services,bins):
+                state = service_state(unit)
+                pid = int(state.get("MainPID","0"))
+                if state.get("ActiveState")!="active" or pid<=0:
+                    ready=False
+                    break
+                with open("/proc/%d/exe"%pid,"rb") as exe:
+                    if hashlib.file_digest(exe,"sha256").hexdigest()!=expected[binary.name]:
+                        ready=False
+                        break
+            if ready and native_ready():
+                if cfg["role"]=="core":
+                    with socket.create_connection(("127.0.0.1",cfg["corePort"]),timeout=3):
+                        pass
+                streak+=1
+                if streak>=3:
+                    return
+            else:
+                streak=0
+        except (OSError, ValueError, subprocess.SubprocessError, http.client.HTTPException):
+            streak=0
+        time.sleep(2)
+    raise RuntimeError("local readiness check failed")
+
+def record(path, job, state, code=""):
+    job.update(state=state,code=code,updatedAt=int(time.time()))
+    durable_json(path,job)
+
+def run_one(cfg,path,job,snap,tx):
+    services,bins,mandatory = components(cfg["role"])
+    work = cfg["workDir"]/job["id"]
+    stage = work/"stage"
+    backup = work/"snapshot"
+    ledger = cfg["workDir"]/"installed.json"
+    stopped = False
+    snapshot_ready = False
+    touched = False
+    try:
+        record(path,job,"preparing")
+        if cfg["role"]=="agent":
+            core = service_state("1panel-core.service")
+            if core.get("LoadState")!="not-found":
+                raise ValueError("agent role refuses a machine with a Core service")
+        for unit in services:
+            state=service_state(unit)
+            if state.get("LoadState")!="loaded" or state.get("ActiveState")!="active":
+                raise ValueError("maintenance requires running installed components")
+        for b in bins:
+            secure(b,file=True)
+        installed = read_json(ledger)["version"] if ledger.exists() else cfg["initialVersion"]
+        work.mkdir(mode=0o700)
+        # Independent verification before stopping any services.
+        out = subprocess.run([UPDATER,"-cache",str(cfg["cacheDir"]),"-pubkey-file",str(cfg["publicKeyFile"]),"-digest",job["digest"],"-stage",str(stage),"stage"],check=True,capture_output=True,text=True,timeout=300)
+        target=json.loads(out.stdout)
+        if version_key(target["version"]) <= version_key(installed):
+            raise ValueError("non-increasing release version")
+        arch={"x86_64":"amd64","aarch64":"arm64"}[platform.machine()]
+        _,_,staged=tx.verify_staged_bundle(stage,arch,[b.name for b in bins])
+        job["version"]=target["version"]
+        job["revision"]=target["revision"]
+        # All writes are explicitly maintenance-mode operations; never run
+        # the uploaded archive's own scripts.
+        record(path,job,"stopping")
+        stopped=True
+        stop_services(services)
+        record(path,job,"snapshotting")
+        check=lambda: require_stopped(services)
+        snap.snapshot(cfg["baseDir"],backup,check=check,binaries=bins,mandatory=mandatory)
+        tx.verify_snapshot_manifest(backup,mandatory)
+        snapshot_ready=True
+        record(path,job,"applying")
+        touched=True
+        tx.apply_upgrade(stage,backup,arch,check=check,binaries=bins,mandatory=mandatory)
+        record(path,job,"starting")
+        start_services(services)
+        record(path,job,"verifying")
+        health(cfg,services,bins,{name:item["sha256"] for name,item in staged.items()})
+        durable_json(ledger,{"version":target["version"],"revision":target["revision"],"digest":job["digest"]})
+        record(path,job,"confirmed","LOCAL_READINESS_VERIFIED")
+    except Exception:
+        # No raw exception paths/credentials in API-facing status. If the
+        # snapshot cannot be restored safely, leave an explicit unknown job.
+        if touched and snapshot_ready:
+            try:
+                record(path,job,"rolling_back")
+                stop_services(services)
+                tx.rollback_upgrade(backup,cfg["baseDir"],check=lambda:require_stopped(services),binaries=bins,mandatory=mandatory)
+                _,_,_,old=tx.verify_snapshot_manifest(backup,mandatory)
+                start_services(services)
+                health(cfg,services,bins,{name:item["sha256"] for name,item in old.items()})
+                record(path,job,"rolled_back","NEW_RELEASE_FAILED_OLD_RESTORED")
+            except Exception:
+                record(path,job,"unknown","ROLLBACK_REQUIRES_OPERATOR")
+        elif stopped:
+            try:
+                start_services(services)
+                record(path,job,"rejected","PRE_APPLY_FAILED_SERVICES_RESTARTED")
+            except Exception:
+                record(path,job,"unknown","PRE_APPLY_RESTART_UNCONFIRMED")
+        else:
+            record(path,job,"rejected","PREFLIGHT_FAILED")
+
+def valid_job(job, path):
+    return isinstance(job,dict) and ID.fullmatch(str(job.get("id",""))) and path.name==job["id"]+".json" and DIGEST.fullmatch(str(job.get("digest",""))) and isinstance(job.get("state"),str)
+
+def main():
+    if os.geteuid()!=0:
+        raise ValueError("root runner required")
+    cfg=settings()
+    secure(Path(UPDATER),file=True)
+    snap=load_helper("native-upgrade-snapshot")
+    tx=load_helper("native-upgrade-transaction")
+    fd=os.open(cfg["jobDir"],os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        jobs=[]
+        for path in sorted(cfg["jobDir"].glob("*.json")):
+            job=read_json(path)
+            if not valid_job(job,path):
+                raise ValueError("invalid job record")
+            if job["state"]=="unknown":
+                return
+            if job["state"] not in TERMINAL|{"queued"}:
+                # A crash may have left services stopped or partially migrated.
+                # Never replay an interrupted upgrade or overwrite its snapshot.
+                record(path,job,"unknown","INTERRUPTED_MAINTENANCE_REQUIRES_OPERATOR")
+                return
+            if job["state"]=="queued":
+                jobs.append((path,job))
+        if jobs:
+            path,job=jobs[0]
+            run_one(cfg,path,job,snap,tx)
+    finally:
+        os.close(fd)
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as exc:
+        print("Fleet updater refused or failed:",type(exc).__name__,file=sys.stderr)
+        sys.exit(1)

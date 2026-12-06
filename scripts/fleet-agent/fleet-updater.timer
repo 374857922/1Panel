@@ -1,0 +1,11 @@
+[Unit]
+Description=Check durable Fleet maintenance requests
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+Unit=fleet-updater.service
+
+[Install]
+WantedBy=timers.target
