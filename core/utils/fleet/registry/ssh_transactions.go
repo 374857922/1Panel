@@ -108,7 +108,7 @@ func (m *Management) ConsumeSSHEnrollment(ctx context.Context,actor,id,token str
 func (m *Management) AbandonSSHEnrollment(ctx context.Context,actor,id string)error{
 	if !validID(id){return ErrInvalidInput}
 	_,err:=mutate(m,ctx,actor,"ssh.enroll.abandon",func(s *Store)(bool,string,error){
-		e:=transition(s.db.Model(&SSHEnrollmentTransaction{}).Where("id = ? AND state = ? AND node_id = ?",id,"open","").Updates(map[string]any{"state":"abandoned","updated_at":s.now().UTC()}))
+		e:=transition(s.db.Model(&SSHEnrollmentTransaction{}).Where("id = ? AND state = ? AND node_id = ? AND fleet_binary_sha256 = ?",id,"open","","").Updates(map[string]any{"state":"abandoned","updated_at":s.now().UTC()}))
 		return true,id,e
 	})
 	return err

@@ -532,6 +532,6 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	}
 	journal.NodeID=node.ID
 	journal.Phase="registered"
-	if saved,e:=a.Store.SSHEnrollment(ctx,journal.ID);e==nil{discardEnrollmentReceipt(sshClient,saved)}
+	if saved,e:=a.Store.SSHEnrollment(ctx,journal.ID);e==nil{discardEnrollmentReceipt(ctx,sshClient,saved)}
 	a.completeSSHEnrollment(c,sshClient,journal,node,cp,ca,endpoint,req.Group,req.Remark)
 }

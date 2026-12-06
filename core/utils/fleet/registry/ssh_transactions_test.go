@@ -22,6 +22,7 @@ func TestSSHEnrollmentCheckpointRecovery(t *testing.T){
 	if err=m.RecordSSHBinaryIntent(ctx,"admin",v.ID,hash);err!=nil{t.Fatal(err)}
 	m=NewManagement(db)
 	pending,err:=m.SSHEnrollment(ctx,v.ID);if err!=nil||pending.FleetBinarySHA256!=hash{t.Fatal("intent not durable",err)}
+	if err=m.AbandonSSHEnrollment(ctx,"admin",v.ID);!errors.Is(err,ErrStateConflict){t.Fatal("unresolved receipt abandoned",err)}
 	if err=m.ClearSSHBinaryIntent(ctx,"admin",v.ID,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");!errors.Is(err,ErrStateConflict){t.Fatal("wrong hash cleared intent",err)}
 	if err=m.AdvanceSSHEnrollment(ctx,"admin",v.ID,"native_ready","csr_ready");!errors.Is(err,ErrStateConflict){t.Fatal("out-of-order checkpoint accepted",err)}
 	for _,step:=range [][2]string{{"prepared","native_ready"},{"native_ready","csr_ready"}}{

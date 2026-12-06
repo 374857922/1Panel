@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
@@ -82,9 +81,13 @@ func(a API) tryEnrollmentCompensation(ctx context.Context,target *sshTarget,acto
 	defer stop()
 	_ = a.compensateEnrollmentFleetBinary(cleanup,target,actor,id)
 }
-func discardEnrollmentReceipt(target *sshTarget,j registry.SSHEnrollmentTransaction){
+func discardEnrollmentReceipt(ctx context.Context,target *sshTarget,j registry.SSHEnrollmentTransaction){
 	if j.FleetBinarySHA256==""{return}
 	prefix,err:=sshReceiptPrefix(j.ID,j.FleetBinarySHA256);if err!=nil{return}
 	// After registration the target binary is never removed here.
-	_,_,_ = runSSHCommand(target,prefix+"if test -e \"$receipt\" || test -L \"$receipt\"; then verify \"$receipt\"; verify \"$dest\"; test \"$dest\" -ef \"$receipt\"; rm -- \"$receipt\"; sync -f /usr/local/sbin; fi",strings.NewReader(""))
+	cleanup,cancel:=context.WithTimeout(ctx,8*time.Second)
+	defer cancel()
+	stop:=context.AfterFunc(cleanup,func(){_ = target.Close()})
+	defer stop()
+	_,_,_ = runSSHCommand(target,prefix+"if test -e \"$receipt\" || test -L \"$receipt\"; then verify \"$receipt\"; verify \"$dest\"; test \"$dest\" -ef \"$receipt\"; rm -- \"$receipt\"; sync -f /usr/local/sbin; fi",nil)
 }

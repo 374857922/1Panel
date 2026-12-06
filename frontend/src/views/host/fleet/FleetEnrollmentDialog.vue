@@ -27,7 +27,7 @@
                             {{ selectedTransaction.id }} · {{ selectedTransaction.phase }}
                             <span v-if="!selectedTransaction.nodeId">（未完成注册，核查并保留原生服务和数据）</span>
                             <el-button v-if="!selectedTransaction.nodeId && selectedTransaction.fleetBinarySHA256" link type="warning" :disabled="busy || compensating || !hasSSHCredentials" @click="compensateBinary">安全清理本次 Fleet 二进制</el-button>
-                            <el-button v-if="!selectedTransaction.nodeId && selectedTransaction.state === 'open'" link type="warning" :disabled="busy" @click="abandonTransaction">确认放弃记录</el-button>
+                            <el-button v-if="!selectedTransaction.nodeId && !selectedTransaction.fleetBinarySHA256 && selectedTransaction.state === 'open'" link type="warning" :disabled="busy" @click="abandonTransaction">确认放弃记录</el-button>
                         </div>
                         <div v-if="transactionError" class="helper-text">{{ transactionError }}</div>
                         <div v-if="compensating" class="helper-text">正在通过原 SSH 主机指纹核验安装产物…</div>
