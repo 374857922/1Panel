@@ -478,9 +478,9 @@ export const fleetAcknowledgeTask = (id: string) => http.postWithConfig(prefix +
 
 export interface FleetScheduledPolicy {
     id: string; actor: string; action: string; targetCount: number;
-    intervalSeconds: number; state: string; nextAt: string; lastBatchId?: string; lastCode?: string;
+    intervalSeconds: number; cron?: string; state: string; nextAt: string; lastBatchId?: string; lastCode?: string;
 }
-export const fleetCreateTaskPolicy = (request: FleetScheduledRequest & { intervalSeconds: number }) =>
+export const fleetCreateTaskPolicy = (request: FleetScheduledRequest & { intervalSeconds?: number; cron?: string }) =>
     http.postWithConfig<FleetScheduledPolicy>(prefix + '/task-policies', request, cfg);
 export const fleetTaskPolicies = (before = '') =>
     http.get<FleetScheduledPolicy[]>(prefix + '/task-policies', { before, limit: 100 }, cfg);

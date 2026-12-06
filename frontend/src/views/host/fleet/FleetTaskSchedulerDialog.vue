@@ -17,8 +17,9 @@
                     </el-select>
                     <el-date-picker v-model="runAt" type="datetime" placeholder="立即执行 / 指定首次时间" :disabled="busy || !!pending" />
                     <el-select v-model="intervalSeconds" style="width:160px" :disabled="busy || !!pending">
-                        <el-option label="仅执行一次" :value="0" /><el-option label="每 5 分钟" :value="300" /><el-option label="每小时" :value="3600" /><el-option label="每 6 小时" :value="21600" /><el-option label="每 24 小时" :value="86400" /><el-option label="每 7 天" :value="604800" />
+                        <el-option label="仅执行一次" :value="0" /><el-option label="每 5 分钟" :value="300" /><el-option label="每小时" :value="3600" /><el-option label="每 6 小时" :value="21600" /><el-option label="每 24 小时" :value="86400" /><el-option label="每 7 天" :value="604800" /><el-option label="Cron (UTC)" :value="-1" />
                     </el-select>
+                    <el-input v-if="intervalSeconds === -1" v-model="dockerCron" placeholder="0 18 * * * (UTC)" :disabled="busy || !!pending" style="width:200px" />
                     <el-button type="primary" :disabled="busy || (!pending && (!selected.length || selected.length > 50))" @click="submit">{{ pending ? '重试同一请求' : '确认加入队列' }}</el-button>
                 </div>
                 <p v-if="pending">请求 ID：{{ pending.requestId }}。上次响应未确认，请重试同一请求，不要重新创建。</p>
@@ -30,10 +31,11 @@
                         <el-option v-for="op in nativeActions" :key="op" :label="op" :value="op" />
                     </el-select>
                     <el-date-picker v-model="nativeAt" type="datetime" placeholder="指定执行时间" :disabled="busy || !!pending" />
-                    <el-checkbox v-model="sequential" :disabled="busy || !!pending || nativeInterval > 0">顺序执行 / 失败暂停</el-checkbox>
+                    <el-checkbox v-model="sequential" :disabled="busy || !!pending || nativeInterval !== 0">顺序执行 / 失败暂停</el-checkbox>
                     <el-select v-if="nativeAction === 'backup.create'" v-model="nativeInterval" style="width:150px" :disabled="busy || !!pending">
-                        <el-option label="仅执行一次" :value="0" /><el-option label="每天备份" :value="86400" /><el-option label="每周备份" :value="604800" />
+                        <el-option label="仅执行一次" :value="0" /><el-option label="每天备份" :value="86400" /><el-option label="每周备份" :value="604800" /><el-option label="Cron (UTC)" :value="-1" />
                     </el-select>
+                    <el-input v-if="nativeInterval === -1" v-model="nativeCron" placeholder="0 18 * * * (UTC)" :disabled="busy || !!pending" style="width:200px" />
                 </div>
                 <p>目标 JSON 数组（每节点一项，填写真实 UUID；按数组顺序执行）：</p>
                 <el-input v-model="nativeTargets" type="textarea" :rows="5" :placeholder="nativeExample" :disabled="busy || !!pending" />
@@ -49,7 +51,7 @@
                     <el-table-column prop="id" label="策略 ID" min-width="125" show-overflow-tooltip />
                     <el-table-column prop="action" label="操作" width="90" />
                     <el-table-column prop="targetCount" label="目标数" width="85" />
-                    <el-table-column label="间隔 / 分钟" width="110"><template #default="{ row }">{{ row.intervalSeconds / 60 }}</template></el-table-column>
+                    <el-table-column label="调度周期" min-width="135"><template #default="{ row }">{{ row.cron ? row.cron + ' UTC' : row.intervalSeconds / 60 + ' 分钟' }}</template></el-table-column>
                     <el-table-column prop="state" label="状态" width="100" />
                     <el-table-column label="下次触发" min-width="160"><template #default="{ row }">{{ new Date(row.nextAt).toLocaleString() }}</template></el-table-column>
                     <el-table-column prop="lastCode" label="最近结果" min-width="150" show-overflow-tooltip />
@@ -102,7 +104,9 @@ const selected = ref<FleetInventoryContainer[]>([]);
 const action = ref<FleetAction>('restart');
 const runAt = ref<Date>();
 const intervalSeconds = ref(0);
-const pending = ref<FleetScheduledRequest & { intervalSeconds?: number }>();
+const dockerCron = ref('');
+const nativeCron = ref('');
+const pending = ref<FleetScheduledRequest & { intervalSeconds?: number; cron?: string }>();
 const nativeActions = ['compose.create','compose.deploy','compose.operate','app.install','app.operate','backup.create','backup.restore'];
 const nativeAction = ref('compose.operate');
 const nativeTargets = ref('');
@@ -158,27 +162,29 @@ async function confirm(message: string) {
 async function submit() {
     if (!pending.value) {
         if (!selected.value.length || selected.value.length > 50) return;
-        if (!await confirm('确认提交 ' + selected.value.length + ' 个容器的 ' + action.value + ' 操作？' + (intervalSeconds.value ? ' 每 ' + intervalSeconds.value / 60 + ' 分钟重复执行。' : ''))) return;
-        pending.value = { requestId: crypto.randomUUID(), action: action.value, targets: selected.value.map(row => ({ nodeId: row.nodeId, containerId: row.container.id })), ...(runAt.value ? { runAt: runAt.value.toISOString() } : {}), ...(intervalSeconds.value ? { intervalSeconds: intervalSeconds.value } : {}) };
+        if (intervalSeconds.value === -1 && !dockerCron.value.trim()) { error.value = '请输入 UTC Cron 表达式'; return; }
+        if (!await confirm('确认提交 ' + selected.value.length + ' 个容器的 ' + action.value + ' 操作？' + (intervalSeconds.value === -1 ? ' Cron UTC: ' + dockerCron.value : intervalSeconds.value ? ' 每 ' + intervalSeconds.value / 60 + ' 分钟重复执行。' : ''))) return;
+        pending.value = { requestId: crypto.randomUUID(), action: action.value, targets: selected.value.map(row => ({ nodeId: row.nodeId, containerId: row.container.id })), ...(runAt.value ? { runAt: runAt.value.toISOString() } : {}), ...(intervalSeconds.value === -1 ? { cron: dockerCron.value.trim() } : intervalSeconds.value ? { intervalSeconds: intervalSeconds.value } : {}) };
     }
     await sendPending();
 }
 async function submitNative() {
     if (pending.value) return;
+    if (nativeInterval.value === -1 && !nativeCron.value.trim()) { error.value = '请输入 UTC Cron 表达式'; return; }
     let targets: FleetScheduledRequest['targets'];
     try {
         targets = JSON.parse(nativeTargets.value);
         if (!Array.isArray(targets) || !targets.length || targets.length > 50 || targets.some(t => !t || typeof t.nodeId !== 'string' || !t.body || typeof t.body !== 'object' || Array.isArray(t.body))) throw Error();
     } catch { error.value = '请填写有效的目标 JSON 数组（节点 UUID 和引用 body）。'; return; }
     if (!await confirm('确认执行 ' + nativeAction.value + '，涉及 ' + targets.length + ' 台节点？请核查备份和业务影响。')) return;
-    pending.value = { requestId: crypto.randomUUID(), action: nativeAction.value, targets, confirm: true, ...(nativeAt.value ? {runAt:nativeAt.value.toISOString()} : {}), ...(nativeInterval.value ? {intervalSeconds:nativeInterval.value} : {sequential:sequential.value}) };
+    pending.value = { requestId: crypto.randomUUID(), action: nativeAction.value, targets, confirm: true, ...(nativeAt.value ? {runAt:nativeAt.value.toISOString()} : {}), ...(nativeInterval.value === -1 ? {cron:nativeCron.value.trim()} : nativeInterval.value ? {intervalSeconds:nativeInterval.value} : {sequential:sequential.value}) };
     await sendPending();
 }
 async function sendPending() {
     if (!pending.value) return;
     await perform(async () => {
         const request = pending.value!;
-        if (request.intervalSeconds) await fleetCreateTaskPolicy({ ...request, intervalSeconds: request.intervalSeconds });
+        if (request.intervalSeconds || request.cron) await fleetCreateTaskPolicy(request);
         else await fleetEnqueueTasks(request);
         pending.value = undefined;
         await read(true);

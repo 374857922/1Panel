@@ -100,5 +100,6 @@ func coreMigrations() []*gormigrate.Migration {
 		migrations.AddFleetTaskPolicies,
 		migrations.AddFleetScheduledNativeReferences,
 		migrations.AddFleetTaskDependencies,
+		migrations.AddFleetTaskCron,
 	}
 }

@@ -7,10 +7,13 @@ import(
  "encoding/json"
  "errors"
  "strconv"
+ "strings"
+ "regexp"
  "time"
 
  "github.com/1Panel-dev/1Panel/core/utils/fleet"
  "github.com/google/uuid"
+ "github.com/robfig/cron/v3"
  "gorm.io/gorm"
  "gorm.io/gorm/clause"
 )
@@ -22,6 +25,7 @@ type ScheduledPolicyRequest struct{
  Targets []ScheduledTarget `json:"targets"`
  RunAt *time.Time `json:"runAt,omitempty"`
  IntervalSeconds int `json:"intervalSeconds"`
+ Cron string `json:"cron,omitempty"`
 }
 type policyTarget struct{
  ScheduledTarget
@@ -35,6 +39,7 @@ type ScheduledPolicy struct{
  TargetCount int `json:"targetCount"`
  Digest string `json:"-"`
  IntervalSeconds int `json:"intervalSeconds"`
+ Cron string `gorm:"size:128;not null;default:''" json:"cron,omitempty"`
  State string `gorm:"index:idx_fleet_policy_due,priority:1" json:"state"`
  NextAt time.Time `gorm:"index:idx_fleet_policy_due,priority:2" json:"nextAt"`
  LastBatchID string `json:"lastBatchId,omitempty"`
@@ -44,10 +49,34 @@ type ScheduledPolicy struct{
 func(ScheduledPolicy)TableName()string{return "fleet_task_policies"}
 func MigrateTaskPolicies(db *gorm.DB)error{return db.AutoMigrate(&ScheduledPolicy{})}
 
+var policyCronPattern=regexp.MustCompile("^[0-9A-Za-z*/?, -]+$")
+func parsePolicyCron(spec string)(cron.Schedule,error){
+ if len(spec)==0||len(spec)>128||len(strings.Fields(spec))!=5||!policyCronPattern.MatchString(spec){return nil,ErrInvalidInput}
+ parser:=cron.NewParser(cron.Minute|cron.Hour|cron.Dom|cron.Month|cron.Dow)
+ schedule,e:=parser.Parse("CRON_TZ=UTC "+spec)
+ if e!=nil{return nil,ErrInvalidInput}
+ return schedule,nil
+}
+// Exactly one recurrence mode. UTC cron deliberately avoids ambiguous local
+// clock/DST behavior and cannot contain arbitrary shell or timezone syntax.
+func policyNext(interval int,spec string,from time.Time)(time.Time,error){
+ if spec!=""{
+  if interval!=0{return time.Time{},ErrInvalidInput}
+  sch,e:=parsePolicyCron(spec);if e!=nil{return time.Time{},e}
+  next:=sch.Next(from.UTC())
+  if next.IsZero()||!next.After(from){return time.Time{},ErrInvalidInput}
+  return next.UTC(),nil
+ }
+ if interval<300||interval>30*86400{return time.Time{},ErrInvalidInput}
+ return from.Add(time.Duration(interval)*time.Second),nil
+}
+
 func(m *Management) CreateTaskPolicy(ctx context.Context,actor string,req ScheduledPolicyRequest)(ScheduledPolicy,error){
  var out ScheduledPolicy
- if !validActor(actor)||!validID(req.RequestID)||req.IntervalSeconds<300||req.IntervalSeconds>30*86400||len(req.Targets)==0||len(req.Targets)>MaxBatchNodes{return out,ErrInvalidInput}
+ if !validActor(actor)||!validID(req.RequestID)||len(req.Targets)==0||len(req.Targets)>MaxBatchNodes{return out,ErrInvalidInput}
  seen:=map[string]bool{}
+ req.Cron=strings.Join(strings.Fields(req.Cron)," ")
+ if _,e:=policyNext(req.IntervalSeconds,req.Cron,m.store.now());e!=nil{return out,e}
  native:=req.Action=="backup.create"
  if native&&!req.Confirm{return out,ErrInvalidInput}
  for i,t:=range req.Targets{
@@ -64,7 +93,7 @@ func(m *Management) CreateTaskPolicy(ctx context.Context,actor string,req Schedu
  sum:=sha256.Sum256(b);digest:=hex.EncodeToString(sum[:])
  now:=m.store.now().UTC()
  e=m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
-  p:=ScheduledPolicy{ID:req.RequestID,Actor:actor,Action:req.Action,TargetCount:len(req.Targets),Digest:digest,IntervalSeconds:req.IntervalSeconds,State:"active",NextAt:now,CreatedAt:now}
+  p:=ScheduledPolicy{ID:req.RequestID,Actor:actor,Action:req.Action,TargetCount:len(req.Targets),Digest:digest,IntervalSeconds:req.IntervalSeconds,Cron:req.Cron,State:"active",NextAt:now,CreatedAt:now}
   r:=tx.Clauses(clause.OnConflict{DoNothing:true}).Create(&p)
   if r.Error!=nil{return r.Error}
   if r.RowsAffected==0{
@@ -75,6 +104,7 @@ func(m *Management) CreateTaskPolicy(ctx context.Context,actor string,req Schedu
    if req.RunAt.Before(now.Add(-time.Minute))||req.RunAt.After(now.Add(30*24*time.Hour)){return ErrInvalidInput}
    if req.RunAt.After(now){p.NextAt=*req.RunAt}
   }
+  if p.Cron!=""{next,e:=policyNext(0,p.Cron,p.NextAt.Add(-time.Nanosecond));if e!=nil{return e};p.NextAt=next}
   var count int64
   if e:=tx.Model(&ScheduledPolicy{}).Where("state = ?","active").Count(&count).Error;e!=nil{return e}
   if count>64{return ErrStateConflict}
@@ -116,9 +146,15 @@ func(m *Management) MaterializeTaskPolicy(ctx context.Context)error{
  return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
   var p ScheduledPolicy
   if e:=tx.Where("state = ? AND next_at <= ?","active",now).Order("next_at,id").Take(&p).Error;e!=nil{if errors.Is(e,gorm.ErrRecordNotFound){return ErrNotFound};return e}
-  interval:=time.Duration(p.IntervalSeconds)*time.Second
-  if p.IntervalSeconds<300||p.IntervalSeconds>30*86400{return ErrInvalidInput}
-  next:=p.NextAt.Add((now.Sub(p.NextAt)/interval+1)*interval)
+  var next time.Time
+  if p.Cron!=""{
+   var e error
+   next,e=policyNext(p.IntervalSeconds,p.Cron,now);if e!=nil{return e}
+  }else{
+   if p.IntervalSeconds<300||p.IntervalSeconds>30*86400{return ErrInvalidInput}
+   interval:=time.Duration(p.IntervalSeconds)*time.Second
+   next=p.NextAt.Add((now.Sub(p.NextAt)/interval+1)*interval)
+  }
   if e:=transition(tx.Model(&ScheduledPolicy{}).Where("id = ? AND state = ? AND next_at = ?",p.ID,"active",p.NextAt).Update("next_at",next));e!=nil{return e}
   update:=func(state,code,batch string)error{
    return tx.Model(&ScheduledPolicy{}).Where("id = ?",p.ID).Updates(map[string]any{"state":state,"last_code":code,"last_batch_id":batch}).Error

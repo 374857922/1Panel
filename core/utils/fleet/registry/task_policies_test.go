@@ -31,3 +31,20 @@ func TestTaskPolicyRecovery(t *testing.T){
  if e=m.MaterializeTaskPolicy(ctx);e!=nil{t.Fatal(e)}
  list,e=m.TaskPolicies(ctx,"",100);if e!=nil||list[0].State!="stopped"||list[0].LastCode!="NODE_IDENTITY_CHANGED"{t.Fatal("identity change ignored",list,e)}
 }
+
+func TestTaskCronUTC(t *testing.T){
+ m,nodes,now:=schedulerFixture(t);ctx:=context.Background()
+ *now=time.Date(2026,12,6,12,30,0,0,time.UTC)
+ req:=ScheduledPolicyRequest{RequestID:uuid.NewString(),Action:"backup.create",Confirm:true,Cron:"0 18 * * *",Targets:[]ScheduledTarget{{NodeID:nodes[0].ID,Body:[]byte("{\"type\":\"app\",\"name\":\"redis\"}")}}}
+ p,e:=m.CreateTaskPolicy(ctx,"admin",req);if e!=nil{t.Fatal(e)}
+ want:=time.Date(2026,12,6,18,0,0,0,time.UTC)
+ if !p.NextAt.Equal(want){t.Fatal("wrong first trigger",p.NextAt)}
+ if e=m.MaterializeTaskPolicy(ctx);!errors.Is(e,ErrNotFound){t.Fatal("cron ran early",e)}
+ *now=want
+ if e=m.MaterializeTaskPolicy(ctx);e!=nil{t.Fatal(e)}
+ policies,e:=m.TaskPolicies(ctx,"",100);if e!=nil||len(policies)!=1||!policies[0].NextAt.Equal(want.Add(24*time.Hour)){t.Fatal("wrong next cron",policies,e)}
+ for _,spec:=range []string{"@every 1s","CRON_TZ=Asia/Shanghai * * * * *","* * * * *; id","0 0 31 2 *"}{
+  if _,e=policyNext(0,spec,*now);!errors.Is(e,ErrInvalidInput){t.Fatal("invalid cron accepted",spec,e)}
+ }
+ if _,e=policyNext(300,req.Cron,*now);!errors.Is(e,ErrInvalidInput){t.Fatal("mixed recurrence allowed",e)}
+}
