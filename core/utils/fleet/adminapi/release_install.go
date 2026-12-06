@@ -41,6 +41,8 @@ func(a API)queueLocalReleaseInstall(c *gin.Context){
  if !read(c,&req){return}
  if req.Digest!=c.Param("digest")||!req.Confirm{fail(c,400,"FLEET_INVALID_INPUT");return}
  q,e:=localUpgradeQueue();if e!=nil{fail(c,503,"FLEET_UPDATER_UNAVAILABLE");return}
+ if existing,e:=q.Get(req.ID);e==nil{if existing.Digest!=req.Digest{fail(c,409,"FLEET_LOCAL_UPGRADE_REFUSED");return};ok(c,existing);return}
+ if e=a.Store.UpgradeSchedulerIdle(c.Request.Context());e!=nil{fail(c,409,"FLEET_SCHEDULER_NOT_DRAINED");return}
  j,e:=q.Enqueue(c.Request.Context(),req);if e!=nil{fail(c,409,"FLEET_LOCAL_UPGRADE_REFUSED");return}
  ok(c,j)
 }

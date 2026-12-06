@@ -53,6 +53,7 @@ func(a API)downloadRelease(c *gin.Context){
  m,e:=fleet.DownloadRelease(c.Request.Context(),cache,req.Version);if e!=nil{fail(c,502,"FLEET_RELEASE_DOWNLOAD_OR_VERIFY_FAILED");return};ok(c,m)
 }
 func(a API)cachedAgentUpgrade(c *gin.Context){
+ if fleet.Env("UPDATER_ENABLED")=="true"{fail(c,409,"FLEET_USE_MANAGED_UPDATER");return}
  var req struct{
   Arch string `json:"arch"`
   Targets []string `json:"targets"`

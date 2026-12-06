@@ -10,6 +10,7 @@ import os
 import platform
 import re
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -187,6 +188,18 @@ def record(path, job, state, code=""):
     job.update(state=state,code=code,updatedAt=int(time.time()))
     durable_json(path,job)
 
+def core_scheduler_idle(cfg):
+    if cfg["role"]!="core":
+        return
+    db=cfg["baseDir"]/"1panel"/"db"/"core.db"
+    secure(db,file=True)
+    with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,timeout=5) as conn:
+        tables={row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "fleet_scheduled_tasks" in tables and conn.execute("SELECT 1 FROM fleet_scheduled_tasks WHERE state IN ('queued','claimed','dispatching') OR (state='unknown' AND acknowledged=0) LIMIT 1").fetchone():
+            raise ValueError("Core scheduler not drained")
+        if "fleet_file_jobs" in tables and conn.execute("SELECT 1 FROM fleet_file_jobs WHERE state IN ('queued','running','unknown') LIMIT 1").fetchone():
+            raise ValueError("Core file jobs not drained")
+
 def run_one(cfg,path,job,snap,tx):
     services,bins,mandatory = components(cfg["role"])
     work = cfg["workDir"]/job["id"]
@@ -232,6 +245,7 @@ def run_one(cfg,path,job,snap,tx):
         record(path,job,"stopping")
         stopped=True
         stop_services(services)
+        core_scheduler_idle(cfg)
         record(path,job,"snapshotting")
         check=lambda: require_stopped(services)
         snap.snapshot(cfg["baseDir"],backup,check=check,binaries=bins,mandatory=mandatory)

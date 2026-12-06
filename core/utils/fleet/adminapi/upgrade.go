@@ -57,6 +57,7 @@ func upgradeHealthMatches(h fleet.Health,before upgradeBaseline,version string)b
 	return true
 }
 func(a API)batchAgentUpgrade(c *gin.Context){
+ if fleet.Env("UPDATER_ENABLED")=="true"{fail(c,409,"FLEET_USE_MANAGED_UPDATER");return}
 	if c.Request.ContentLength>fleet.MaxAgentUpdateSize+(1<<20){fail(c,413,"FLEET_UPDATE_TOO_LARGE");return}
 	c.Request.Body=http.MaxBytesReader(c.Writer,c.Request.Body,fleet.MaxAgentUpdateSize+(1<<20))
 	if err:=c.Request.ParseMultipartForm(32<<20);err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return}

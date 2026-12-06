@@ -493,7 +493,7 @@ export interface FleetReleaseManifest {
     agents: { arch: string; sha256: string; size: number; signature: string }[];
 }
 export interface FleetReleaseStatus {
-    offline: boolean; configured: boolean; cacheReady: boolean; currentVersion: string; revision: string;
+    offline: boolean; configured: boolean; cacheReady: boolean; updaterReady?: boolean; currentVersion: string; revision: string;
     arch: string; releases: FleetReleaseManifest[];
 }
 export interface FleetOnlineRelease { version: string; channel: string; publishedAt: string; notes: string; signedManifestAvailable: boolean; newer?: boolean }
@@ -516,3 +516,12 @@ export const fleetDistributeRelease = (digest: string, targets: string[]) =>
 export const fleetQueueReleaseDistribution = (digest: string, requestId: string, targets: string[]) =>
     http.postWithConfig<{ batchId: string; version: string; tasks: FleetScheduledTask[] }>(prefix + '/releases/' + encodeURIComponent(digest) + '/queue-distribution',
         { requestId, targets, confirm: true }, { ...cfg, timeout: 60000 });
+
+export interface FleetUpgradeJob { id: string; digest: string; state: string; code?: string; version?: string; revision?: string; createdAt: number; updatedAt: number }
+export const fleetQueueReleaseInstall = (digest: string, requestId: string, targets: string[]) =>
+    http.postWithConfig<{ batchId: string; version: string; tasks: FleetScheduledTask[] }>(prefix + '/releases/' + encodeURIComponent(digest) + '/queue-install',
+        { requestId, targets, confirm: true }, { ...cfg, timeout: 60000 });
+export const fleetQueueLocalUpgrade = (digest: string, id: string) =>
+    http.postWithConfig<FleetUpgradeJob>(prefix + '/releases/' + encodeURIComponent(digest) + '/local-install',
+        { digest, id, confirm: true }, { ...cfg, timeout: 60000 });
+export const fleetLocalUpgradeJobs = () => http.get<FleetUpgradeJob[]>(prefix + '/releases/local-jobs', {}, cfg);

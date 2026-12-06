@@ -1,6 +1,6 @@
 <template>
     <el-dialog v-model="visible" title="1Panel Fleet 集群升级中心" append-to-body width="min(1100px,96vw)" @open="refresh">
-        <el-alert title="本阶段支持签名升级包导入及 Fleet Agent 滚动升级。主控和原生 Agent 自动升级尚未开放；不会调用官方升级源。" type="warning" :closable="false" />
+        <el-alert title="独立 Updater 维护模式：先分发升级包，再逐节点安装，最后单独升级主控。升级期间服务短暂停机；请停止业务写入并备份。" type="warning" :closable="false" />
         <p v-if="status">当前：{{ status.currentVersion || '未注入发行版本' }} · {{ status.arch }} · {{ status.revision }} · {{ status.offline ? '纯内网模式' : '在线 / 离线导入' }}</p>
         <el-alert v-if="status && !status.cacheReady" title="请在主控配置签名公钥和独立 0700 升级包缓存目录（UPDATE_PUBKEY、RELEASE_DIR）。" type="error" :closable="false" />
         <div class="toolbar">
@@ -38,7 +38,22 @@
         </div>
         <p v-if="distributionBatch">后台分发批次：{{ distributionBatch }}，请在持久化任务中心查看。</p>
         <p v-if="distributionRequest">上次提交未确认；再次点击分发将重试原请求 {{ distributionRequest.id }}，不会创建重复任务。</p>
-        <h4>子节点 Fleet Agent 升级</h4>
+        <h4>完整组件滚动升级</h4>
+        <p>使用上方已分发的节点列表（最多 4 台，按选择顺序）。独立 Updater 完成冷备份、原生 Agent 与 Fleet Agent 协调升级；失败或未知时停止后续节点。</p>
+        <div class="toolbar">
+            <el-button type="danger" :disabled="busy || (!installRequest && (!selected || !distributionTargets.length || distributionTargets.length > 4))" @click="installNodes">{{ installRequest ? '重试原安装请求' : '提交子节点滚动安装' }}</el-button>
+            <el-button type="danger" :disabled="busy || !status?.updaterReady || (!localRequest && !selected)" @click="installLocal">{{ localRequest ? '核查 / 重试原主控请求' : '升级主控本机' }}</el-button>
+            <el-button :disabled="busy || !status?.updaterReady" @click="refreshJobs">刷新主控升级日志</el-button>
+        </div>
+        <p v-if="installBatch">滚动升级批次：{{ installBatch }}，请在持久化任务中心查看。</p>
+        <el-table v-if="localJobs.length" :data="localJobs" max-height="180">
+            <el-table-column prop="id" label="主控任务" show-overflow-tooltip min-width="140" />
+            <el-table-column prop="version" label="目标版本" min-width="170" />
+            <el-table-column prop="state" label="事务阶段" min-width="110" />
+            <el-table-column prop="code" label="结果" show-overflow-tooltip min-width="150" />
+            <el-table-column label="更新时间" min-width="170"><template #default="{row}">{{ new Date(row.updatedAt * 1000).toLocaleString() }}</template></el-table-column>
+        </el-table>
+        <el-collapse v-if="!status?.updaterReady"><el-collapse-item title="旧版 Fleet Agent 单组件引导升级">
         <p>一次选择同一架构的节点，逐个升级，失败即停止。不会升级原生 Agent。执行依赖当前请求，关闭页面可能造成结果未确认。</p>
         <div class="toolbar">
             <el-button :disabled="busy" @click="loadNodes">读取节点</el-button>
@@ -51,13 +66,14 @@
             <el-button :disabled="busy || !selected || !targets.length" @click="upgrade(true)">预检</el-button>
             <el-button type="danger" :disabled="busy || !selected || !targets.length || !checked" @click="upgrade(false)">开始滚动升级</el-button>
         </div>
+        </el-collapse-item></el-collapse>
         <el-table v-if="results.length" :data="results"><el-table-column prop="nodeId" label="节点" /><el-table-column prop="state" label="状态" /><el-table-column prop="code" label="结果" /></el-table>
     </el-dialog>
 </template>
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { fleetReleaseStatus, fleetOnlineReleases, fleetUploadRelease, fleetDownloadRelease, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetResourceInventory, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+import { fleetReleaseStatus, fleetOnlineReleases, fleetUploadRelease, fleetDownloadRelease, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{version:[string]}>();
 const busy = ref(false);
@@ -74,6 +90,10 @@ const targets = ref<string[]>([]);
 const distributionTargets = ref<string[]>([]);
 const distributionRequest = ref<{ id: string; digest: string; targets: string[] }>();
 const distributionBatch = ref('');
+const installRequest = ref<{ id: string; digest: string; targets: string[] }>();
+const localRequest = ref<{ id: string; digest: string }>();
+const installBatch = ref('');
+const localJobs = ref<FleetUpgradeJob[]>([]);
 const arch = ref('amd64');
 const checked = ref(false);
 const results = ref<FleetBatchOperationResult[]>([]);
@@ -88,7 +108,8 @@ async function readStatus() {
     emit('version', status.value.currentVersion || status.value.revision);
     if (status.value.offline) remote.value = [];
 }
-const refresh = () => perform(readStatus);
+const refresh = () => perform(async () => { await readStatus(); if (status.value?.updaterReady) localJobs.value = (await fleetLocalUpgradeJobs()).data; });
+const refreshJobs = () => perform(async () => { localJobs.value = (await fleetLocalUpgradeJobs()).data; });
 const online = () => perform(async () => { remote.value = (await fleetOnlineReleases()).data; });
 function choose(event: Event, isManifest: boolean) { const file = (event.target as HTMLInputElement).files?.[0]; if (isManifest) manifest.value = file; else archive.value = file; }
 function selectRelease(row: FleetReleaseManifest | null) { selected.value = row || undefined; checked.value = false; }
@@ -113,6 +134,32 @@ async function distribute() {
         const { data } = await fleetQueueReleaseDistribution(request.digest, request.id, request.targets);
         distributionBatch.value = data.batchId;
         distributionRequest.value = undefined;
+    });
+}
+async function installNodes() {
+    if (!installRequest.value) {
+        if (!selected.value || !distributionTargets.value.length || distributionTargets.value.length > 4) return;
+        try { await ElMessageBox.confirm('确认节点已缓存同一签名包，所有业务写入已停止？将依次停止节点管理服务、冷备份及升级，健康失败时回滚。', '维护窗口确认', { type: 'warning' }); } catch { return; }
+        installRequest.value = { id: crypto.randomUUID(), digest: selected.value.sha256, targets: [...distributionTargets.value] };
+    }
+    await perform(async () => {
+        const request = installRequest.value!;
+        const { data } = await fleetQueueReleaseInstall(request.digest, request.id, request.targets);
+        installBatch.value = data.batchId;
+        installRequest.value = undefined;
+    });
+}
+async function installLocal() {
+    if (!localRequest.value) {
+        if (!selected.value) return;
+        try { await ElMessageBox.confirm('确认所有子节点升级已结束、任务队列已排空、业务写入已停止？主控将短时离线；升级失败时可能恢复冷备份并丢弃快照后的变更。', '主控维护确认', { type: 'warning' }); } catch { return; }
+        localRequest.value = { id: crypto.randomUUID(), digest: selected.value.sha256 };
+    }
+    await perform(async () => {
+        const request = localRequest.value!;
+        const { data } = await fleetQueueLocalUpgrade(request.digest, request.id);
+        localJobs.value = [data, ...localJobs.value.filter(j => j.id !== data.id)];
+        localRequest.value = undefined;
     });
 }
 async function upgrade(dryRun: boolean) {

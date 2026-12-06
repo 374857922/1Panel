@@ -127,7 +127,7 @@ func run()error{
 			panel=fleet.NewLocalPanelProxy(fleet.DefaultPanelAgentSocket)
 		}
 		var upgrade http.Handler
-		if *updateKeyFile!=""{
+		if *updateKeyFile!=""&&fleet.Env("UPDATER_ENABLED")!="true"{
 			if _,e:=os.Lstat(*updateKeyFile);e==nil{
 				pub,e:=fleet.LoadUpdatePublicKey(*updateKeyFile);if e!=nil{return e}
 				upgrade=fleet.NewAgentUpgradeHandler(*updateBinary,pub,func(){_ = syscall.Kill(os.Getpid(),syscall.SIGTERM)})

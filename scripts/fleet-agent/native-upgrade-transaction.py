@@ -232,7 +232,7 @@ def apply_upgrade(stage_dir, snapshot_dir, arch, check=quiescent, binaries=BINAR
             installer(staged["path"], live, snap_meta["mode"], snap_meta["uid"], snap_meta["gid"])
             if file_hash(live) != staged["sha256"]:
                 raise ValueError("installed binary verification failed: " + live.name)
-        except Exception:
+    except Exception:
         # Automatically compensate any already-replaced binaries from the verified cold snapshot.
         for live in reversed(replaced):
             snap_meta = snap_bins[live.name]
