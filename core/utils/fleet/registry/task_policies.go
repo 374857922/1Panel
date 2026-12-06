@@ -124,7 +124,8 @@ func(m *Management) MaterializeTaskPolicy(ctx context.Context)error{
   }
   var targets []policyTarget
   if json.Unmarshal(p.Targets,&targets)!=nil||len(targets)==0||len(targets)!=p.TargetCount{return update("stopped","POLICY_INVALID",p.LastBatchID)}
-  req:=ScheduledBatchRequest{RequestID:uuid.NewSHA1(uuid.MustParse(p.ID),[]byte(strconv.FormatInt(p.NextAt.UnixNano(),10))).String(),Action:p.Action}
+  policyID,e:=uuid.Parse(p.ID);if e!=nil||policyID==uuid.Nil{return update("stopped","POLICY_INVALID",p.LastBatchID)}
+  req:=ScheduledBatchRequest{RequestID:uuid.NewSHA1(policyID,[]byte(strconv.FormatInt(p.NextAt.UnixNano(),10))).String(),Action:p.Action}
   for _,t:=range targets{
    var n Node
    e:=tx.Where("id = ? AND state = ? AND probe_generation = ?",t.NodeID,Approved,t.Generation).Take(&n).Error

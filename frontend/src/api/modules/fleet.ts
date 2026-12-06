@@ -475,3 +475,14 @@ export const fleetScheduledTasks = (state = '', before = '') =>
     http.get<FleetScheduledTask[]>(prefix + '/tasks', { state, before, limit: 100 }, cfg);
 export const fleetCancelTask = (id: string) => http.postWithConfig(prefix + '/tasks/' + encodeURIComponent(id) + '/cancel', {}, cfg);
 export const fleetAcknowledgeTask = (id: string) => http.postWithConfig(prefix + '/tasks/' + encodeURIComponent(id) + '/acknowledge', { confirm: true }, cfg);
+
+export interface FleetScheduledPolicy {
+    id: string; actor: string; action: FleetAction; targetCount: number;
+    intervalSeconds: number; state: string; nextAt: string; lastBatchId?: string; lastCode?: string;
+}
+export const fleetCreateTaskPolicy = (request: FleetScheduledRequest & { intervalSeconds: number }) =>
+    http.postWithConfig<FleetScheduledPolicy>(prefix + '/task-policies', request, cfg);
+export const fleetTaskPolicies = (before = '') =>
+    http.get<FleetScheduledPolicy[]>(prefix + '/task-policies', { before, limit: 100 }, cfg);
+export const fleetStopTaskPolicy = (id: string) =>
+    http.postWithConfig(prefix + '/task-policies/' + encodeURIComponent(id) + '/stop', { confirm: true }, cfg);
