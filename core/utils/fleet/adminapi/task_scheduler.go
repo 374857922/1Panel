@@ -15,6 +15,7 @@ func(a API) enqueueScheduledTasks(c *gin.Context){
  if !a.TaskSchedulerEnabled{fail(c,503,"FLEET_SCHEDULER_DISABLED");return}
  var req registry.ScheduledBatchRequest
  if !read(c,&req){return}
+ if registry.NativeScheduledResource(req.Action)!=""&&!req.Confirm{fail(c,400,"FLEET_INVALID_INPUT");return}
  v,e:=a.Store.EnqueueScheduledBatch(c.Request.Context(),actor(c),req);result(c,v,e)
 }
 func(a API) scheduledTasks(c *gin.Context){
@@ -51,6 +52,7 @@ func(a API) RunTaskScheduler(ctx context.Context,report func(error)){
  }
 }
 func(a API) executeScheduledTask(parent context.Context,t registry.ScheduledTask)(err error){
+ if registry.NativeScheduledResource(t.Action)!=""{return a.executeNativeScheduledTask(parent,t)}
  state,code:="queued","PREFLIGHT_UNAVAILABLE"
  defer func(){
   ctx,cancel:=context.WithTimeout(context.WithoutCancel(parent),5*time.Second);defer cancel()

@@ -49,7 +49,7 @@ func(m *Management) CreateTaskPolicy(ctx context.Context,actor string,req Schedu
  seen:=map[string]bool{}
  for _,t:=range req.Targets{
   k:=t.NodeID+":"+t.ContainerID
-  if !validID(t.NodeID)||seen[k]||!(fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}).Valid(){return out,ErrInvalidInput}
+  if len(t.Body)!=0||!validID(t.NodeID)||seen[k]||!(fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}).Valid(){return out,ErrInvalidInput}
   seen[k]=true
  }
  if req.RunAt!=nil{v:=req.RunAt.UTC();req.RunAt=&v}

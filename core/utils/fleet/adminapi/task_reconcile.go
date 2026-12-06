@@ -26,6 +26,7 @@ func(a API) RunScheduledReconciler(ctx context.Context,report func(error)){
  }
 }
 func(a API) reconcileScheduledProof(parent context.Context,t registry.ScheduledTask)error{
+ if registry.NativeScheduledResource(t.Action)!=""{return a.reconcileNativeScheduledProof(parent,t)}
  ctx,cancel:=context.WithTimeout(parent,8*time.Second);defer cancel()
  n,_,e:=a.eligibleNode(ctx,t.NodeID,"docker");if e!=nil||n.ProbeGeneration!=t.Generation{return nil}
  c,ep,e:=a.clientForNode(ctx,n);if e!=nil{return nil}

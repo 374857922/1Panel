@@ -23,7 +23,7 @@ func(m *Management) PendingScheduledProofs(ctx context.Context,after string,limi
 // Node generation is deliberately rechecked; re-enrollment or certificate
 // changes cannot automatically resolve an old execution.
 func(m *Management) ReconcileScheduledProof(ctx context.Context,t ScheduledTask,cp string,r fleet.DockerTaskReceipt)error{
- if !r.Valid()||r.State!="confirmed"||r.ControlPlaneID!=cp||r.NodeID!=t.NodeID||r.Intent.ID!=t.ID||r.Intent.Action.ID!=t.ContainerID||r.Intent.Action.Action!=t.Action{return ErrInvalidInput}
+ if NativeScheduledResource(t.Action)!=""||!r.Valid()||r.State!="confirmed"||r.ControlPlaneID!=cp||r.NodeID!=t.NodeID||r.Intent.ID!=t.ID||r.Intent.Action.ID!=t.ContainerID||r.Intent.Action.Action!=t.Action{return ErrInvalidInput}
  now:=m.store.now().UTC()
  return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
   if e:=transition(tx.Model(&Node{}).Where("id = ? AND state = ? AND probe_generation = ?",t.NodeID,Approved,t.Generation).UpdateColumn("probe_generation",gorm.Expr("probe_generation")));e!=nil{return e}

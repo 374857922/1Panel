@@ -98,5 +98,6 @@ func coreMigrations() []*gormigrate.Migration {
 		migrations.AddFleetCARollouts,
 		migrations.AddFleetTaskScheduler,
 		migrations.AddFleetTaskPolicies,
+		migrations.AddFleetScheduledNativeReferences,
 	}
 }

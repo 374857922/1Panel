@@ -21,11 +21,13 @@ const taskMaxAttempts=5
 
 type ScheduledTarget struct{
  NodeID string `json:"nodeId"`
- ContainerID string `json:"containerId"`
+ ContainerID string `json:"containerId,omitempty"`
+ Body json.RawMessage `json:"body,omitempty"`
 }
 type ScheduledBatchRequest struct{
  RequestID string `json:"requestId"`
  Action string `json:"action"`
+ Confirm bool `json:"confirm,omitempty"`
  Targets []ScheduledTarget `json:"targets"`
  RunAt *time.Time `json:"runAt,omitempty"`
 }
@@ -40,7 +42,8 @@ type ScheduledTask struct{
  ID string `gorm:"primaryKey;size:36" json:"id"`
  BatchID string `gorm:"index;size:36" json:"batchId"`
  NodeID string `gorm:"index;size:36" json:"nodeId"`
- ContainerID string `json:"containerId"`
+ ContainerID string `json:"containerId,omitempty"`
+ Body []byte `json:"-"`
  Actor string `json:"actor"`
  Action string `json:"action"`
  Generation uint64 `json:"-"`
@@ -59,7 +62,8 @@ func(ScheduledTask)TableName()string{return "fleet_scheduled_tasks"}
 func MigrateTaskScheduler(db *gorm.DB)error{return db.AutoMigrate(&ScheduledBatch{},&ScheduledTask{})}
 
 func schedulerAudit(tx *gorm.DB,t ScheduledTask,actor,state string,now time.Time)error{
- return tx.Create(&AuditEvent{Actor:actor,Action:"scheduler."+state,TargetID:t.NodeID,ResourceType:"container",ResourceID:t.ContainerID,OperationID:t.ID,Outcome:state,CreatedAt:now}).Error
+ resource,id,_:=scheduledResource(t)
+ return tx.Create(&AuditEvent{Actor:actor,Action:"scheduler."+state,TargetID:t.NodeID,ResourceType:resource,ResourceID:id,OperationID:t.ID,Outcome:state,CreatedAt:now}).Error
 }
 
 // All targets and their operation/audit records commit together. Retrying the
@@ -67,9 +71,16 @@ func schedulerAudit(tx *gorm.DB,t ScheduledTask,actor,state string,now time.Time
 func(m *Management) EnqueueScheduledBatch(ctx context.Context,actor string,req ScheduledBatchRequest)([]ScheduledTask,error){
  if !validActor(actor)||!validID(req.RequestID)||len(req.Targets)==0||len(req.Targets)>MaxBatchNodes{return nil,ErrInvalidInput}
  seen:=map[string]bool{}
- for _,t:=range req.Targets{
+ native:=NativeScheduledResource(req.Action)!=""
+ if native&&!req.Confirm{return nil,ErrInvalidInput}
+ for i,t:=range req.Targets{
   key:=t.NodeID+":"+t.ContainerID
-  if !validID(t.NodeID)||seen[key]||!(fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}).Valid(){return nil,ErrInvalidInput}
+  if !validID(t.NodeID)||seen[key]{return nil,ErrInvalidInput}
+  if native{
+   if t.ContainerID!=""{return nil,ErrInvalidInput}
+   canonical,e:=CanonicalNativeTaskReference(req.Action,t.Body);if e!=nil{return nil,e}
+   req.Targets[i].Body=canonical
+  }else if len(t.Body)!=0||!(fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}).Valid(){return nil,ErrInvalidInput}
   seen[key]=true
  }
  if req.RunAt!=nil{v:=req.RunAt.UTC();req.RunAt=&v}
@@ -99,9 +110,10 @@ func(m *Management) EnqueueScheduledBatch(ctx context.Context,actor string,req S
   for _,target:=range req.Targets{
    var n Node
    if e:=tx.Where("id = ? AND state = ?",target.NodeID,Approved).Take(&n).Error;e!=nil{return ErrStateConflict}
-   t:=ScheduledTask{ID:uuid.NewString(),BatchID:batch.ID,NodeID:n.ID,ContainerID:target.ContainerID,Actor:actor,Action:req.Action,Generation:n.ProbeGeneration,State:"queued",RunAt:run,Deadline:run.Add(time.Hour),CreatedAt:now}
+   t:=ScheduledTask{ID:uuid.NewString(),BatchID:batch.ID,NodeID:n.ID,ContainerID:target.ContainerID,Body:target.Body,Actor:actor,Action:req.Action,Generation:n.ProbeGeneration,State:"queued",RunAt:run,Deadline:run.Add(time.Hour),CreatedAt:now}
    if e:=tx.Create(&t).Error;e!=nil{return e}
-   op:=Operation{ID:t.ID,NodeID:t.NodeID,ContainerID:t.ContainerID,ResourceType:"container",ResourceID:t.ContainerID,Actor:actor,Action:t.Action,State:"queued",CreatedAt:now}
+   resource,id,action:=scheduledResource(t)
+  op:=Operation{ID:t.ID,NodeID:t.NodeID,ContainerID:t.ContainerID,ResourceType:resource,ResourceID:id,Actor:actor,Action:action,State:"queued",CreatedAt:now}
    if e:=tx.Create(&op).Error;e!=nil{return e}
    if e:=schedulerAudit(tx,t,actor,"queued",now);e!=nil{return e}
    tasks=append(tasks,t)
@@ -162,7 +174,7 @@ func(m *Management) FinishScheduledTask(ctx context.Context,t ScheduledTask,stat
   if state!="queued"&&state!="rejected"{return ErrInvalidInput}
   if state=="queued"&&(t.Attempts>=taskMaxAttempts||!now.Before(t.Deadline)){state="rejected";code="PREFLIGHT_RETRIES_EXHAUSTED"}
  }else if t.State=="dispatching"{
-  if state!="confirmed"&&state!="unknown"{return ErrInvalidInput}
+  if state!="confirmed"&&state!="unknown"&&(state!="rejected"||NativeScheduledResource(t.Action)==""){return ErrInvalidInput}
  }else{return ErrInvalidInput}
  if len(code)>64{return ErrInvalidInput}
  return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{

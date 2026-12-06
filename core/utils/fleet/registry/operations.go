@@ -73,6 +73,8 @@ func(m *Management)finishOperation(ctx context.Context,id,state string,verified 
 			return err
 		}
 		if verified{
+			// Scheduled native tasks own their operation outcome transaction.
+			if op.ID==op.ResourceID{return ErrStateConflict}
 			if op.ResourceType!="compose"&&op.ResourceType!="app"&&op.ResourceType!="backup"||!validID(op.ResourceID){return ErrInvalidInput}
 		}
 		if op.State=="submitted"&&state=="submitted"{return nil}
@@ -184,7 +186,7 @@ func(m *Management) RecordFileProgress(ctx context.Context,sourceID,destinationI
 func(m *Management) PendingNativeOperations(ctx context.Context,after string,limit int)([]Operation,error){
 	if limit<1||limit>100||(after!=""&&!validID(after)){return nil,ErrInvalidInput}
 	items:=make([]Operation,0)
-	q:=m.store.db.WithContext(ctx).Where("state IN ? AND resource_type IN ? AND length(resource_id) = 36",[]string{"started","submitted","unknown"},[]string{"compose","app","backup"})
+	q:=m.store.db.WithContext(ctx).Where("state IN ? AND resource_type IN ? AND length(resource_id) = 36 AND id <> resource_id",[]string{"started","submitted","unknown"},[]string{"compose","app","backup"})
 	if after!=""{q=q.Where("id > ?",after)}
 	err:=q.Order("id ASC").Limit(limit).Find(&items).Error
 	return items,err
