@@ -27,6 +27,9 @@ type API struct {
 	FileJobsEnabled bool
 	Authorize Authorize
 	LoadCA LoadCA
+	LoadCandidateCA LoadCA
+	PrepareCandidateClient func(string,string,*fleet.CertificateAuthority)([]byte,error)
+	LoadCandidateClient func(string,string,[]byte)([]byte,[]byte,error)
 	OnHealthEvent func(string,string,time.Time)
 	PrepareClient func(string,string,*fleet.CertificateAuthority)([]byte,error)
 	LoadClient func(string,string,[]byte)([]byte,[]byte,error)
@@ -79,6 +82,12 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/inventory/resources",a.resourceInventory)
 	g.GET("/inventory/metrics",a.metricSeries)
 	g.GET("/inventory/certificates", a.certificateInventory)
+	g.GET("/ca/rollouts",a.caRollouts)
+	g.POST("/ca/rollouts",a.beginCARollout)
+	g.GET("/ca/rollouts/:id/nodes",a.caRolloutNodes)
+	g.POST("/ca/rollouts/:id/cancel",a.cancelCARollout)
+	g.POST("/ca/rollouts/:id/nodes/:node/stage",a.stageCARollout)
+	g.POST("/ca/rollouts/:id/nodes/:node/probe",a.probeCARollout)
 	g.POST("/batch/docker/action",a.batchDockerAction)
 	g.POST("/batch/docker/platform",a.imagePlatformCheck)
 	g.POST("/batch/native",a.batchNative)

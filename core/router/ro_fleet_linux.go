@@ -26,6 +26,18 @@ func (FleetRouter) InitRouter(group *gin.RouterGroup){
 	r:=group.Group("fleet")
 	r.Use(middleware.SessionAuth(),middleware.PasswordExpired())
 	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,OnHealthEvent:helper.ReportFleetHealth,FileJobsEnabled:fleet.Env("MONITOR")=="true",
+		LoadCandidateCA:func()(string,*fleet.CertificateAuthority,error){
+			cp,dir:=fleet.Env("CONTROL_PLANE_ID"),fleet.Env("CA_NEXT_DIR")
+			if dir==""||dir==fleet.Env("CA_DIR"){return cp,nil,fleet.ErrInvalidCA}
+			ca,err:=fleet.LoadStoredCA(dir,cp,time.Now())
+			return cp,ca,err
+		},
+		PrepareCandidateClient:func(cp,node string,ca *fleet.CertificateAuthority)([]byte,error){
+			return fleet.PrepareCoreClient(fleet.Env("CA_NEXT_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second))
+		},
+		LoadCandidateClient:func(cp,node string,roots []byte)([]byte,[]byte,error){
+			return fleet.LoadCoreClient(fleet.Env("CA_NEXT_DIR"),cp,node,roots,time.Now())
+		},
 		PrepareClient:func(cp,node string,ca *fleet.CertificateAuthority)([]byte,error){
 			return fleet.PrepareCoreClient(fleet.Env("CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second))
 		},

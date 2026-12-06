@@ -30,6 +30,7 @@ func TestCARolloutJournal(t *testing.T){
  if _,e=m.StageCARolloutNode(ctx,"admin",p.ID,n.ID,old);!errors.Is(e,ErrStateConflict){t.Fatal("wrong root accepted",e)}
  candidate,e:=m.StageCARolloutNode(ctx,"admin",p.ID,n.ID,next);if e!=nil{t.Fatal(e)}
  m=NewManagement(db)
+ m.store.now=s.now
  again,e:=m.StageCARolloutNode(ctx,"admin",p.ID,n.ID,next);if e!=nil||again.CandidateFingerprint!=candidate.CandidateFingerprint{t.Fatal("lost staged certificate",e)}
  if e=m.AuthorizeAgentPeer(ctx,n.ID,candidate.CandidateFingerprint);e==nil{t.Fatal("candidate accepted by management")}
  if e=m.AuthorizeAgentPeer(ctx,n.ID,prior.Fingerprint);e!=nil{t.Fatal("old active pin lost",e)}

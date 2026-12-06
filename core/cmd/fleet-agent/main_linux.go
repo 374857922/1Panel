@@ -34,6 +34,14 @@ func run()error{
 	flag.Parse()
 	if flag.NArg()!=1{return errors.New("usage: fleet-agent -dir PATH [-ca-fingerprint HASH] [-docker] [-panel-proxy] init|csr|install|rotate|serve|platform|environment|check-pairing")}
 	switch flag.Arg(0){
+	case "probe-transition":
+		data,err:=io.ReadAll(io.LimitReader(os.Stdin,96<<10+1))
+		if err!=nil||len(data)>96<<10{return errors.New("invalid transition bundle")}
+		var b fleet.CARolloutBundle
+		if err=json.Unmarshal(data,&b);err!=nil{return errors.New("invalid transition bundle")}
+		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
+		defer stop()
+		return fleet.ServeCARolloutProbe(ctx,*dir,*renewalDir,*caFP,b)
 	case "platform":
 		return json.NewEncoder(os.Stdout).Encode(fleet.CurrentPlatform())
 	case "environment":
