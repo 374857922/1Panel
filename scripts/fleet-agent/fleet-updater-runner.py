@@ -100,7 +100,11 @@ def systemctl(*args):
     return subprocess.run(["/usr/bin/systemctl", *args], check=True, capture_output=True, text=True, timeout=90).stdout
 
 def service_state(unit):
-    return dict(line.split("=",1) for line in systemctl("show",unit,"--property=LoadState,ActiveState,MainPID","--no-pager").splitlines() if "=" in line)
+    result=subprocess.run(["/usr/bin/systemctl","show",unit,"--property=LoadState,ActiveState,MainPID","--no-pager"],capture_output=True,text=True,timeout=15)
+    fields=dict(line.split("=",1) for line in result.stdout.splitlines() if "=" in line)
+    if result.returncode and fields.get("LoadState")!="not-found":
+        raise ValueError("service status unavailable")
+    return fields
 
 def components(role):
     services = ["1panel-agent.service","fleet-agent.service"]
@@ -192,12 +196,20 @@ def run_one(cfg,path,job,snap,tx):
     stopped = False
     snapshot_ready = False
     touched = False
+    committed = False
     try:
+        if type(job.get("createdAt")) is not int or not 0 <= time.time()-job["createdAt"] <= 120:
+            raise ValueError("maintenance request expired")
+        if cfg["role"]=="agent" and os.path.lexists("/etc/1panel/fleet-agent/core-revoked"):
+            raise ValueError("locally revoked pairing")
         record(path,job,"preparing")
         if cfg["role"]=="agent":
             core = service_state("1panel-core.service")
             if core.get("LoadState")!="not-found":
                 raise ValueError("agent role refuses a machine with a Core service")
+        elif service_state("fleet-agent.service").get("LoadState")=="not-found":
+            services.remove("fleet-agent.service")
+            bins.remove(Path("/usr/local/sbin/fleet-agent"))
         for unit in services:
             state=service_state(unit)
             if state.get("LoadState")!="loaded" or state.get("ActiveState")!="active":
@@ -233,11 +245,14 @@ def run_one(cfg,path,job,snap,tx):
         record(path,job,"verifying")
         health(cfg,services,bins,{name:item["sha256"] for name,item in staged.items()})
         durable_json(ledger,{"version":target["version"],"revision":target["revision"],"digest":job["digest"]})
+        committed=True
         record(path,job,"confirmed","LOCAL_READINESS_VERIFIED")
     except Exception:
         # No raw exception paths/credentials in API-facing status. If the
         # snapshot cannot be restored safely, leave an explicit unknown job.
-        if touched and snapshot_ready:
+        if committed:
+            record(path,job,"unknown","RESULT_PUBLICATION_FAILED")
+        elif touched and snapshot_ready:
             try:
                 record(path,job,"rolling_back")
                 stop_services(services)
@@ -263,6 +278,7 @@ def valid_job(job, path):
 def main():
     if os.geteuid()!=0:
         raise ValueError("root runner required")
+    secure(HERE)
     cfg=settings()
     secure(Path(UPDATER),file=True)
     snap=load_helper("native-upgrade-snapshot")

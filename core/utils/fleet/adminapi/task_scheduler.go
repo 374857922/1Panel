@@ -52,6 +52,7 @@ func(a API) RunTaskScheduler(ctx context.Context,report func(error)){
  }
 }
 func(a API) executeScheduledTask(parent context.Context,t registry.ScheduledTask)(err error){
+ if t.Action=="release.install"{return a.executeReleaseInstall(parent,t)}
  if t.Action=="release.distribute"{return a.executeReleaseDistribution(parent,t)}
  if registry.NativeScheduledResource(t.Action)!=""{return a.executeNativeScheduledTask(parent,t)}
  state,code:="queued","PREFLIGHT_UNAVAILABLE"

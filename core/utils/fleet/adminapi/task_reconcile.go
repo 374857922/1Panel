@@ -26,6 +26,7 @@ func(a API) RunScheduledReconciler(ctx context.Context,report func(error)){
  }
 }
 func(a API) reconcileScheduledProof(parent context.Context,t registry.ScheduledTask)error{
+ if t.Action=="release.install"{return a.reconcileReleaseInstall(parent,t)}
  if t.Action=="release.distribute"{return a.reconcileReleaseDistribution(parent,t)}
  if registry.NativeScheduledResource(t.Action)!=""{return a.reconcileNativeScheduledProof(parent,t)}
  ctx,cancel:=context.WithTimeout(parent,8*time.Second);defer cancel()

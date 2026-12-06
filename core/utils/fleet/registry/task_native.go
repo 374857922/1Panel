@@ -47,7 +47,7 @@ func NativeScheduledResource(action string)string{
  case "compose.create","compose.deploy","compose.operate":return "compose"
  case "app.install","app.operate":return "app"
  case "backup.create","backup.restore":return "backup"
- case "release.distribute":return "release"
+ case "release.distribute","release.install":return "release"
  default:return ""
  }
 }
@@ -64,7 +64,7 @@ func CanonicalNativeTaskReference(action string,raw json.RawMessage)(json.RawMes
  if json.Unmarshal(raw,&keys)!=nil||keys==nil{return nil,ErrInvalidInput}
  var allowed string
  switch action{
- case "release.distribute":
+ case "release.distribute","release.install":
   allowed="digest"
   if !releaseTaskDigest.MatchString(p.Digest){return nil,ErrInvalidInput}
  case "compose.create","compose.deploy":
