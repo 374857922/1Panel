@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"encoding/json"
 	"flag"
 	"io"
 	"fmt"
@@ -21,8 +22,11 @@ func main(){
 	id:=flag.String("control-plane-id","","stable control plane UUID")
 	backup:=flag.String("backup-file","","absolute backup path in a protected 0700 directory")
 	fingerprint:=flag.String("expected-fingerprint","","independently recorded CA SHA-256 fingerprint")
+	stage:=flag.String("next-dir","","separate existing protected candidate CA directory")
+	nextFP:=flag.String("next-fingerprint","","independently recorded candidate CA fingerprint")
+	overlap:=flag.Duration("overlap",7*24*time.Hour,"bounded CA overlap (1h to 30d)")
 	flag.Parse()
-	if flag.NArg()!=1{fmt.Fprintln(os.Stderr,"usage: fleet-ca -dir PATH -control-plane-id UUID init|check|backup|verify-backup|restore");os.Exit(2)}
+	if flag.NArg()!=1{fmt.Fprintln(os.Stderr,"usage: fleet-ca -dir PATH -control-plane-id UUID init|check|backup|verify-backup|restore|prepare-transition|verify-transition");os.Exit(2)}
 	now:=time.Now().UTC().Truncate(time.Second)
 	var err error
 	switch flag.Arg(0){
@@ -32,6 +36,11 @@ func main(){
 		if err==nil{err=fleet.SaveNewCA(*dir,ca)}
 	case "check":
 		_,err=fleet.LoadStoredCA(*dir,*id,now)
+	case "prepare-transition":
+		err=prepareTransition(*dir,*stage,*id,*fingerprint,*nextFP,*overlap,now)
+		if err==nil{return} // stdout contains only the signed public JSON
+	case "verify-transition":
+		err=verifyTransition(*id,*fingerprint,*nextFP,now)
 	case "backup","verify-backup","restore":
 		err=runBackup(flag.Arg(0),*dir,*id,*backup,*fingerprint,now)
 	default:fmt.Fprintln(os.Stderr,"unknown operation");os.Exit(2)
@@ -72,4 +81,23 @@ func runBackup(action,dir,id,path,fingerprint string,now time.Time)error{
 		return fleet.RestoreCABackup(dir,data,id,fingerprint,pass,now)
 	default:return errors.New("unsupported backup action")
 	}
+}
+
+func prepareTransition(dir,nextDir,id,oldFP,newFP string,overlap time.Duration,now time.Time)error{
+	if dir==nextDir||oldFP==""||newFP==""{return errors.New("separate CA directories and both confirmed fingerprints required")}
+	old,err:=fleet.LoadStoredCA(dir,id,now);if err!=nil{return err}
+	next,err:=fleet.LoadStoredCA(nextDir,id,now);if err!=nil{return err}
+	v,err:=fleet.PrepareCATransition(old,next,id,now,overlap);if err!=nil{return err}
+	if _,err=fleet.VerifyCATransition(v,id,oldFP,newFP,now);err!=nil{return err}
+	return json.NewEncoder(os.Stdout).Encode(v)
+}
+func verifyTransition(id,oldFP,newFP string,now time.Time)error{
+	var v fleet.CATransition
+	dec:=json.NewDecoder(io.LimitReader(os.Stdin,65537))
+	dec.DisallowUnknownFields()
+	if err:=dec.Decode(&v);err!=nil{return err}
+	var extra any
+	if err:=dec.Decode(&extra);!errors.Is(err,io.EOF){return errors.New("invalid transition input")}
+	_,err:=fleet.VerifyCATransition(v,id,oldFP,newFP,now)
+	return err
 }
