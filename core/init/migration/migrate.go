@@ -97,5 +97,6 @@ func coreMigrations() []*gormigrate.Migration {
 		migrations.AddFleetSSHBinaryReceipts,
 		migrations.AddFleetCARollouts,
 		migrations.AddFleetTaskScheduler,
+		migrations.AddFleetTaskPolicies,
 	}
 }

@@ -42,6 +42,7 @@ func(a API) RunTaskScheduler(ctx context.Context,report func(error)){
   go func(){defer wg.Done()
    for ctx.Err()==nil{
     err:=a.Store.ExpireScheduledTasks(ctx)
+    if err==nil{e:=a.Store.MaterializeTaskPolicy(ctx);if e!=nil&&!errors.Is(e,registry.ErrNotFound)&&!errors.Is(e,registry.ErrStateConflict){err=e}}
     if err==nil{var t registry.ScheduledTask;t,err=a.Store.ClaimScheduledTask(ctx);if err==nil{err=a.executeScheduledTask(ctx,t)}}
     if err!=nil&&!errors.Is(err,registry.ErrNotFound)&&!errors.Is(err,registry.ErrStateConflict)&&ctx.Err()==nil&&report!=nil{report(err)}
     timer:=time.NewTimer(2*time.Second);select{case <-ctx.Done():timer.Stop();return;case <-timer.C:}
@@ -75,4 +76,21 @@ func(a API) executeScheduledTask(parent context.Context,t registry.ScheduledTask
  if e=fleet.RemoteDockerAction(call,client.Client,ep,fleet.ContainerAction{ID:t.ContainerID,Action:t.Action});e!=nil{return nil}
  state,code="confirmed",""
  return nil
+}
+
+func(a API) createTaskPolicy(c *gin.Context){
+ if !a.TaskSchedulerEnabled{fail(c,503,"FLEET_SCHEDULER_DISABLED");return}
+ var req registry.ScheduledPolicyRequest
+ if !read(c,&req){return}
+ v,e:=a.Store.CreateTaskPolicy(c.Request.Context(),actor(c),req);result(c,v,e)
+}
+func(a API) taskPolicies(c *gin.Context){
+ n,yes:=limit(c);if !yes{return}
+ v,e:=a.Store.TaskPolicies(c.Request.Context(),c.Query("before"),n);result(c,v,e)
+}
+func(a API) stopTaskPolicy(c *gin.Context){
+ var req struct{Confirm bool `json:"confirm"`}
+ if !read(c,&req){return}
+ if !req.Confirm{fail(c,400,"FLEET_INVALID_INPUT");return}
+ result(c,nil,a.Store.StopTaskPolicy(c.Request.Context(),actor(c),c.Param("id")))
 }

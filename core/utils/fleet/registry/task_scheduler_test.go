@@ -16,7 +16,7 @@ import (
 func schedulerFixture(t *testing.T)(*Management,[]Node,*time.Time){
  t.Helper()
  s,db,csr:=setup(t)
- for _,migrate:=range []func(*gorm.DB)error{MigrateManagement,MigrateOperations,MigrateTaskScheduler}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
+ for _,migrate:=range []func(*gorm.DB)error{MigrateManagement,MigrateOperations,MigrateTaskScheduler,MigrateTaskPolicies}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
  now:=s.now()
  s.now=func()time.Time{return now}
  m:=&Management{store:s}
