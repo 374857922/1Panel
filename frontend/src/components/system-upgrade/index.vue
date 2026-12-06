@@ -7,10 +7,15 @@
     </div>
 </template>
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
+import { fleetReleaseStatus } from '@/api/modules/fleet';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 import FleetReleaseCenter from './FleetReleaseCenter.vue';
 const { isAdmin } = useGlobalStore();
 const visible = ref(false);
 const version = ref('');
+onMounted(async () => {
+    if (!isAdmin.value) return;
+    try { const { data } = await fleetReleaseStatus(); version.value = data.currentVersion || data.revision; } catch { /* local release center can be reopened */ }
+});
 </script>

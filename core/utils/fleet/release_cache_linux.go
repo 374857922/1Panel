@@ -55,6 +55,10 @@ func(c ReleaseCache) Import(ctx context.Context,raw []byte,input io.Reader)(Rele
  m,e:=VerifyReleaseManifest(raw,c.PublicKey);if e!=nil{return m,e}
  if e=c.check();e!=nil{return m,e}
  releaseCacheMu.Lock();defer releaseCacheMu.Unlock()
+ // Core, Fleet Agent and the independent Updater can be separate processes.
+ // Keep cache admission atomic across all of them; fail promptly if busy.
+ lock,e:=os.Open(c.Dir);if e!=nil{return m,e};defer lock.Close()
+ if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{return m,e}
  if ctx.Err()!=nil{return m,ctx.Err()}
  list,e:=c.List();if e!=nil{return m,e}
  for _,old:=range list{

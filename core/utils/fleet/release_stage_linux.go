@@ -10,6 +10,7 @@ import(
  "os"
  "path/filepath"
  "strings"
+ "golang.org/x/sys/unix"
 )
 
 // StageNativeRelease creates a fresh private stage for the preinstalled,
@@ -56,6 +57,6 @@ func(c ReleaseCache) StageNativeRelease(ctx context.Context,id,arch,dest string)
  if ctx.Err()!=nil{return m,ctx.Err()}
  // A trusted 0700 parent is required; refuse a pre-existing destination.
  if _,e=os.Lstat(dest);!os.IsNotExist(e){return m,ErrReleaseInvalid}
- if e=os.Rename(stage,dest);e!=nil{return m,e}
+ if e=unix.Renameat2(unix.AT_FDCWD,stage,unix.AT_FDCWD,dest,unix.RENAME_NOREPLACE);e!=nil{return m,e}
  return m,syncReleaseDir(filepath.Dir(dest))
 }

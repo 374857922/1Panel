@@ -6,10 +6,12 @@
         <div class="toolbar">
             <el-button :disabled="busy" @click="refresh">刷新本地缓存</el-button>
             <el-button v-if="status && !status.offline" :disabled="busy" @click="online">检测 GitHub 版本</el-button>
+            <el-select v-if="status && !status.offline" v-model="channel" style="width:135px"><el-option label="全部通道" value="" /><el-option label="稳定版" value="stable" /><el-option label="Beta" value="beta" /><el-option label="开发版" value="dev" /></el-select>
         </div>
-        <el-table v-if="remote.length && !status?.offline" :data="remote" max-height="180">
+        <el-table v-if="remote.length && !status?.offline" :data="filteredRemote" max-height="180">
             <el-table-column prop="version" label="发行版本" min-width="180" />
             <el-table-column prop="channel" label="通道" width="95" />
+            <el-table-column label="版本比较" width="105"><template #default="{ row }">{{ row.newer === undefined ? '未知' : row.newer ? '有新版本' : '非更新' }}</template></el-table-column>
             <el-table-column label="签名清单" width="110"><template #default="{ row }">{{ row.signedManifestAvailable ? '待验证' : '无' }}</template></el-table-column>
             <el-table-column prop="notes" label="更新说明" show-overflow-tooltip />
             <el-table-column label="下载" width="130"><template #default="{ row }"><el-button link type="primary" :disabled="busy || !row.signedManifestAvailable || !status?.cacheReady" @click="download(row.version)">下载并验证</el-button></template></el-table-column>
@@ -51,7 +53,7 @@
     </el-dialog>
 </template>
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { fleetReleaseStatus, fleetOnlineReleases, fleetUploadRelease, fleetDownloadRelease, fleetCachedAgentUpgrade, fleetDistributeRelease, fleetResourceInventory, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
@@ -60,6 +62,8 @@ const busy = ref(false);
 const error = ref('');
 const status = ref<FleetReleaseStatus>();
 const remote = ref<FleetOnlineRelease[]>([]);
+const channel = ref('');
+const filteredRemote = computed(() => remote.value.filter(r => !channel.value || r.channel === channel.value));
 const selected = ref<FleetReleaseManifest>();
 const manifest = ref<File>();
 const archive = ref<File>();

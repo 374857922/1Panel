@@ -496,7 +496,7 @@ export interface FleetReleaseStatus {
     offline: boolean; configured: boolean; cacheReady: boolean; currentVersion: string; revision: string;
     arch: string; releases: FleetReleaseManifest[];
 }
-export interface FleetOnlineRelease { version: string; channel: string; publishedAt: string; notes: string; signedManifestAvailable: boolean }
+export interface FleetOnlineRelease { version: string; channel: string; publishedAt: string; notes: string; signedManifestAvailable: boolean; newer?: boolean }
 export const fleetReleaseStatus = () => http.get<FleetReleaseStatus>(prefix + '/releases', {}, cfg);
 export const fleetOnlineReleases = () => http.get<FleetOnlineRelease[]>(prefix + '/releases/online', {}, { ...cfg, timeout: 15000 });
 export const fleetUploadRelease = (manifest: File, archive: File) => {

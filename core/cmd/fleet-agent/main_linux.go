@@ -140,7 +140,7 @@ func run()error{
 			if *releaseDir==*dir||*releaseDir==*taskDir||*releaseDir==*renewalDir{return errors.New("release directory must be separate")}
 			pub,e:=fleet.LoadUpdatePublicKey(*updateKeyFile);if e!=nil{return e}
 			cache:=fleet.ReleaseCache{Dir:*releaseDir,PublicKey:pub}
-			if _,e=cache.List();e!=nil{return e}
+			if _,e=cache.List();e!=nil{fmt.Fprintln(os.Stderr,"Fleet release cache unavailable; package import will fail closed:",e)}
 			handler=fleet.WrapReleaseImport(p,check,handler,cache)
 		}
 		if *requireLease{

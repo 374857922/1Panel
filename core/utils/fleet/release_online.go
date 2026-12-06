@@ -16,6 +16,7 @@ type OnlineRelease struct{
  PublishedAt time.Time `json:"publishedAt"`
  Notes string `json:"notes"`
  SignedManifestAvailable bool `json:"signedManifestAvailable"`
+ Newer *bool `json:"newer,omitempty"`
 }
 func releaseHTTPClient()*http.Client{
  return &http.Client{Timeout:15*time.Minute,CheckRedirect:func(req *http.Request,via []*http.Request)error{
@@ -51,6 +52,7 @@ func ListOnlineReleases(ctx context.Context)([]OnlineRelease,error){
   item:=OnlineRelease{Version:entry.Tag,Channel:ReleaseChannel(entry.Tag),PublishedAt:entry.PublishedAt,Notes:entry.Body}
   if len(item.Notes)>16000{item.Notes=item.Notes[:16000]}
   for _,a:=range entry.Assets{if a.Name==ReleaseManifestName{item.SignedManifestAvailable=true}}
+  if n,e:=CompareReleaseTags(item.Version,FleetReleaseVersion);e==nil{newer:=n>0;item.Newer=&newer}
   out=append(out,item)
  }
  sort.Slice(out,func(i,j int)bool{n,_:=CompareReleaseTags(out[i].Version,out[j].Version);return n>0})
