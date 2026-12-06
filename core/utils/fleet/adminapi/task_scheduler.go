@@ -70,11 +70,15 @@ func(a API) executeScheduledTask(parent context.Context,t registry.ScheduledTask
  if e!=nil{return nil}
  found:=false;for _,item:=range items{if item.ID==t.ContainerID{found=true;break}}
  if !found{state,code="rejected","CONTAINER_NOT_FOUND";return nil}
+ // Require durable Agent support before dispatch. No silent fallback to the
+ // legacy non-idempotent endpoint for newly scheduled jobs.
+ if e=fleet.CheckDockerTaskReceipts(preflight,client.Client,ep);e!=nil{code="AGENT_TASK_RECEIPTS_REQUIRED";return nil}
+ cp,_,e:=a.LoadCA();if e!=nil{return e}
  if e=a.Store.DispatchScheduledTask(watch,t);e!=nil{return e}
  t.State="dispatching";state,code="unknown","DISPATCH_UNCONFIRMED"
  call,end:=context.WithTimeout(watch,35*time.Second);defer end()
- if e=fleet.RemoteDockerAction(call,client.Client,ep,fleet.ContainerAction{ID:t.ContainerID,Action:t.Action});e!=nil{return nil}
- state,code="confirmed",""
+ receipt,e:=fleet.SubmitDockerTask(call,client.Client,ep,cp,t.NodeID,fleet.DockerTaskIntent{ID:t.ID,Action:fleet.ContainerAction{ID:t.ContainerID,Action:t.Action}})
+ if e==nil&&receipt.State=="confirmed"{state,code="confirmed",""}else if e==nil{code="AGENT_RECEIPT_UNCONFIRMED"}
  return nil
 }
 

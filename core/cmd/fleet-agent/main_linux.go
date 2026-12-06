@@ -25,6 +25,7 @@ import (
 func run()error{
 	dir:=flag.String("dir","","existing absolute 0700 directory")
 	requireLease:=flag.Bool("require-lease",fleet.Env("REQUIRE_LEASE")=="true","require fresh CA-signed authorization for management requests")
+	taskDir:=flag.String("task-dir",fleet.Env("AGENT_TASK_DIR"),"optional protected durable Docker task receipt directory")
 	renewalDir:=flag.String("renewal-dir",fleet.Env("AGENT_RENEWAL_DIR"),"optional protected writable directory for same-CA leaf renewal")
 	caFP:=flag.String("ca-fingerprint","","independently verified SHA-256 root certificate fingerprint")
 	dockerEnabled:=flag.Bool("docker",false,"enable typed local Docker management (root-equivalent socket access)")
@@ -110,6 +111,14 @@ func run()error{
 			docker,err=fleet.NewLocalDockerBackend()
 			if err!=nil{return err}
 		}
+		var journal *fleet.DockerTaskJournal
+		if *taskDir!=""{
+			if *taskDir==*dir||*taskDir==*renewalDir{return errors.New("task directory must be separate")}
+			journal,err=fleet.OpenDockerTaskJournal(*taskDir,p,docker)
+			if err!=nil{return err}
+			defer journal.Close()
+			docker=journal
+		}
 		var panel http.Handler
 		if *panelEnabled{
 			st,e:=os.Lstat(fleet.DefaultPanelAgentSocket)
@@ -124,6 +133,7 @@ func run()error{
 			}else if !os.IsNotExist(e){return e}
 		}
 		handler:=fleet.WrapAgentLeafRenewal(p,check,fleet.AgentHandlerWithPanelProxy(p,check,docker,panel,upgrade),reloader)
+		handler=fleet.WrapDockerTaskJournal(p,check,handler,journal)
 		if *requireLease{
 			gate,e:=fleet.NewAuthorizationLeaseGate(p)
 			if e!=nil{return e}
