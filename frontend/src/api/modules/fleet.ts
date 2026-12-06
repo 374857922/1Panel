@@ -78,6 +78,7 @@ export interface FleetCertificateInventoryItem {
 }
 
 export interface FleetCertificateInventoryPage {
+    ca?: { status: string; notAfter?: string; fingerprint?: string };
     items: FleetCertificateInventoryItem[];
     nextAfter?: string;
 }

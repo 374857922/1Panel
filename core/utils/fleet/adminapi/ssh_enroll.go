@@ -248,6 +248,7 @@ func dialTargetSSH(ctx context.Context, req sshEnrollRequest, persist func(strin
 		User: req.SSHUser,
 		Auth: auth,
 		HostKeyCallback: pinnedSSHHostKey(req.SSHHostFingerprint, persist),
+		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519,ssh.KeyAlgoECDSA256,ssh.KeyAlgoECDSA384,ssh.KeyAlgoECDSA521,ssh.KeyAlgoRSASHA512,ssh.KeyAlgoRSASHA256},
 		Timeout: 15*time.Second,
 	}
 	addr := net.JoinHostPort(req.SSHHost, strconv.Itoa(req.SSHPort))
@@ -480,12 +481,11 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		result(c, nil, err)
 		return
 	}
-	if csrResp.Fingerprint != "" && node.CSRFingerprint != csrResp.Fingerprint {
-		fail(c, 409, "FLEET_CSR_FINGERPRINT_MISMATCH")
-		return
-	}
 	committed := false
 	defer func(){ if !committed { cleanup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),5*time.Second); defer cancel(); _ = a.Store.Revoke(cleanup,who,node.ID) } }()
+	if csrResp.Fingerprint == "" || node.CSRFingerprint != csrResp.Fingerprint {
+		fail(c,409,"FLEET_CSR_FINGERPRINT_MISMATCH");return
+	}
 	if err := a.Store.Approve(ctx, who, node.ID, node.CSRFingerprint); err != nil {
 		result(c, nil, err)
 		return

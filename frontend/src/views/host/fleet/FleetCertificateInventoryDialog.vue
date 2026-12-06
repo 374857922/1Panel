@@ -17,6 +17,14 @@
             </el-select>
             <el-button :disabled="busy" @click="load(true)">{{ t('fleetDialogs.auditRefresh') }}</el-button>
         </div>
+        <el-alert
+            v-if="ca"
+            :type="ca.status === 'valid' ? 'success' : ca.status === 'expiring' ? 'warning' : 'error'"
+            :title="'Fleet 根 CA：' + (ca.status === 'valid' ? '有效' : ca.status === 'expiring' ? '即将到期（180 天内）' : '不可用或失效')"
+            :description="ca.notAfter ? '有效期至 ' + new Date(ca.notAfter).toLocaleString() + ' · SHA256 ' + ca.fingerprint : '请检查主控 CA 文件和有效期，不要直接重新初始化。'"
+            :closable="false"
+            show-icon
+        />
         <p class="inventory-help">{{ t('fleetDialogs.certificateInventoryHelp') }}</p>
         <el-alert v-if="failed" :title="t('fleetDialogs.certificateInventoryFailed')" type="error" :closable="false" />
         <el-table
@@ -86,11 +94,13 @@ const items = ref<FleetCertificateInventoryItem[]>([]);
 const nextAfter = ref<string>();
 const busy = ref(false);
 const failed = ref(false);
+const ca = ref<{ status: string; notAfter?: string; fingerprint?: string }>();
 
 async function load(reset: boolean) {
     if (busy.value || (!reset && !nextAfter.value)) return;
     if (reset) {
         items.value = [];
+        ca.value = undefined;
         nextAfter.value = undefined;
     }
     busy.value = true;
@@ -98,7 +108,8 @@ async function load(reset: boolean) {
     try {
         const { data } = await fleetCertificateInventory(filter.value, nextAfter.value);
         items.value = reset ? data.items : [...items.value, ...data.items];
-        nextAfter.value = data.nextAfter;
+        nextAfter.value = data.nextAfter || undefined;
+        ca.value = data.ca;
     } catch {
         failed.value = true;
     } finally {
