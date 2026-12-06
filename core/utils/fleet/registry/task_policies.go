@@ -81,7 +81,7 @@ func(m *Management) CreateTaskPolicy(ctx context.Context,actor string,req Schedu
  if native&&!req.Confirm{return out,ErrInvalidInput}
  for i,t:=range req.Targets{
   k:=t.NodeID+":"+t.ContainerID
-  if !validID(t.NodeID)||seen[k]{return out,ErrInvalidInput}
+  if len(t.After)!=0||!validID(t.NodeID)||seen[k]{return out,ErrInvalidInput}
   if native{
    if t.ContainerID!=""{return out,ErrInvalidInput}
    b,e:=CanonicalNativeTaskReference(req.Action,t.Body);if e!=nil{return out,e};req.Targets[i].Body=b

@@ -172,3 +172,21 @@ func TestScheduledGraphAndPriority(t *testing.T){
  rows,e:=m.ScheduledTasks(ctx,req.RequestID,"","",100);if e!=nil||len(rows)!=3{t.Fatal(e)}
  for _,row:=range rows{if row.ID!=root.ID&&(row.State!="rejected"||row.Code!="DEPENDENCY_FAILED"){t.Fatal("dependency failure not propagated",row)}}
 }
+
+func TestFileSchedulerSharedNodeLanes(t *testing.T){
+ m,nodes,_:=schedulerFixture(t);ctx:=context.Background()
+ if e:=MigrateFileJobs(m.store.db);e!=nil{t.Fatal(e)}
+ a,e:=m.Get(ctx,nodes[0].ID);if e!=nil{t.Fatal(e)}
+ b,e:=m.Get(ctx,nodes[1].ID);if e!=nil{t.Fatal(e)}
+ req:=ScheduledBatchRequest{RequestID:uuid.NewString(),Action:"restart",Targets:[]ScheduledTarget{{NodeID:a.ID,ContainerID:strings.Repeat("e",64)},{NodeID:b.ID,ContainerID:strings.Repeat("f",64)}}}
+ if _,e=m.EnqueueScheduledBatch(ctx,"admin",req);e!=nil{t.Fatal(e)}
+ job,e:=m.EnqueueFileJob(ctx,"admin",a,b,"/tmp/data","/tmp/dst",false,1);if e!=nil{t.Fatal(e)}
+ running,e:=m.ClaimFileJob(ctx);if e!=nil||running.ID!=job.ID{t.Fatal("file claim",e)}
+ if _,e=m.ClaimScheduledTask(ctx);!errors.Is(e,ErrNotFound){t.Fatal("file endpoints not reserved",e)}
+ if e=m.FinishFileJob(ctx,job.ID,"rejected","");e!=nil{t.Fatal(e)}
+ task,e:=m.ClaimScheduledTask(ctx);if e!=nil{t.Fatal(e)}
+ job,e=m.EnqueueFileJob(ctx,"admin",a,b,"/tmp/other","/tmp/dst",false,1);if e!=nil{t.Fatal(e)}
+ if _,e=m.ClaimFileJob(ctx);!errors.Is(e,ErrNotFound){t.Fatal("file claim bypassed scheduler lane",e)}
+ if e=m.CancelScheduledTask(ctx,"admin",task.ID);e!=nil{t.Fatal(e)}
+ if running,e=m.ClaimFileJob(ctx);e!=nil||running.ID!=job.ID{t.Fatal("file lane not released",e)}
+}

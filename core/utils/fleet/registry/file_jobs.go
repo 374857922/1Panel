@@ -91,7 +91,11 @@ func(m *Management) ClaimFileJob(ctx context.Context)(FileJob,error){
 		var active int64
 		if err:=tx.Model(&FileJob{}).Where("state = ?","running").Count(&active).Error;err!=nil{return err}
 		if active>0{return ErrNotFound}
-		if err:=tx.Where("state = ? AND deadline > ?","queued",now).Order("created_at ASC,id ASC").Take(&job).Error;err!=nil{return err}
+		q:=tx.Where("state = ? AND deadline > ?","queued",now)
+		if tx.Migrator().HasTable(&ScheduledTask{}){
+			q=q.Where("NOT EXISTS (SELECT 1 FROM fleet_scheduled_tasks t WHERE (t.node_id = fleet_file_jobs.source_node_id OR t.node_id = fleet_file_jobs.destination_node_id) AND (t.state IN ('claimed','dispatching') OR (t.state = 'unknown' AND t.acknowledged = ?)))",false)
+		}
+		if err:=q.Order("created_at ASC,id ASC").Take(&job).Error;err!=nil{return err}
 		if err:=transition(tx.Model(&FileJob{}).Where("id = ? AND state = ?",job.ID,"queued").Updates(map[string]any{"state":"running","deadline":now.Add(FileJobRunLimit+5*time.Minute)}));err!=nil{return err}
 		for _,id:=range []string{job.SourceOperationID,job.DestinationOperationID}{
 			if err:=transition(tx.Model(&Operation{}).Where("id = ? AND state = ?",id,"queued").Update("state","started"));err!=nil{return err}
