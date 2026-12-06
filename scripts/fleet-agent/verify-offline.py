@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 LIMIT = 1024 * 1024 * 1024
-MAX_FILES = 64
+MAX_FILES = 128
 BINARIES = {"1panel-core", "1panel-agent", "fleet-agent", "fleet-ca"}
 CROSS_AGENT_BINARIES = {
     "fleet-agent-linux-amd64": "amd64",

@@ -107,6 +107,7 @@ def main():
     arch={"x86_64":"amd64","aarch64":"arm64"}.get(platform.machine())
     if not arch: p.error("unsupported machine")
     checked(a.stage,True)
+    checked(a.stage/"SHA256SUMS")
     checked(a.base_dir,True)
     db=a.base_dir/"1panel"/"db"
     checked(db,True)
