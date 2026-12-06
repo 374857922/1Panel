@@ -65,7 +65,7 @@ jobs:
             printf '%s  %s\n' "$hash" "$target" | sha256sum -c -
             chmod 755 "$target"
           done
-          (cd core && go test -race -count=1 ./utils/fleet/... ./cmd/fleet-ca ./cmd/fleet-agent ./cmd/fleet-release)
+          (cd core && go test -race -count=1 ./utils/fleet/... ./cmd/fleet-ca ./cmd/fleet-agent ./cmd/fleet-release ./cmd/fleet-updater)
           sh scripts/fleet-agent/package-offline-all.sh "$AMD_HASH" "$ARM_HASH"
           archive="dist/1panel-fleet-linux-all-$(git rev-parse HEAD).tar.gz"
           mkdir -p "$RUNNER_TEMP/verify-all"
@@ -78,6 +78,8 @@ jobs:
           SIGNING_KEY: ${{ secrets.FLEET_RELEASE_SIGNING_KEY }}
         run: |
           set -eu
+          git fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
           test -n "$SIGNING_KEY" || { echo "Missing FLEET_RELEASE_SIGNING_KEY; refusing unsigned release"; exit 1; }
           umask 077
           key=$(mktemp)

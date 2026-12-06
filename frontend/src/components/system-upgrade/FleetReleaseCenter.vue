@@ -27,6 +27,13 @@
             <el-table-column prop="revision" label="构建提交" show-overflow-tooltip />
             <el-table-column label="大小" width="115"><template #default="{ row }">{{ (row.size / 1048576).toFixed(1) }} MiB</template></el-table-column>
         </el-table>
+        <h4>完整升级包分发（不安装）</h4>
+        <p>可混合选择 AMD64 和 ARM64 节点；节点自行再次验签，缓存完整升级包供独立 Updater 使用。</p>
+        <div class="toolbar">
+            <el-select v-model="distributionTargets" multiple filterable collapse-tags placeholder="选择分发节点" style="min-width:260px" :disabled="busy"><el-option v-for="n in nodes" :key="n.nodeId" :label="n.name + ' / ' + (n.arch || '未知架构')" :value="n.nodeId" /></el-select>
+            <el-button :disabled="busy" @click="loadNodes">读取节点</el-button>
+            <el-button type="primary" :disabled="busy || !selected || !distributionTargets.length || distributionTargets.length > 16" @click="distribute">分发完整升级包</el-button>
+        </div>
         <h4>子节点 Fleet Agent 升级</h4>
         <p>一次选择同一架构的节点，逐个升级，失败即停止。不会升级原生 Agent。执行依赖当前请求，关闭页面可能造成结果未确认。</p>
         <div class="toolbar">
@@ -46,7 +53,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { fleetReleaseStatus, fleetOnlineReleases, fleetUploadRelease, fleetDownloadRelease, fleetCachedAgentUpgrade, fleetResourceInventory, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+import { fleetReleaseStatus, fleetOnlineReleases, fleetUploadRelease, fleetDownloadRelease, fleetCachedAgentUpgrade, fleetDistributeRelease, fleetResourceInventory, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{version:[string]}>();
 const busy = ref(false);
@@ -58,6 +65,7 @@ const manifest = ref<File>();
 const archive = ref<File>();
 const nodes = ref<FleetResourceNode[]>([]);
 const targets = ref<string[]>([]);
+const distributionTargets = ref<string[]>([]);
 const arch = ref('amd64');
 const checked = ref(false);
 const results = ref<FleetBatchOperationResult[]>([]);
@@ -79,7 +87,7 @@ function selectRelease(row: FleetReleaseManifest | null) { selected.value = row 
 const upload = () => perform(async () => { if (!manifest.value || !archive.value) return; await fleetUploadRelease(manifest.value, archive.value); await readStatus(); });
 const download = (version: string) => perform(async () => { await fleetDownloadRelease(version); await readStatus(); });
 const loadNodes = () => perform(async () => {
-    nodes.value = []; targets.value = []; checked.value = false;
+    nodes.value = []; targets.value = []; distributionTargets.value = []; checked.value = false;
     let cursor = '';
     for (let i=0; i<6; i++) {
         const { data } = await fleetResourceInventory(cursor);
@@ -88,6 +96,11 @@ const loadNodes = () => perform(async () => {
         cursor = data.nextAfter;
     }
 });
+async function distribute() {
+    if (!selected.value || !distributionTargets.value.length) return;
+    try { await ElMessageBox.confirm('确认分发完整升级包？只缓存，不安装。', '分发确认', { type: 'warning' }); } catch { return; }
+    await perform(async () => { results.value = (await fleetDistributeRelease(selected.value!.sha256, distributionTargets.value)).data; });
+}
 async function upgrade(dryRun: boolean) {
     if (!selected.value || !targets.value.length || (!dryRun && !checked.value)) return;
     if (!dryRun) { try { await ElMessageBox.confirm('确认逐个升级所选 Fleet Agent？原生 Agent 不会被替换。', '升级确认', { type: 'warning' }); } catch { return; } }

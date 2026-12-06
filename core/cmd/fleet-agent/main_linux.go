@@ -25,6 +25,7 @@ import (
 func run()error{
 	dir:=flag.String("dir","","existing absolute 0700 directory")
 	requireLease:=flag.Bool("require-lease",fleet.Env("REQUIRE_LEASE")=="true","require fresh CA-signed authorization for management requests")
+	releaseDir:=flag.String("release-dir",fleet.Env("AGENT_RELEASE_DIR"),"optional protected release package cache")
 	taskDir:=flag.String("task-dir",fleet.Env("AGENT_TASK_DIR"),"optional protected durable Docker task receipt directory")
 	renewalDir:=flag.String("renewal-dir",fleet.Env("AGENT_RENEWAL_DIR"),"optional protected writable directory for same-CA leaf renewal")
 	caFP:=flag.String("ca-fingerprint","","independently verified SHA-256 root certificate fingerprint")
@@ -135,6 +136,13 @@ func run()error{
 		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 		defer stop()
 		handler:=fleet.WrapAgentLeafRenewal(p,check,fleet.AgentHandlerWithPanelProxy(p,check,docker,panel,upgrade),reloader)
+		if *releaseDir!=""{
+			if *releaseDir==*dir||*releaseDir==*taskDir||*releaseDir==*renewalDir{return errors.New("release directory must be separate")}
+			pub,e:=fleet.LoadUpdatePublicKey(*updateKeyFile);if e!=nil{return e}
+			cache:=fleet.ReleaseCache{Dir:*releaseDir,PublicKey:pub}
+			if _,e=cache.List();e!=nil{return e}
+			handler=fleet.WrapReleaseImport(p,check,handler,cache)
+		}
 		if *requireLease{
 			gate,e:=fleet.NewAuthorizationLeaseGate(p)
 			if e!=nil{return e}

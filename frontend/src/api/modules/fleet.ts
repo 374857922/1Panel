@@ -508,3 +508,7 @@ export const fleetDownloadRelease = (version: string) =>
 export const fleetCachedAgentUpgrade = (digest: string, arch: string, targets: string[], dryRun: boolean) =>
     http.postWithConfig<FleetBatchOperationResult[]>(prefix + '/releases/' + encodeURIComponent(digest) + '/agent-upgrade',
         { arch, targets, dryRun, confirm: !dryRun }, { ...cfg, timeout: 5400000 });
+
+export const fleetDistributeRelease = (digest: string, targets: string[]) =>
+    http.postWithConfig<FleetBatchOperationResult[]>(prefix + '/releases/' + encodeURIComponent(digest) + '/distribute',
+        { targets, confirm: true }, { ...cfg, timeout: 5400000 });

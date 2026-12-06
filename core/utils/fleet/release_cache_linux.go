@@ -60,6 +60,8 @@ func(c ReleaseCache) Import(ctx context.Context,raw []byte,input io.Reader)(Rele
  for _,old:=range list{
   if old.SHA256==m.SHA256{
    if old.Version!=m.Version||old.Revision!=m.Revision{return m,ErrReleaseInvalid}
+   _,_,f,e:=c.OpenVerifiedBundle(ctx,old.SHA256)
+   if e!=nil{return m,e};f.Close()
    return old,nil
   }
   // Never let a new archive silently replace a previously seen version.
@@ -88,10 +90,8 @@ func(c ReleaseCache) Import(ctx context.Context,raw []byte,input io.Reader)(Rele
 // StageAgent never trusts a file name or digest supplied by the HTTP caller.
 // Revalidate the stored signed manifest and the selected bytes before use.
 func(c ReleaseCache) StageAgent(ctx context.Context,id,arch string)(ReleaseManifest,ReleaseAgentArtifact,string,error){
- m,e:=c.manifest(id);if e!=nil{return m,ReleaseAgentArtifact{},"",e}
+ m,_,f,e:=c.OpenVerifiedBundle(ctx,id);if e!=nil{return m,ReleaseAgentArtifact{},"",e};defer f.Close()
  a,e:=m.Agent(arch);if e!=nil{return m,a,"",e}
- f,e:=openReleaseFile(filepath.Join(c.Dir,id,m.Archive),MaxReleaseArchive);if e!=nil{return m,a,"",e};defer f.Close()
- st,e:=f.Stat();if e!=nil||st.Size()!=m.Size{return m,a,"",ErrReleaseInvalid}
  tmp,e:=os.CreateTemp(c.Dir,".release-agent-");if e!=nil{return m,a,"",e}
  name:=tmp.Name();success:=false
  defer func(){tmp.Close();if !success{os.Remove(name)}}()
@@ -101,4 +101,24 @@ func(c ReleaseCache) StageAgent(ctx context.Context,id,arch string)(ReleaseManif
  if e=tmp.Close();e!=nil{return m,a,"",e}
  actual,e:=AgentArtifactArchitecture(name);if e!=nil||actual!=arch{return m,a,"",ErrReleaseInvalid}
  success=true;return m,a,name,nil
+}
+
+
+// OpenVerifiedBundle checks the protected archive against the independently
+// authenticated full digest, not just the selected Agent binary. It returns
+// the exact verified manifest and a seeked descriptor, not an external path.
+func(c ReleaseCache) OpenVerifiedBundle(ctx context.Context,id string)(ReleaseManifest,[]byte,*os.File,error){
+ m,e:=c.manifest(id);if e!=nil{return m,nil,nil,e}
+ dir:=filepath.Join(c.Dir,id)
+ mf,e:=openReleaseFile(filepath.Join(dir,ReleaseManifestName),MaxReleaseManifest);if e!=nil{return m,nil,nil,e}
+ raw,e:=io.ReadAll(io.LimitReader(mf,MaxReleaseManifest+1));mf.Close()
+ if e!=nil{return m,nil,nil,e}
+ again,e:=VerifyReleaseManifest(raw,c.PublicKey)
+ if e!=nil||again.SHA256!=id||again.Version!=m.Version||again.Revision!=m.Revision{return m,nil,nil,ErrReleaseInvalid}
+ f,e:=openReleaseFile(filepath.Join(dir,m.Archive),MaxReleaseArchive);if e!=nil{return m,nil,nil,e}
+ h:=sha256.New()
+ n,e:=io.Copy(h,io.LimitReader(releaseContextReader{ctx,f},m.Size+1))
+ if e!=nil||n!=m.Size||hex.EncodeToString(h.Sum(nil))!=m.SHA256{f.Close();return m,nil,nil,ErrReleaseInvalid}
+ if _,e=f.Seek(0,io.SeekStart);e!=nil{f.Close();return m,nil,nil,e}
+ return m,raw,f,nil
 }

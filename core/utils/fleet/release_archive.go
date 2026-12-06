@@ -21,6 +21,14 @@ func(r releaseContextReader)Read(p []byte)(int,error){if e:=r.ctx.Err();e!=nil{r
 // Every expected ELF must be present; only an explicitly selected Fleet Agent
 // may be streamed to a caller-owned staging file.
 func ScanReleaseArchive(ctx context.Context,input io.Reader,selected string,output io.Writer)([]ReleaseBinary,error){
+ outputs:=map[string]io.Writer{}
+ if selected!=""&&output!=nil{outputs[selected]=output}
+ items,e:=scanReleaseArchive(ctx,input,outputs)
+ if e!=nil{return nil,e}
+ if selected!=""{found:=false;for _,b:=range items{if b.Name==selected{found=true}};if !found{return nil,ErrReleaseInvalid}}
+ return items,nil
+}
+func scanReleaseArchive(ctx context.Context,input io.Reader,outputs map[string]io.Writer)([]ReleaseBinary,error){
  z,e:=gzip.NewReader(releaseContextReader{ctx,input});if e!=nil{return nil,e};defer z.Close()
  tr:=tar.NewReader(io.LimitReader(z,(1<<30)+1))
  seen:=map[string]bool{}
@@ -36,21 +44,25 @@ func ScanReleaseArchive(ctx context.Context,input io.Reader,selected string,outp
   if !releaseEntryName.MatchString(name)||seen[name]||(h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeRegA)||h.Size<0||h.Size>256<<20{return nil,ErrReleaseInvalid}
   seen[name]=true;total+=h.Size;if total>1<<30{return nil,ErrReleaseInvalid}
   arch,ok:=expected[name]
+  if name=="fleet-updater-linux-amd64"{arch,ok="amd64",true};if name=="fleet-updater-linux-arm64"{arch,ok="arm64",true}
   if !ok{
    if h.Size>4<<20||!(name=="BUILD-INFO"||name=="README.md"||name=="SHA256SUMS"||strings.HasSuffix(name,".sh")||strings.HasSuffix(name,".service")||strings.HasSuffix(name,".conf")||strings.HasSuffix(name,".py")){return nil,ErrReleaseInvalid}
-   if _,e=io.Copy(io.Discard,tr);e!=nil{return nil,e};continue
+   w:=io.Writer(io.Discard);if out:=outputs[name];out!=nil{w=out}
+   if _,e=io.Copy(w,tr);e!=nil{return nil,e};continue
   }
   var hdr [20]byte
   if _,e=io.ReadFull(tr,hdr[:]);e!=nil{return nil,e}
   machine:=uint16(62);if arch=="arm64"{machine=183}
   if string(hdr[:4])!="\x7fELF"||hdr[4]!=2||hdr[5]!=1||binary.LittleEndian.Uint16(hdr[18:])!=machine{return nil,ErrReleaseInvalid}
   hash:=sha256.New();var w io.Writer=hash
-  if name==selected&&output!=nil{w=io.MultiWriter(hash,output)}
+  if out:=outputs[name];out!=nil{w=io.MultiWriter(hash,out)}
   if _,e=w.Write(hdr[:]);e!=nil{return nil,e}
   n,e:=io.Copy(w,tr);if e!=nil||n+20!=h.Size{return nil,ErrReleaseInvalid}
   items=append(items,ReleaseBinary{Arch:arch,Name:name,SHA256:hex.EncodeToString(hash.Sum(nil)),Size:h.Size})
  }
- if len(items)!=len(expected)||!seen["BUILD-INFO"]||!seen["SHA256SUMS"]||!seen["README.md"]||(selected!=""&&!seen[selected]){return nil,ErrReleaseInvalid}
+ for name:=range expected{if !seen[name]{return nil,ErrReleaseInvalid}}
+ if seen["fleet-updater-linux-amd64"]!=seen["fleet-updater-linux-arm64"]||!seen["BUILD-INFO"]||!seen["SHA256SUMS"]||!seen["README.md"]{return nil,ErrReleaseInvalid}
+ for name:=range outputs{if !seen[name]{return nil,ErrReleaseInvalid}}
  return items,nil
 }
 func ValidateReleaseAgents(m ReleaseManifest,items []ReleaseBinary)error{
