@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -47,4 +48,14 @@ func (m *Management) PinSSHHost(ctx context.Context, addr, fp, actor string) err
 		if stored.Fingerprint!=fp{return ErrStateConflict}
 		return nil
 	})
+}
+
+func (m *Management) CheckSSHEnrollmentTarget(ctx context.Context,name,endpoint string)error{
+	if !namePattern.MatchString(name)||name=="local"{return ErrInvalidInput}
+	target,err:=fleet.ParseAgentEndpoint(endpoint)
+	if err!=nil||target.URL()!=endpoint{return ErrInvalidInput}
+	var count int64
+	if err=m.store.db.WithContext(ctx).Model(&Node{}).Where("name = ? OR endpoint = ?",name,endpoint).Count(&count).Error;err!=nil{return err}
+	if count!=0{return ErrStateConflict}
+	return nil
 }

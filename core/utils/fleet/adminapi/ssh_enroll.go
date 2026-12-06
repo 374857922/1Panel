@@ -280,6 +280,22 @@ func runSSHCommand(client *sshTarget, command string, stdin io.Reader) (string, 
 	return strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()), err
 }
 
+// Reject a busy listener, an address not assigned to the target and insufficient
+// space before uploading binaries. All shell fragments are fixed or generated
+// from an already validated literal IP/port, never arbitrary user strings.
+func checkSSHResources(client *sshTarget, endpoint fleet.AgentEndpoint) error {
+	cmd:="set -e; command -v ip >/dev/null; command -v ss >/dev/null; command -v df >/dev/null; command -v awk >/dev/null; addresses=$(ip -o addr show); printf '%s\\n' \"$addresses\" | awk '{split($4,a,\"/\");print a[1]}'"
+	out,_,err:=runSSHCommand(client,cmd,nil)
+	if err!=nil{return err}
+	want:=net.ParseIP(endpoint.Address().String())
+	found:=false
+	for _,line:=range strings.Fields(out){if ip:=net.ParseIP(line);ip!=nil && ip.Equal(want){found=true;break}}
+	if !found{return errors.New("endpoint address not assigned")}
+	cmd=fmt.Sprintf("set -e; listeners=$(ss -H -ltn 'sport = :%d'); test -z \"$listeners\"; for p in /usr/local /etc /opt; do test -d \"$p\"; space=$(df -Pk \"$p\" | awk 'END {print $4}'); test \"$space\" -ge 524288; done",endpoint.Port())
+	_,_,err=runSSHCommand(client,cmd,nil)
+	return err
+}
+
 func normalizeTargetArch(raw string) (string, bool) {
 	switch strings.TrimSpace(raw) {
 	case "x86_64", "amd64":
@@ -344,7 +360,7 @@ func uploadFileOverSSH(client *sshTarget, localPath, remotePath string, mode str
 	f, err := os.Open(localPath)
 	if err != nil { return err }
 	defer f.Close()
-	cmd := fmt.Sprintf("set -eu; umask 077; tmp=$(mktemp %s.fleet.XXXXXXXX); trap 'rm -f \"$tmp\"' EXIT; cat > \"$tmp\"; chmod %s \"$tmp\"; ln \"$tmp\" %s",remotePath,mode,remotePath)
+	cmd := fmt.Sprintf("set -eu; umask 077; tmp=$(mktemp %s.fleet.XXXXXXXX); trap 'rm -f \"$tmp\"' EXIT; cat > \"$tmp\"; chmod %s \"$tmp\"; ln -T \"$tmp\" %s",remotePath,mode,remotePath)
 	_, _, err = runSSHCommand(client,cmd,f)
 	return err
 }
@@ -385,6 +401,7 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	who := actor(c)
 	if !sshEnrollmentLock.TryLock() { fail(c, 409, "SSH_ENROLLMENT_BUSY"); return }; defer sshEnrollmentLock.Unlock()
 
+	if err := a.Store.CheckSSHEnrollmentTarget(ctx,req.Name,endpoint.URL()); err != nil { result(c,nil,err); return }
 	addr := net.JoinHostPort(req.SSHHost, strconv.Itoa(req.SSHPort))
 	if err := a.Store.CheckSSHPin(ctx, addr, req.SSHHostFingerprint); err != nil { fail(c, 409, "SSH_HOST_KEY_CHANGED"); return }
 	sshClient, err := dialTargetSSH(ctx, req, func(fp string) error { return a.Store.PinSSHHost(ctx, addr, fp, who) })
@@ -409,6 +426,14 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		fail(c, 422, "SSH_ARCH_UNSUPPORTED")
 		return
 	}
+	if err := checkSSHResources(sshClient,endpoint); err != nil { fail(c,422,"SSH_RESOURCES_PREFLIGHT_FAILED"); return }
+	// Check both binaries before changing any target files.
+	if _, _, err := runSSHCommand(sshClient, "test -x /usr/local/sbin/fleet-agent", nil); err != nil {
+		if _,found:=findLocalFleetAgentBinary(targetArch); !found { fail(c,422,"SSH_AGENT_BINARY_MISSING");return }
+	} else {
+		// Never execute an unexpected symlink or writable executable as root.
+		if _,_,err:=runSSHCommand(sshClient,`test ! -L /usr/local/sbin/fleet-agent && test -f /usr/local/sbin/fleet-agent && test "$(stat -c %u /usr/local/sbin/fleet-agent)" = 0 && test -z "$(find /usr/local/sbin/fleet-agent -maxdepth 0 -perm /022 -print)"`,nil);err!=nil{fail(c,409,"SSH_EXISTING_BINARY_UNSAFE");return}
+	}
 	if _, _, err := runSSHCommand(sshClient, "test -S /etc/1panel/agent.sock", nil); err != nil {
 		// Refuse to overwrite an existing native installation with a missing socket.
 		if _, _, err := runSSHCommand(sshClient, `test ! -e /usr/local/bin/1panel-agent && test ! -L /usr/local/bin/1panel-agent && test ! -e /usr/local/bin/1pctl && test ! -L /usr/local/bin/1pctl && test ! -e /etc/systemd/system/1panel-agent.service && ! systemctl is-active --quiet 1panel-agent.service && test ! -e /opt/1panel/db`, nil); err != nil { fail(c,409,"SSH_EXISTING_NATIVE_INSTALLATION"); return }
@@ -425,12 +450,12 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 			})
 			return
 		}
-		initCtlCmd := `if [ ! -f /usr/local/bin/1pctl ]; then umask 022 && mkdir -p /opt/1panel/db /opt/1panel/log /opt/1panel/conf /opt/1panel/tmp /opt/1panel/backup /opt/1panel/apps /opt/1panel/www /etc/1panel && cat > /usr/local/bin/1pctl && chmod 0755 /usr/local/bin/1pctl; else cat >/dev/null; fi`
+		initCtlCmd := `set -C; if [ ! -f /usr/local/bin/1pctl ]; then umask 022 && mkdir -p /opt/1panel/db /opt/1panel/log /opt/1panel/conf /opt/1panel/tmp /opt/1panel/backup /opt/1panel/apps /opt/1panel/www /etc/1panel && cat > /usr/local/bin/1pctl && chmod 0755 /usr/local/bin/1pctl; else cat >/dev/null; fi`
 		if _, _, err := runSSHCommand(sshClient, initCtlCmd, strings.NewReader(minimalTarget1pctl)); err != nil {
 			fail(c, 502, "SSH_NATIVE_AGENT_START_FAILED")
 			return
 		}
-		startNativeCmd := `set -e; if [ ! -f /etc/systemd/system/1panel-agent.service ]; then umask 022 && cat > /etc/systemd/system/1panel-agent.service && chmod 0644 /etc/systemd/system/1panel-agent.service; else cat >/dev/null; fi && systemctl daemon-reload && systemctl enable --now 1panel-agent.service && i=0; while [ ! -S /etc/1panel/agent.sock ] && [ "$i" -lt 20 ]; do sleep 1; i=$((i+1)); done; test -S /etc/1panel/agent.sock`
+		startNativeCmd := `set -eC; if [ ! -f /etc/systemd/system/1panel-agent.service ]; then umask 022 && cat > /etc/systemd/system/1panel-agent.service && chmod 0644 /etc/systemd/system/1panel-agent.service; else cat >/dev/null; fi && systemctl daemon-reload && systemctl enable --now 1panel-agent.service && i=0; while [ ! -S /etc/1panel/agent.sock ] && [ "$i" -lt 20 ]; do sleep 1; i=$((i+1)); done; test -S /etc/1panel/agent.sock`
 		if _, _, err := runSSHCommand(sshClient, startNativeCmd, strings.NewReader(panelAgentServiceUnit)); err != nil {
 			fail(c, 502, "SSH_NATIVE_AGENT_START_FAILED")
 			return
@@ -470,6 +495,9 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		return
 	}
 
+	// Validate CSR independently before writing any registry record.
+	_,fp,err:=fleet.ValidateEnrollmentCSR([]byte(csrResp.CSR))
+	if err!=nil || fp!=csrResp.Fingerprint {fail(c,409,"FLEET_CSR_FINGERPRINT_MISMATCH");return}
 	// Step 4: issue invitation, consume CSR, verify fingerprint, approve & sign mTLS cert.
 	inv, err := a.Store.Issue(ctx, who, req.Name, endpoint.URL(), 5*time.Minute)
 	if err != nil {
@@ -478,6 +506,9 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	}
 	node, err := a.Store.Consume(ctx, who, inv.Token, []byte(csrResp.CSR))
 	if err != nil {
+		cleanup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),5*time.Second)
+		_ = a.Store.RevokeInvitation(cleanup,who,inv.Invitation.ID)
+		cancel()
 		result(c, nil, err)
 		return
 	}

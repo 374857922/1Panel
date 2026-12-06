@@ -1203,6 +1203,8 @@ function formatSSHEnrollError(err: unknown): string {
         SSH_SUDO_REQUIRED: '普通用户必须具备免交互 sudo 权限。',
         SSH_EXISTING_FLEET_INSTALLATION: '目标已有 Fleet 配对或服务，禁止自动覆盖，请使用恢复流程。',
         SSH_EXISTING_NATIVE_INSTALLATION: '目标已有未运行的 1Panel 安装，请先修复原服务。',
+        SSH_RESOURCES_PREFLIGHT_FAILED: '目标监听地址未绑定、端口被占用、磁盘不足或缺少 ip/ss 工具，请检查目标机。',
+        SSH_EXISTING_BINARY_UNSAFE: '目标已有不安全的 Fleet Agent 文件，请在目标机检查文件归属及权限。',
         SSH_PREFLIGHT_FAILED: '系统工具不满足预检要求。',
         SSH_ENROLLMENT_BUSY: '已有 SSH 接入正在进行。',
         SSH_SERVICE_START_FAILED: '启动 fleet-agent.service 失败，请在目标机查看 journalctl -u fleet-agent.service。',

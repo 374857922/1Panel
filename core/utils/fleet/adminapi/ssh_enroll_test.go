@@ -4,6 +4,11 @@ import (
 	"testing"
 	"crypto/ed25519"
 	"crypto/rand"
+	"net"
+	"context"
+	"strconv"
+	"sync/atomic"
+	"time"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -67,4 +72,33 @@ func TestPinnedSSHHostKey(t *testing.T) {
 		if err!=nil {t.Fatal("valid user rejected",user,err)}
 	}
 	if _,_,err:=normalizeSSHEnrollRequest(sshEnrollRequest{Name:"edge",Endpoint:"https://10.0.0.2:9443",SSHPassword:"secret"});err==nil {t.Fatal("missing fingerprint accepted")}
+}
+
+func TestSSHHostMismatchBeforePasswordAuth(t *testing.T) {
+	_, priv, err:=ed25519.GenerateKey(rand.Reader)
+	if err!=nil{t.Fatal(err)}
+	signer,err:=ssh.NewSignerFromKey(priv)
+	if err!=nil{t.Fatal(err)}
+	var authCalls atomic.Int32
+	cfg:=&ssh.ServerConfig{PasswordCallback:func(ssh.ConnMetadata,[]byte)(*ssh.Permissions,error){authCalls.Add(1);return nil,nil}}
+	cfg.AddHostKey(signer)
+	listener,err:=net.Listen("tcp","127.0.0.1:0")
+	if err!=nil{t.Fatal(err)}
+	defer listener.Close()
+	done:=make(chan struct{})
+	go func(){
+		defer close(done)
+		raw,e:=listener.Accept();if e!=nil{return}
+		defer raw.Close()
+		_ = raw.SetDeadline(time.Now().Add(5*time.Second))
+		conn,_,_,e:=ssh.NewServerConn(raw,cfg);if e==nil{conn.Close()}
+	}()
+	host,portText,_:=net.SplitHostPort(listener.Addr().String())
+	port,_:=strconv.Atoi(portText)
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+	target,e:=dialTargetSSH(ctx,sshEnrollRequest{SSHHost:host,SSHPort:port,SSHUser:"root",AuthMode:"password",SSHPassword:"test-only-secret",SSHHostFingerprint:"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},func(string)error{return nil})
+	if target!=nil{target.Close()}
+	if e==nil{t.Fatal("untrusted key accepted")}
+	select{case <-done:case <-ctx.Done():t.Fatal("SSH handshake did not terminate")}
+	if authCalls.Load()!=0{t.Fatal("password was sent to untrusted host")}
 }
