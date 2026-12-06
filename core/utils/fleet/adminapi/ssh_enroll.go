@@ -3,6 +3,7 @@ package adminapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -10,8 +11,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
@@ -106,6 +109,7 @@ type sshEnrollRequest struct {
 	SSHHost       string `json:"sshHost"`
 	SSHPort       int    `json:"sshPort"`
 	SSHUser       string `json:"sshUser"`
+	SSHHostFingerprint string `json:"sshHostFingerprint"`
 	AuthMode      string `json:"authMode"`
 	SSHPassword   string `json:"sshPassword"`
 	SSHPrivateKey string `json:"sshPrivateKey"`
@@ -117,7 +121,8 @@ type sshEnrollRequest struct {
 func normalizeSSHEnrollRequest(req sshEnrollRequest) (sshEnrollRequest, fleet.AgentEndpoint, error) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.Endpoint = strings.TrimSpace(req.Endpoint)
-	req.SSHHost = strings.TrimSpace(req.SSHHost)
+	req.SSHHost = strings.ToLower(strings.TrimSpace(req.SSHHost))
+	req.SSHHostFingerprint = strings.TrimSpace(req.SSHHostFingerprint)
 	req.SSHUser = strings.TrimSpace(req.SSHUser)
 	req.AuthMode = strings.TrimSpace(req.AuthMode)
 	req.Group = strings.TrimSpace(req.Group)
@@ -150,9 +155,14 @@ func normalizeSSHEnrollRequest(req sshEnrollRequest) (sshEnrollRequest, fleet.Ag
 	if req.SSHUser == "" {
 		req.SSHUser = "root"
 	}
-	if req.SSHUser != "root" {
-		return req, fleet.AgentEndpoint{}, errors.New("ssh user must be root")
+	if !sshUserPattern.MatchString(req.SSHUser) {
+		return req, fleet.AgentEndpoint{}, errors.New("invalid ssh user")
 	}
+	if !validSSHHostFingerprint(req.SSHHostFingerprint) {
+		return req, fleet.AgentEndpoint{}, errors.New("verified SSH host fingerprint required")
+	}
+	if ip := net.ParseIP(req.SSHHost); ip != nil { req.SSHHost = ip.String() } else { req.SSHHost = strings.TrimSuffix(req.SSHHost, ".") }
+	if req.SSHHost == "" { return req, fleet.AgentEndpoint{}, errors.New("invalid ssh host") }
 	if req.AuthMode == "" {
 		if req.SSHPrivateKey != "" {
 			req.AuthMode = "key"
@@ -201,43 +211,70 @@ func buildSSHAuth(req sshEnrollRequest) ([]ssh.AuthMethod, error) {
 	return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 }
 
-func dialTargetSSH(ctx context.Context, req sshEnrollRequest) (*ssh.Client, error) {
-	auth, err := buildSSHAuth(req)
-	if err != nil {
-		return nil, err
-	}
-	cfg := &ssh.ClientConfig{
-		User:            req.SSHUser,
-		Auth:            auth,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         15 * time.Second,
-	}
-	addr := net.JoinHostPort(req.SSHHost, strconv.Itoa(req.SSHPort))
-	dialer := &net.Dialer{Timeout: 15 * time.Second}
-	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, err
-	}
-	c, chans, reqs, err := ssh.NewClientConn(rawConn, addr, cfg)
-	if err != nil {
-		_ = rawConn.Close()
-		return nil, err
-	}
-	return ssh.NewClient(c, chans, reqs), nil
+var sshUserPattern = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$")
+var sshEnrollmentLock sync.Mutex
+var errSSHHostKeyMismatch = errors.New("SSH host key mismatch")
+
+func validSSHHostFingerprint(fp string) bool {
+	if !strings.HasPrefix(fp, "SHA256:") { return false }
+	encoded := strings.TrimPrefix(fp, "SHA256:")
+	decoded, err := base64.RawStdEncoding.Strict().DecodeString(encoded)
+	return err == nil && len(decoded) == 32 && base64.RawStdEncoding.EncodeToString(decoded) == encoded
 }
 
-func runSSHCommand(client *ssh.Client, command string, stdin io.Reader) (string, string, error) {
+func pinnedSSHHostKey(expected string, persist func(string) error) ssh.HostKeyCallback {
+	return func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		actual := ssh.FingerprintSHA256(key)
+		if !validSSHHostFingerprint(expected) || actual != expected { return errSSHHostKeyMismatch }
+		return persist(actual)
+	}
+}
+
+type sshTarget struct {
+	*ssh.Client
+	sudo bool
+	stop func() bool
+}
+
+func (t *sshTarget) Close() error {
+	if t.stop != nil { t.stop() }
+	return t.Client.Close()
+}
+
+func dialTargetSSH(ctx context.Context, req sshEnrollRequest, persist func(string) error) (*sshTarget, error) {
+	auth, err := buildSSHAuth(req)
+	if err != nil { return nil, err }
+	cfg := &ssh.ClientConfig{
+		User: req.SSHUser,
+		Auth: auth,
+		HostKeyCallback: pinnedSSHHostKey(req.SSHHostFingerprint, persist),
+		Timeout: 15*time.Second,
+	}
+	addr := net.JoinHostPort(req.SSHHost, strconv.Itoa(req.SSHPort))
+	dialer := &net.Dialer{Timeout: 15*time.Second}
+	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil { return nil, err }
+	stop := context.AfterFunc(ctx, func(){ _ = rawConn.Close() })
+	_ = rawConn.SetDeadline(time.Now().Add(15*time.Second))
+	c, chans, reqs, err := ssh.NewClientConn(rawConn, addr, cfg)
+	if err != nil { stop(); _ = rawConn.Close(); return nil, err }
+	_ = rawConn.SetDeadline(time.Time{})
+	return &sshTarget{Client:ssh.NewClient(c,chans,reqs), sudo:req.SSHUser!="root", stop:stop}, nil
+}
+
+func quoteSSHCommand(command string) string {
+	return "'" + strings.ReplaceAll(command, "'", "'\\''") + "'"
+}
+
+func runSSHCommand(client *sshTarget, command string, stdin io.Reader) (string, string, error) {
 	sess, err := client.NewSession()
-	if err != nil {
-		return "", "", err
-	}
+	if err != nil { return "", "", err }
 	defer sess.Close()
-	if stdin != nil {
-		sess.Stdin = stdin
-	}
+	if stdin != nil { sess.Stdin = stdin }
 	var stdout, stderr bytes.Buffer
 	sess.Stdout = &stdout
 	sess.Stderr = &stderr
+	if client.sudo { command = "sudo -n -- /bin/sh -c " + quoteSSHCommand(command) }
 	err = sess.Run(command)
 	return strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()), err
 }
@@ -302,21 +339,13 @@ func findLocalNativeAgentBinary(arch string) (string, bool) {
 	return "", false
 }
 
-func uploadFileOverSSH(client *ssh.Client, localPath, remotePath string, mode string) error {
-	data, err := os.ReadFile(localPath)
-	if err != nil {
-		return err
-	}
-	tmp := remotePath + ".tmp.$$"
-	cmd := fmt.Sprintf("umask 022 && cat > %s && chmod %s %s && mv -f %s %s", tmp, mode, tmp, tmp, remotePath)
-	_, stderr, err := runSSHCommand(client, cmd, bytes.NewReader(data))
-	if err != nil {
-		if stderr != "" {
-			return errors.New(stderr)
-		}
-		return err
-	}
-	return nil
+func uploadFileOverSSH(client *sshTarget, localPath, remotePath string, mode string) error {
+	f, err := os.Open(localPath)
+	if err != nil { return err }
+	defer f.Close()
+	cmd := fmt.Sprintf("set -eu; umask 077; tmp=$(mktemp %s.fleet.XXXXXXXX); trap 'rm -f \"$tmp\"' EXIT; cat > \"$tmp\"; chmod %s \"$tmp\"; ln \"$tmp\" %s",remotePath,mode,remotePath)
+	_, _, err = runSSHCommand(client,cmd,f)
+	return err
 }
 
 // quickEnrollSSH performs the complete mTLS node enrollment over an ephemeral
@@ -353,34 +382,41 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	who := actor(c)
+	if !sshEnrollmentLock.TryLock() { fail(c, 409, "SSH_ENROLLMENT_BUSY"); return }; defer sshEnrollmentLock.Unlock()
 
-	sshClient, err := dialTargetSSH(ctx, req)
+	addr := net.JoinHostPort(req.SSHHost, strconv.Itoa(req.SSHPort))
+	if err := a.Store.CheckSSHPin(ctx, addr, req.SSHHostFingerprint); err != nil { fail(c, 409, "SSH_HOST_KEY_CHANGED"); return }
+	sshClient, err := dialTargetSSH(ctx, req, func(fp string) error { return a.Store.PinSSHHost(ctx, addr, fp, who) })
 	if err != nil {
-		c.AbortWithStatusJSON(502, gin.H{"code": 502, "message": "SSH_CONNECT_FAILED", "detail": err.Error()})
+		if errors.Is(err, errSSHHostKeyMismatch) { fail(c, 409, "SSH_HOST_KEY_CHANGED"); return }
+		fail(c, 502, "SSH_CONNECT_FAILED")
 		return
 	}
 	defer sshClient.Close()
+	if _, _, err := runSSHCommand(sshClient, `test "$(id -u)" = 0`, nil); err != nil { fail(c, 403, "SSH_SUDO_REQUIRED"); return }
+	if _, _, err := runSSHCommand(sshClient, `test ! -e /etc/1panel/fleet-agent/agent-pairing.json && test ! -L /etc/1panel/fleet-agent/agent-pairing.json && test ! -e /etc/systemd/system/fleet-agent.service && test ! -L /etc/systemd/system/fleet-agent.service && ! systemctl is-active --quiet fleet-agent.service`, nil); err != nil { fail(c,409,"SSH_EXISTING_FLEET_INSTALLATION"); return }
+	if _, _, err := runSSHCommand(sshClient, `command -v systemctl >/dev/null && command -v mktemp >/dev/null && command -v install >/dev/null && command -v ln >/dev/null && test -r /etc/os-release`, nil); err != nil { fail(c,422,"SSH_PREFLIGHT_FAILED"); return }
 
 	// Step 1: check Linux + systemd + /etc/1panel/agent.sock + CPU architecture.
-	archOut, stderr, err := runSSHCommand(sshClient, "test \"$(uname -s)\" = Linux && test -d /run/systemd/system && uname -m", nil)
+	archOut, _, err := runSSHCommand(sshClient, "test \"$(uname -s)\" = Linux && test -d /run/systemd/system && uname -m", nil)
 	if err != nil {
-		c.AbortWithStatusJSON(422, gin.H{"code": 422, "message": "SSH_TARGET_UNSUPPORTED", "detail": stderr})
+		fail(c, 422, "SSH_TARGET_UNSUPPORTED")
 		return
 	}
 	targetArch, okArch := normalizeTargetArch(archOut)
 	if !okArch {
-		c.AbortWithStatusJSON(422, gin.H{"code": 422, "message": "SSH_ARCH_UNSUPPORTED", "detail": archOut})
+		fail(c, 422, "SSH_ARCH_UNSUPPORTED")
 		return
 	}
 	if _, _, err := runSSHCommand(sshClient, "test -S /etc/1panel/agent.sock", nil); err != nil {
-		// Auto-provision (or refresh broken) 1panel-agent on target when /etc/1panel/agent.sock is missing.
+		// Refuse to overwrite an existing native installation with a missing socket.
+		if _, _, err := runSSHCommand(sshClient, `test ! -e /usr/local/bin/1panel-agent && test ! -L /usr/local/bin/1panel-agent && test ! -e /usr/local/bin/1pctl && test ! -L /usr/local/bin/1pctl && test ! -e /etc/systemd/system/1panel-agent.service && ! systemctl is-active --quiet 1panel-agent.service && test ! -e /opt/1panel/db`, nil); err != nil { fail(c,409,"SSH_EXISTING_NATIVE_INSTALLATION"); return }
 		if localNative, found := findLocalNativeAgentBinary(targetArch); found {
-			_, _, _ = runSSHCommand(sshClient, "systemctl stop 1panel-agent.service 2>/dev/null || true", nil)
 			if err := uploadFileOverSSH(sshClient, localNative, "/usr/local/bin/1panel-agent", "0755"); err != nil {
-				c.AbortWithStatusJSON(502, gin.H{"code": 502, "message": "SSH_UPLOAD_FAILED", "detail": "upload 1panel-agent failed: " + err.Error()})
+				fail(c, 502, "SSH_UPLOAD_FAILED")
 				return
 			}
-		} else if _, _, binErr := runSSHCommand(sshClient, "test -x /usr/local/bin/1panel-agent", nil); binErr != nil {
+		} else {
 			c.AbortWithStatusJSON(422, gin.H{
 				"code":    422,
 				"message": "SSH_NATIVE_AGENT_SOCKET_MISSING",
@@ -389,13 +425,13 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 			return
 		}
 		initCtlCmd := `if [ ! -f /usr/local/bin/1pctl ]; then umask 022 && mkdir -p /opt/1panel/db /opt/1panel/log /opt/1panel/conf /opt/1panel/tmp /opt/1panel/backup /opt/1panel/apps /opt/1panel/www /etc/1panel && cat > /usr/local/bin/1pctl && chmod 0755 /usr/local/bin/1pctl; else cat >/dev/null; fi`
-		if _, stderr, err := runSSHCommand(sshClient, initCtlCmd, strings.NewReader(minimalTarget1pctl)); err != nil {
-			c.AbortWithStatusJSON(502, gin.H{"code": 502, "message": "SSH_NATIVE_AGENT_START_FAILED", "detail": stderr})
+		if _, _, err := runSSHCommand(sshClient, initCtlCmd, strings.NewReader(minimalTarget1pctl)); err != nil {
+			fail(c, 502, "SSH_NATIVE_AGENT_START_FAILED")
 			return
 		}
-		startNativeCmd := `if [ ! -f /etc/systemd/system/1panel-agent.service ]; then umask 022 && cat > /etc/systemd/system/1panel-agent.service && chmod 0644 /etc/systemd/system/1panel-agent.service; else cat >/dev/null; fi && systemctl daemon-reload && systemctl enable --now 1panel-agent.service && i=0; while [ ! -S /etc/1panel/agent.sock ] && [ "$i" -lt 20 ]; do sleep 1; i=$((i+1)); done; test -S /etc/1panel/agent.sock`
-		if _, stderr, err := runSSHCommand(sshClient, startNativeCmd, strings.NewReader(panelAgentServiceUnit)); err != nil {
-			c.AbortWithStatusJSON(502, gin.H{"code": 502, "message": "SSH_NATIVE_AGENT_START_FAILED", "detail": stderr})
+		startNativeCmd := `set -e; if [ ! -f /etc/systemd/system/1panel-agent.service ]; then umask 022 && cat > /etc/systemd/system/1panel-agent.service && chmod 0644 /etc/systemd/system/1panel-agent.service; else cat >/dev/null; fi && systemctl daemon-reload && systemctl enable --now 1panel-agent.service && i=0; while [ ! -S /etc/1panel/agent.sock ] && [ "$i" -lt 20 ]; do sleep 1; i=$((i+1)); done; test -S /etc/1panel/agent.sock`
+		if _, _, err := runSSHCommand(sshClient, startNativeCmd, strings.NewReader(panelAgentServiceUnit)); err != nil {
+			fail(c, 502, "SSH_NATIVE_AGENT_START_FAILED")
 			return
 		}
 	}
@@ -412,16 +448,16 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 			return
 		}
 		if err := uploadFileOverSSH(sshClient, localBin, "/usr/local/sbin/fleet-agent", "0755"); err != nil {
-			c.AbortWithStatusJSON(502, gin.H{"code": 502, "message": "SSH_UPLOAD_FAILED", "detail": err.Error()})
+			fail(c, 502, "SSH_UPLOAD_FAILED")
 			return
 		}
 	}
 
 	// Step 3: generate or read CSR locally on target (private key remains on target).
 	csrCmd := `umask 077 && install -d -o root -g root -m 0700 /etc/1panel/fleet-agent && if [ -f /etc/1panel/fleet-agent/agent-identity.json ]; then /usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent csr; else /usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent init; fi`
-	csrStdout, csrStderr, err := runSSHCommand(sshClient, csrCmd, nil)
+	csrStdout, _, err := runSSHCommand(sshClient, csrCmd, nil)
 	if err != nil {
-		c.AbortWithStatusJSON(502, gin.H{"code": 502, "message": "SSH_BOOTSTRAP_FAILED", "detail": csrStderr})
+		fail(c, 502, "SSH_BOOTSTRAP_FAILED")
 		return
 	}
 	var csrResp struct {
@@ -448,6 +484,8 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		fail(c, 409, "FLEET_CSR_FINGERPRINT_MISMATCH")
 		return
 	}
+	committed := false
+	defer func(){ if !committed { cleanup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),5*time.Second); defer cancel(); _ = a.Store.Revoke(cleanup,who,node.ID) } }()
 	if err := a.Store.Approve(ctx, who, node.ID, node.CSRFingerprint); err != nil {
 		result(c, nil, err)
 		return
@@ -489,17 +527,18 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	}
 
 	// Step 5: install pairing JSON via stdin and activate hardened systemd service.
-	installCmd := fmt.Sprintf("umask 077 && rm -f /etc/1panel/fleet-agent/agent-pairing.json && /usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent -ca-fingerprint %s install", caFP)
-	if _, stderr, err := runSSHCommand(sshClient, installCmd, bytes.NewReader(pairingBytes)); err != nil {
-		c.AbortWithStatusJSON(502, gin.H{"code": 502, "message": "SSH_PAIRING_INSTALL_FAILED", "detail": stderr})
+	installCmd := fmt.Sprintf("umask 077 && test ! -e /etc/1panel/fleet-agent/agent-pairing.json && test ! -L /etc/1panel/fleet-agent/agent-pairing.json && /usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent -ca-fingerprint %s install", caFP)
+	if _, _, err := runSSHCommand(sshClient, installCmd, bytes.NewReader(pairingBytes)); err != nil {
+		fail(c, 502, "SSH_PAIRING_INSTALL_FAILED")
 		return
 	}
-	serviceCmd := "umask 022 && cat > /etc/systemd/system/fleet-agent.service && chmod 0644 /etc/systemd/system/fleet-agent.service && systemctl daemon-reload && systemctl enable fleet-agent.service && systemctl restart fleet-agent.service && sleep 1 && systemctl is-active fleet-agent.service"
-	if _, stderr, err := runSSHCommand(sshClient, serviceCmd, strings.NewReader(fleetAgentServiceUnit)); err != nil {
-		c.AbortWithStatusJSON(502, gin.H{"code": 502, "message": "SSH_SERVICE_START_FAILED", "detail": stderr})
+	serviceCmd := "set -C; umask 022 && cat > /etc/systemd/system/fleet-agent.service && chmod 0644 /etc/systemd/system/fleet-agent.service && systemctl daemon-reload && systemctl enable fleet-agent.service && systemctl restart fleet-agent.service && sleep 1 && systemctl is-active fleet-agent.service"
+	if _, _, err := runSSHCommand(sshClient, serviceCmd, strings.NewReader(fleetAgentServiceUnit)); err != nil {
+		fail(c, 502, "SSH_SERVICE_START_FAILED")
 		return
 	}
 
+	committed = true
 	// Step 6: immediate connectivity probe (with 1 brief retry while port binds).
 	refreshed, err := a.Store.Get(ctx, node.ID)
 	if err == nil {

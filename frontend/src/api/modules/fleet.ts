@@ -204,6 +204,7 @@ export interface FleetSSHEnrollRequest {
     sshHost?: string;
     sshPort?: number;
     sshUser?: string;
+    sshHostFingerprint: string;
     authMode: 'password' | 'key';
     sshPassword?: string;
     sshPrivateKey?: string;

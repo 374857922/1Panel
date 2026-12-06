@@ -3,7 +3,7 @@
         <el-tabs v-model="activeTab">
             <el-tab-pane label="SSH 一键接入（推荐）" name="ssh">
                 <el-alert
-                    title="填写被控端内网/组网监听地址与 root SSH 凭据，主控端将全自动完成私钥/CSR 生成、证书签发、配对下发、服务启动与连通探测。SSH 凭据仅一次性使用，不落库不记录日志。"
+                    title="填写被控端内网/组网监听地址与 SSH 凭据（普通用户须配置免交互 sudo），主控端将全自动完成私钥/CSR 生成、证书签发、配对下发、服务启动与连通探测。SSH 凭据仅一次性使用，不落库不记录日志。"
                     type="info"
                     :closable="false"
                     show-icon
@@ -29,14 +29,21 @@
                             <el-input-number v-model="sshForm.sshPort" :min="1" :max="65535" :disabled="busy" controls-position="right" class="ssh-port" />
                         </div>
                     </el-form-item>
+                    <el-form-item label="SSH 用户" required>
+                        <el-input v-model="sshForm.sshUser" placeholder="root / ubuntu / debian" :disabled="busy" />
+                    </el-form-item>
+                    <el-form-item label="主机指纹" required>
+                        <el-input v-model="sshForm.sshHostFingerprint" placeholder="SHA256:..." :disabled="busy" />
+                        <div class="helper-text">请在可信目标机控制台执行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub，核对 SHA256 指纹后填写。</div>
+                    </el-form-item>
                     <el-form-item label="SSH 认证方式">
                         <el-radio-group v-model="sshForm.authMode" :disabled="busy">
-                            <el-radio value="password">Root 密码</el-radio>
-                            <el-radio value="key">Root 私钥</el-radio>
+                            <el-radio value="password">SSH 密码</el-radio>
+                            <el-radio value="key">SSH 私钥</el-radio>
                         </el-radio-group>
                     </el-form-item>
-                    <el-form-item v-if="sshForm.authMode === 'password'" label="Root 密码" required>
-                        <el-input v-model="sshForm.sshPassword" type="password" show-password autocomplete="new-password" placeholder="输入被控端 root SSH 密码" :disabled="busy" />
+                    <el-form-item v-if="sshForm.authMode === 'password'" label="SSH 密码" required>
+                        <el-input v-model="sshForm.sshPassword" type="password" show-password autocomplete="new-password" placeholder="输入被控端 SSH 密码" :disabled="busy" />
                     </el-form-item>
                     <template v-else>
                         <el-form-item label="SSH 私钥" required>
@@ -129,6 +136,8 @@ const sshForm = reactive({
     endpoint: '',
     sshHost: '',
     sshPort: 22,
+    sshUser: 'root',
+    sshHostFingerprint: '',
     authMode: 'password' as 'password' | 'key',
     sshPassword: '',
     sshPrivateKey: '',
@@ -138,7 +147,7 @@ const sshForm = reactive({
 });
 
 const canSubmitSSH = computed(() => {
-    if (!sshForm.name.trim() || !sshForm.endpoint.trim()) return false;
+    if (!sshForm.name.trim() || !sshForm.endpoint.trim() || !sshForm.sshUser.trim() || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(sshForm.sshHostFingerprint.trim())) return false;
     return sshForm.authMode === 'password'
         ? sshForm.sshPassword.length > 0
         : sshForm.sshPrivateKey.trim().length > 0;
@@ -150,6 +159,8 @@ function resetSSH() {
     sshForm.endpoint = '';
     sshForm.sshHost = '';
     sshForm.sshPort = 22;
+    sshForm.sshUser = 'root';
+    sshForm.sshHostFingerprint = '';
     sshForm.authMode = 'password';
     sshForm.sshPassword = '';
     sshForm.sshPrivateKey = '';
@@ -169,7 +180,8 @@ function submitSSH() {
         endpoint,
         sshHost: sshForm.sshHost.trim() || undefined,
         sshPort: sshForm.sshPort,
-        sshUser: 'root',
+        sshUser: sshForm.sshUser.trim(),
+        sshHostFingerprint: sshForm.sshHostFingerprint.trim(),
         authMode: sshForm.authMode,
         sshPassword: sshForm.authMode === 'password' ? sshForm.sshPassword : undefined,
         sshPrivateKey: sshForm.authMode === 'key' ? sshForm.sshPrivateKey : undefined,
@@ -177,6 +189,9 @@ function submitSSH() {
         group: sshForm.group.trim() || undefined,
         remark: sshForm.remark.trim() || undefined,
     });
+    sshForm.sshPassword = '';
+    sshForm.sshPrivateKey = '';
+    sshForm.sshPassphrase = '';
 }
 </script>
 

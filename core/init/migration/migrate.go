@@ -91,5 +91,6 @@ func coreMigrations() []*gormigrate.Migration {
 		migrations.AddFleetMenu,
 		migrations.AddFleetFileJobs,
 		migrations.AddFleetFileResume,
+		migrations.AddFleetSSHHostPins,
 	}
 }

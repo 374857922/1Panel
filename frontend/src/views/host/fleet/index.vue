@@ -1199,6 +1199,12 @@ function formatSSHEnrollError(err: unknown): string {
         SSH_UPLOAD_FAILED: '通过 SSH 上传 fleet-agent 失败。',
         SSH_BOOTSTRAP_FAILED: '在目标服务器生成私钥/CSR 失败。',
         SSH_PAIRING_INSTALL_FAILED: '导入配对证书失败。',
+        SSH_HOST_KEY_CHANGED: 'SSH 主机指纹不匹配或已变更，已拒绝认证。请通过可信控制台核验。',
+        SSH_SUDO_REQUIRED: '普通用户必须具备免交互 sudo 权限。',
+        SSH_EXISTING_FLEET_INSTALLATION: '目标已有 Fleet 配对或服务，禁止自动覆盖，请使用恢复流程。',
+        SSH_EXISTING_NATIVE_INSTALLATION: '目标已有未运行的 1Panel 安装，请先修复原服务。',
+        SSH_PREFLIGHT_FAILED: '系统工具不满足预检要求。',
+        SSH_ENROLLMENT_BUSY: '已有 SSH 接入正在进行。',
         SSH_SERVICE_START_FAILED: '启动 fleet-agent.service 失败，请在目标机查看 journalctl -u fleet-agent.service。',
     };
     return (labels[code] || code || '一键接入失败，请检查 SSH 连接与主控日志。') + detail;
