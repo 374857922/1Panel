@@ -2,6 +2,8 @@ name: Release Universal Fleet Offline Bundle (amd64 + arm64)
 
 on:
   push:
+    branches:
+      - 'feat/fleet-multi-node'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -61,6 +63,7 @@ jobs:
             printf '%s  %s\n' "$hash" "$target" | sha256sum -c -
             chmod 755 "$target"
           done
+          (cd core && go test -race -count=1 ./utils/fleet/... ./cmd/fleet-ca ./cmd/fleet-agent)
           sh scripts/fleet-agent/package-offline-all.sh "$AMD_HASH" "$ARM_HASH"
           archive="dist/1panel-fleet-linux-all-$(git rev-parse HEAD).tar.gz"
           mkdir -p "$RUNNER_TEMP/verify-all"
@@ -79,8 +82,10 @@ jobs:
           TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -eu
+          git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)" || { echo "Refusing release for a different commit"; exit 1; }
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/1panel-fleet-linux-all-* --clobber
+            gh release upload "$TAG" dist/1panel-fleet-linux-all-*
           else
-            gh release create "$TAG" dist/1panel-fleet-linux-all-* --title "1Panel Fleet $TAG (Universal amd64 + arm64)" --generate-notes
+            gh release create "$TAG" dist/1panel-fleet-linux-all-* --verify-tag --title "1Panel Fleet $TAG (Universal amd64 + arm64)" --generate-notes
           fi
