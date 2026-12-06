@@ -31,6 +31,9 @@ func startFleetMonitor(ctx context.Context){
 		},
 	}
 	go m.Run(ctx,30*time.Second,func(error){global.LOG.Warnf("Fleet monitoring sweep failed")})
+	if fleet.Env("AUTHORIZATION_LEASES")=="true"{
+		go m.RunAuthorizationLeases(ctx,func(id string,_ error){global.LOG.Warnf("Fleet authorization lease not confirmed for node %s",id)})
+	}
 	if fleet.Env("AUTO_RENEW")=="true"{
 		go m.RunCertificateRenewal(ctx,func(id string,_ error){global.LOG.Warnf("Fleet certificate renewal not confirmed for node %s",id)})
 	}

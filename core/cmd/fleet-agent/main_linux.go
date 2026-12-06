@@ -24,6 +24,7 @@ import (
 
 func run()error{
 	dir:=flag.String("dir","","existing absolute 0700 directory")
+	requireLease:=flag.Bool("require-lease",fleet.Env("REQUIRE_LEASE")=="true","require fresh CA-signed authorization for management requests")
 	renewalDir:=flag.String("renewal-dir",fleet.Env("AGENT_RENEWAL_DIR"),"optional protected writable directory for same-CA leaf renewal")
 	caFP:=flag.String("ca-fingerprint","","independently verified SHA-256 root certificate fingerprint")
 	dockerEnabled:=flag.Bool("docker",false,"enable typed local Docker management (root-equivalent socket access)")
@@ -114,7 +115,13 @@ func run()error{
 				upgrade=fleet.NewAgentUpgradeHandler(*updateBinary,pub,func(){_ = syscall.Kill(os.Getpid(),syscall.SIGTERM)})
 			}else if !os.IsNotExist(e){return e}
 		}
-		server:=&http.Server{TLSConfig:cfg,Handler:fleet.WrapAgentLeafRenewal(p,check,fleet.AgentHandlerWithPanelProxy(p,check,docker,panel,upgrade),reloader),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Minute,WriteTimeout:30*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16<<10}
+		handler:=fleet.WrapAgentLeafRenewal(p,check,fleet.AgentHandlerWithPanelProxy(p,check,docker,panel,upgrade),reloader)
+		if *requireLease{
+			gate,e:=fleet.NewAuthorizationLeaseGate(p)
+			if e!=nil{return e}
+			handler=fleet.WrapAuthorizationLeases(p,check,handler,gate)
+		}
+		server:=&http.Server{TLSConfig:cfg,Handler:handler,ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Minute,WriteTimeout:30*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16<<10}
 		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 		defer stop()
 		done:=make(chan struct{})
