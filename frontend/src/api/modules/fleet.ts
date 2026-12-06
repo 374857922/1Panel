@@ -176,6 +176,8 @@ export const fleetRotateCertificate = (id: string, previousFingerprint: string) 
         { previousFingerprint, confirm: true },
         cfg,
     );
+export const fleetCommitCertificateRotation = (id: string, previousFingerprint: string) =>
+    http.postWithConfig<{ fingerprint: string; state: string }>(nodePath(id) + '/certificate/rotate/commit', { previousFingerprint, confirm: true }, cfg);
 export const fleetCertificateInventory = (status: FleetCertificateFilter, after?: string, limit = 50) =>
     http.get<FleetCertificateInventoryPage>(prefix + '/inventory/certificates', { status, after, limit }, cfg);
 export const fleetRecentAudit = (before?: number, limit = 50) =>

@@ -54,6 +54,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.DELETE("/nodes/:id",a.remove)
 	g.POST("/nodes/:id/certificate",a.issueCert)
 	g.POST("/nodes/:id/certificate/rotate",a.rotateCert)
+	g.POST("/nodes/:id/certificate/rotate/commit",a.commitCertRotation)
 	g.GET("/nodes/:id/certificate",a.certificate)
 	g.GET("/audit",a.audit)
 	g.GET("/health/alerts",a.healthAlerts)
