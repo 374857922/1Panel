@@ -460,14 +460,14 @@ export const fleetStageCARollout = (id: string, nodeId: string) =>
 export const fleetProbeCARollout = (id: string, nodeId: string) =>
     http.postWithConfig(caRolloutPath(id) + '/nodes/' + encodeURIComponent(nodeId) + '/probe', { confirm: true }, cfg);
 
-export interface FleetScheduledTarget { nodeId: string; containerId: string }
+export interface FleetScheduledTarget { nodeId: string; containerId?: string; body?: Record<string, unknown> }
 export interface FleetScheduledTask {
-    id: string; batchId: string; nodeId: string; containerId: string; action: FleetAction;
+    id: string; batchId: string; nodeId: string; containerId?: string; action: string; dependsOn?: string;
     actor: string; state: string; attempts: number; runAt: string; deadline: string;
     code?: string; acknowledged: boolean; createdAt: string; finishedAt?: string;
 }
 export interface FleetScheduledRequest {
-    requestId: string; action: FleetAction; targets: FleetScheduledTarget[]; runAt?: string;
+    requestId: string; action: string; targets: FleetScheduledTarget[]; runAt?: string; confirm?: boolean; sequential?: boolean;
 }
 export const fleetEnqueueTasks = (request: FleetScheduledRequest) =>
     http.postWithConfig<FleetScheduledTask[]>(prefix + '/tasks', request, cfg);
@@ -477,7 +477,7 @@ export const fleetCancelTask = (id: string) => http.postWithConfig(prefix + '/ta
 export const fleetAcknowledgeTask = (id: string) => http.postWithConfig(prefix + '/tasks/' + encodeURIComponent(id) + '/acknowledge', { confirm: true }, cfg);
 
 export interface FleetScheduledPolicy {
-    id: string; actor: string; action: FleetAction; targetCount: number;
+    id: string; actor: string; action: string; targetCount: number;
     intervalSeconds: number; state: string; nextAt: string; lastBatchId?: string; lastCode?: string;
 }
 export const fleetCreateTaskPolicy = (request: FleetScheduledRequest & { intervalSeconds: number }) =>

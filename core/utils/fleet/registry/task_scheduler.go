@@ -28,6 +28,7 @@ type ScheduledBatchRequest struct{
  RequestID string `json:"requestId"`
  Action string `json:"action"`
  Confirm bool `json:"confirm,omitempty"`
+ Sequential bool `json:"sequential,omitempty"`
  Targets []ScheduledTarget `json:"targets"`
  RunAt *time.Time `json:"runAt,omitempty"`
 }
@@ -41,6 +42,7 @@ func(ScheduledBatch)TableName()string{return "fleet_task_batches"}
 type ScheduledTask struct{
  ID string `gorm:"primaryKey;size:36" json:"id"`
  BatchID string `gorm:"index;size:36" json:"batchId"`
+ DependsOn string `gorm:"size:36;not null;default:''" json:"dependsOn,omitempty"`
  NodeID string `gorm:"index;size:36" json:"nodeId"`
  ContainerID string `json:"containerId,omitempty"`
  Body []byte `json:"-"`
@@ -107,10 +109,12 @@ func(m *Management) EnqueueScheduledBatch(ctx context.Context,actor string,req S
   var count int64
   if e:=tx.Model(&ScheduledTask{}).Where("state IN ?",[]string{"queued","claimed","dispatching"}).Count(&count).Error;e!=nil{return e}
   if count+int64(len(req.Targets))>taskQueueLimit{return ErrStateConflict}
+  predecessor:=""
   for _,target:=range req.Targets{
    var n Node
    if e:=tx.Where("id = ? AND state = ?",target.NodeID,Approved).Take(&n).Error;e!=nil{return ErrStateConflict}
    t:=ScheduledTask{ID:uuid.NewString(),BatchID:batch.ID,NodeID:n.ID,ContainerID:target.ContainerID,Body:target.Body,Actor:actor,Action:req.Action,Generation:n.ProbeGeneration,State:"queued",RunAt:run,Deadline:run.Add(time.Hour),CreatedAt:now}
+   if req.Sequential{t.DependsOn=predecessor;predecessor=t.ID}
    if e:=tx.Create(&t).Error;e!=nil{return e}
    resource,id,action:=scheduledResource(t)
   op:=Operation{ID:t.ID,NodeID:t.NodeID,ContainerID:t.ContainerID,ResourceType:resource,ResourceID:id,Actor:actor,Action:action,State:"queued",CreatedAt:now}
@@ -131,7 +135,7 @@ func(m *Management) ClaimScheduledTask(ctx context.Context)(ScheduledTask,error)
  now:=m.store.now().UTC();token:=uuid.NewString();until:=now.Add(TaskClaimTTL)
  var t ScheduledTask
  err:=m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
-  r:=tx.Exec("UPDATE fleet_scheduled_tasks SET state = ?, lease_token = ?, lease_until = ?, attempts = attempts + 1 WHERE id = (SELECT q.id FROM fleet_scheduled_tasks q WHERE q.state = ? AND q.run_at <= ? AND q.deadline > ? AND q.attempts < ? AND NOT EXISTS (SELECT 1 FROM fleet_scheduled_tasks a WHERE a.node_id = q.node_id AND (a.state IN ('claimed','dispatching') OR (a.state = 'unknown' AND a.acknowledged = ?))) AND (SELECT COUNT(*) FROM fleet_scheduled_tasks WHERE state IN ('claimed','dispatching')) < ? ORDER BY q.run_at, q.created_at, q.id LIMIT 1) AND state = ?","claimed",token,until,"queued",now,now,taskMaxAttempts,false,TaskSchedulerConcurrency,"queued")
+  r:=tx.Exec("UPDATE fleet_scheduled_tasks SET state = ?, lease_token = ?, lease_until = ?, attempts = attempts + 1 WHERE id = (SELECT q.id FROM fleet_scheduled_tasks q WHERE q.state = ? AND q.run_at <= ? AND q.deadline > ? AND q.attempts < ? AND (q.depends_on = '' OR EXISTS (SELECT 1 FROM fleet_scheduled_tasks d WHERE d.id = q.depends_on AND d.batch_id = q.batch_id AND d.state = 'confirmed')) AND NOT EXISTS (SELECT 1 FROM fleet_scheduled_tasks a WHERE a.node_id = q.node_id AND (a.state IN ('claimed','dispatching') OR (a.state = 'unknown' AND a.acknowledged = ?))) AND (SELECT COUNT(*) FROM fleet_scheduled_tasks WHERE state IN ('claimed','dispatching')) < ? ORDER BY q.run_at, q.created_at, q.id LIMIT 1) AND state = ?","claimed",token,until,"queued",now,now,taskMaxAttempts,false,TaskSchedulerConcurrency,"queued")
   if r.Error!=nil{return r.Error}
   if r.RowsAffected!=1{return ErrNotFound}
   return tx.Where("lease_token = ? AND state = ?",token,"claimed").Take(&t).Error

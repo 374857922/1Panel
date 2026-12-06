@@ -18,6 +18,7 @@ import(
 type ScheduledPolicyRequest struct{
  RequestID string `json:"requestId"`
  Action string `json:"action"`
+ Confirm bool `json:"confirm,omitempty"`
  Targets []ScheduledTarget `json:"targets"`
  RunAt *time.Time `json:"runAt,omitempty"`
  IntervalSeconds int `json:"intervalSeconds"`
@@ -47,9 +48,15 @@ func(m *Management) CreateTaskPolicy(ctx context.Context,actor string,req Schedu
  var out ScheduledPolicy
  if !validActor(actor)||!validID(req.RequestID)||req.IntervalSeconds<300||req.IntervalSeconds>30*86400||len(req.Targets)==0||len(req.Targets)>MaxBatchNodes{return out,ErrInvalidInput}
  seen:=map[string]bool{}
- for _,t:=range req.Targets{
+ native:=req.Action=="backup.create"
+ if native&&!req.Confirm{return out,ErrInvalidInput}
+ for i,t:=range req.Targets{
   k:=t.NodeID+":"+t.ContainerID
-  if len(t.Body)!=0||!validID(t.NodeID)||seen[k]||!(fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}).Valid(){return out,ErrInvalidInput}
+  if !validID(t.NodeID)||seen[k]{return out,ErrInvalidInput}
+  if native{
+   if t.ContainerID!=""{return out,ErrInvalidInput}
+   b,e:=CanonicalNativeTaskReference(req.Action,t.Body);if e!=nil{return out,e};req.Targets[i].Body=b
+  }else if len(t.Body)!=0||!(fleet.ContainerAction{ID:t.ContainerID,Action:req.Action}).Valid(){return out,ErrInvalidInput}
   seen[k]=true
  }
  if req.RunAt!=nil{v:=req.RunAt.UTC();req.RunAt=&v}
@@ -125,7 +132,7 @@ func(m *Management) MaterializeTaskPolicy(ctx context.Context)error{
   var targets []policyTarget
   if json.Unmarshal(p.Targets,&targets)!=nil||len(targets)==0||len(targets)!=p.TargetCount{return update("stopped","POLICY_INVALID",p.LastBatchID)}
   policyID,e:=uuid.Parse(p.ID);if e!=nil||policyID==uuid.Nil{return update("stopped","POLICY_INVALID",p.LastBatchID)}
-  req:=ScheduledBatchRequest{RequestID:uuid.NewSHA1(policyID,[]byte(strconv.FormatInt(p.NextAt.UnixNano(),10))).String(),Action:p.Action}
+  req:=ScheduledBatchRequest{RequestID:uuid.NewSHA1(policyID,[]byte(strconv.FormatInt(p.NextAt.UnixNano(),10))).String(),Action:p.Action,Confirm:p.Action=="backup.create"}
   for _,t:=range targets{
    var n Node
    e:=tx.Where("id = ? AND state = ? AND probe_generation = ?",t.NodeID,Approved,t.Generation).Take(&n).Error

@@ -5,6 +5,7 @@ import (
  "encoding/json"
  "errors"
  "net/http"
+ "strings"
  "time"
 
  "github.com/1Panel-dev/1Panel/core/utils/fleet"
@@ -51,6 +52,22 @@ func(a API) executeNativeScheduledTask(parent context.Context,t registry.Schedul
   var account uint64;_ = json.Unmarshal(payload["downloadAccountID"],&account)
   found:=false;for _,o:=range opts{if o.ID==account{found=true}}
   if !found{end();state,code="rejected","BACKUP_ACCOUNT_NOT_FOUND";return nil}
+  // Bind the requested file to a real record on this node before restore.
+  // Bounded search; an old record outside the window requires direct review.
+  var recordID uint64
+  _=json.Unmarshal(payload["backupRecordID"],&recordID)
+  matched:=false
+  for page:=1;page<=5&&!matched;page++{
+   query,_:=json.Marshal(map[string]any{"page":page,"pageSize":100,"type":stringField(payload,"type"),"name":stringField(payload,"name"),"detailName":stringField(payload,"detailName")})
+   var records struct{Total int;Items []struct{ID uint64;DownloadAccountID uint64;FileDir string;FileName string;Status string}}
+   if e:=nativeJSON(check,client.Client,ep,t.Actor,http.MethodPost,"/api/v2/backups/record/search",query,&records);e!=nil{end();return nil}
+   for _,record:=range records.Items{
+    file:=strings.TrimRight(record.FileDir,"/")+"/"+record.FileName
+    if record.ID==recordID&&record.DownloadAccountID==account&&(file==stringField(payload,"file")||strings.TrimPrefix(file,"/")==stringField(payload,"file"))&&record.Status=="Success"{matched=true;break}
+   }
+   if len(records.Items)<100||page*100>=records.Total{break}
+  }
+  if !matched{end();state,code="rejected","BACKUP_RECORD_NOT_VERIFIED";return nil}
  }
  end()
  tracked:=nativeTaskExpected(t.Action,payload)

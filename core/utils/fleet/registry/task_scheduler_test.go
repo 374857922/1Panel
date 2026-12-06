@@ -118,3 +118,38 @@ func TestSchedulerHeartbeatFencing(t *testing.T){
  if e=m.ExpireScheduledTasks(ctx);e!=nil{t.Fatal(e)}
  rows,e=m.ScheduledTasks(ctx,req.RequestID,"","",100);if e!=nil||rows[0].State!="unknown"{t.Fatal("expired dispatch was not quarantined",rows,e)}
 }
+
+func TestNativeScheduledReferencesAndOrdering(t *testing.T){
+ m,nodes,_:=schedulerFixture(t);ctx:=context.Background()
+ req:=ScheduledBatchRequest{RequestID:uuid.NewString(),Action:"app.operate",Confirm:true,Sequential:true}
+ body:=[]byte("{\"installId\":1,\"operate\":\"upgrade\",\"expectedName\":\"redis\",\"expectedAppKey\":\"redis\",\"expectedVersion\":\"7.0\",\"targetVersion\":\"7.2\"}")
+ req.Targets=[]ScheduledTarget{{NodeID:nodes[0].ID,Body:body},{NodeID:nodes[1].ID,Body:body}}
+ tasks,e:=m.EnqueueScheduledBatch(ctx,"admin",req);if e!=nil||len(tasks)!=2{t.Fatal("native enqueue",e)}
+ if tasks[1].DependsOn!=tasks[0].ID{t.Fatal("dependency missing")}
+ first,e:=m.ClaimScheduledTask(ctx);if e!=nil||first.ID!=tasks[0].ID{t.Fatal("out of order",e)}
+ if _,e=m.ClaimScheduledTask(ctx);!errors.Is(e,ErrNotFound){t.Fatal("successor claimed before proof",e)}
+ if e=m.DispatchScheduledTask(ctx,first);e!=nil{t.Fatal(e)}
+ first.State="dispatching"
+ if e=m.FinishScheduledTask(ctx,first,"unknown","LOST_RESPONSE");e!=nil{t.Fatal(e)}
+ if _,e=m.ClaimScheduledTask(ctx);!errors.Is(e,ErrNotFound){t.Fatal("unknown predecessor bypassed",e)}
+ if e=m.ReconcileNativeScheduledProof(ctx,first,"confirmed");e!=nil{t.Fatal(e)}
+ next,e:=m.ClaimScheduledTask(ctx);if e!=nil||next.ID!=tasks[1].ID{t.Fatal("successor not released",e)}
+ op,e:=m.Operation(ctx,first.NodeID,first.ID);if e!=nil||op.State!="confirmed"||op.ResourceID!=first.ID||op.ResourceType!="app"{t.Fatal("native operation not reconciled",op,e)}
+}
+func TestNativeReferencesRejectSecrets(t *testing.T){
+ for _,tc:=range []struct{action,body string}{
+  {"app.install","{\"name\":\"redis\",\"appKey\":\"redis\",\"version\":\"7\",\"params\":{\"password\":\"secret\"}}"},
+  {"compose.create","{\"name\":\"x\",\"from\":\"edit\",\"file\":\"secret\"}"},
+  {"backup.create","{\"type\":\"app\",\"name\":\"x\",\"secret\":\"secret\"}"},
+  {"backup.restore","{\"type\":\"app\",\"name\":\"x\",\"file\":\"backup.tar\",\"downloadAccountID\":1}"},
+  {"app.operate","{\"installId\":1,\"operate\":\"delete\"}"},
+ }{if _,e:=CanonicalNativeTaskReference(tc.action,[]byte(tc.body));!errors.Is(e,ErrInvalidInput){t.Fatal("unsafe reference accepted",tc.action,e)}}
+}
+func TestRecurringNativeBackup(t *testing.T){
+ m,nodes,_:=schedulerFixture(t);ctx:=context.Background()
+ req:=ScheduledPolicyRequest{RequestID:uuid.NewString(),Action:"backup.create",Confirm:true,IntervalSeconds:3600,Targets:[]ScheduledTarget{{NodeID:nodes[0].ID,Body:[]byte("{\"type\":\"app\",\"name\":\"redis\"}")}}}
+ p,e:=m.CreateTaskPolicy(ctx,"admin",req);if e!=nil{t.Fatal(e)}
+ if e=m.MaterializeTaskPolicy(ctx);e!=nil{t.Fatal(e)}
+ policies,e:=m.TaskPolicies(ctx,"",100);if e!=nil||len(policies)!=1||policies[0].ID!=p.ID||policies[0].LastBatchID==""{t.Fatal("native backup policy missing",e)}
+ task,e:=m.ClaimScheduledTask(ctx);if e!=nil||task.Action!="backup.create"||len(task.Body)==0{t.Fatal("backup not materialized",e)}
+}
