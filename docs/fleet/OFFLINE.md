@@ -77,3 +77,11 @@ sudo python3 native-upgrade-transaction.py rollback \
 ```
 
 Both subcommands record a private `TRANSACTION.json` summary inside the snapshot directory and never start services automatically.
+
+### beta.2 optional scheduler and lease configuration
+
+After verifying the upgraded Core and each Agent on a test cluster, install the trusted bundled `fleet-core-scheduler.conf` in the existing Core service's systemd drop-in directory (normally `/etc/systemd/system/1panel-core.service.d/`). Preserve existing CA and control-plane settings. Run daemon-reload and restart Core during a maintenance window. Verify monitoring and grant refresh before enabling Agent lease enforcement.
+
+For each upgraded Agent, install the bundled `fleet-agent-tasks.conf` and `fleet-agent-lease.conf` in `/etc/systemd/system/fleet-agent.service.d/`. If Docker management is needed, enable the existing Docker override separately. Do not replace an administrator's drop-ins without review. Reload systemd, restart that Agent and confirm its pinned connectivity and live authorization before continuing. Keep the persistent receipt directory `/var/lib/1panel-fleet-tasks` protected and backed up. Use the task center to test a non-critical container before scheduling production work. Core must be running with AUTHORIZATION_LEASES before Agent REQUIRE_LEASE; otherwise managed actions fail closed.
+
+Rollback: stop writers, restore the matching pre-upgrade cold database/binary snapshot and backed-up service configuration (including drop-ins), then validate connectivity. Preserve audit and execution receipts separately; never re-dispatch a previously uncertain task simply because a snapshot was restored. Do not retire the old CA using beta.2.

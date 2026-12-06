@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'feat/fleet-multi-node'
+      - 'release/fleet-beta.2'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -89,3 +90,29 @@ jobs:
           else
             gh release create "$TAG" dist/1panel-fleet-linux-all-* --verify-tag --title "1Panel Fleet $TAG (Universal amd64 + arm64)" --generate-notes
           fi
+
+      - name: Publish tested Fleet beta.2 candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/fleet-beta.2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.1.0-fleet-beta.2
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          archive="dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz"
+          sha256sum -c "$archive.sha256"
+          # Never move an existing tag or replace an existing release asset.
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; not replacing any assets."
+            exit 0
+          fi
+          gh release create "$TAG" "$archive" "$archive.sha256" --verify-tag --prerelease \
+            --title "1Panel Fleet v0.1.0-fleet-beta.2 (Universal amd64 + arm64)" \
+            --notes-file docs/fleet/RELEASE_BETA2.md
