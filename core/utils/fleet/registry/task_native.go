@@ -5,6 +5,7 @@ import (
  "context"
  "encoding/json"
  "io"
+ "regexp"
  "strings"
  "time"
 
@@ -15,6 +16,7 @@ import (
 // encryption secrets or arbitrary native request bodies. The target's
 // existing files, app store and backup accounts provide execution inputs.
 type NativeTaskReference struct {
+ Digest string `json:"digest,omitempty"`
  Name string `json:"name,omitempty"`
  From string `json:"from,omitempty"`
  Path string `json:"path,omitempty"`
@@ -45,11 +47,13 @@ func NativeScheduledResource(action string)string{
  case "compose.create","compose.deploy","compose.operate":return "compose"
  case "app.install","app.operate":return "app"
  case "backup.create","backup.restore":return "backup"
+ case "release.distribute":return "release"
  default:return ""
  }
 }
 // Strict per-action field selection rejects unexpected or secret-bearing
 // fields even if the original native API would ignore them.
+var releaseTaskDigest=regexp.MustCompile("^[0-9a-f]{64}$")
 func CanonicalNativeTaskReference(action string,raw json.RawMessage)(json.RawMessage,error){
  if len(raw)==0||len(raw)>8192||NativeScheduledResource(action)==""{return nil,ErrInvalidInput}
  var p NativeTaskReference
@@ -60,6 +64,9 @@ func CanonicalNativeTaskReference(action string,raw json.RawMessage)(json.RawMes
  if json.Unmarshal(raw,&keys)!=nil||keys==nil{return nil,ErrInvalidInput}
  var allowed string
  switch action{
+ case "release.distribute":
+  allowed="digest"
+  if !releaseTaskDigest.MatchString(p.Digest){return nil,ErrInvalidInput}
  case "compose.create","compose.deploy":
   allowed="name from path template"
   if !nativeRefText(p.Name,128)||!(p.From=="path"&&nativeRefPath(p.Path)&&p.Template==0||p.From=="template"&&p.Template>0&&p.Path==""){return nil,ErrInvalidInput}

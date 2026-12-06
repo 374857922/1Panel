@@ -9,6 +9,7 @@ import(
  "io"
  "mime/multipart"
  "net/http"
+ "strings"
 )
 
 const ReleaseImportPath="/fleet/v1/releases/import"
@@ -34,15 +35,20 @@ func WrapReleaseImport(p Pairing,check PeerAuthorizer,next http.Handler,cache Re
   w.Header().Set("Cache-Control","no-store")
   if r.URL.RawPath!=""||r.URL.RawQuery!=""||r.Header.Get("Upgrade")!=""{http.NotFound(w,r);return}
   if r.Method==http.MethodGet&&r.ContentLength==0&&len(r.TransferEncoding)==0{
+   if r.URL.Path!=ReleaseImportPath{
+    id:=strings.TrimPrefix(r.URL.Path,ReleaseImportPath+"/")
+    m,_,f,e:=cache.OpenVerifiedBundle(r.Context(),id);if e!=nil{http.Error(w,"release not verified",404);return};f.Close()
+    w.Header().Set("Content-Type","application/json");_ = json.NewEncoder(w).Encode(m);return
+   }
    v,e:=cache.List();if e!=nil{http.Error(w,"release cache unavailable",503);return}
    w.Header().Set("Content-Type","application/json");_ = json.NewEncoder(w).Encode(v);return
   }
-  if r.Method!=http.MethodPost{http.NotFound(w,r);return}
+  if r.Method!=http.MethodPost||r.URL.Path!=ReleaseImportPath{http.NotFound(w,r);return}
   m,e:=ImportReleaseRequest(w,r,cache);if e!=nil{http.Error(w,"release import rejected",409);return}
   w.Header().Set("Content-Type","application/json");_ = json.NewEncoder(w).Encode(m)
  }),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
  return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-  if r.URL.Path==ReleaseImportPath{route.ServeHTTP(w,r);return}
+  if r.URL.Path==ReleaseImportPath||strings.HasPrefix(r.URL.Path,ReleaseImportPath+"/"){route.ServeHTTP(w,r);return}
   next.ServeHTTP(w,r)
  })
 }
@@ -76,4 +82,15 @@ func RemoteImportRelease(ctx context.Context,client *http.Client,ep AgentEndpoin
  var confirmed ReleaseManifest
  if e!=nil||len(data)>MaxReleaseManifest||json.Unmarshal(data,&confirmed)!=nil||confirmed.SHA256!=m.SHA256||confirmed.Version!=m.Version||confirmed.Revision!=m.Revision{return ErrReleaseInvalid}
  return nil
+}
+
+func RemoteReleaseProof(ctx context.Context,client *http.Client,ep AgentEndpoint,id string)(ReleaseManifest,error){
+ var m ReleaseManifest
+ if !validLeaseHex(id){return m,ErrReleaseInvalid}
+ req,e:=http.NewRequestWithContext(ctx,http.MethodGet,ep.URL()+ReleaseImportPath+"/"+id,nil);if e!=nil{return m,e}
+ resp,e:=client.Do(req);if e!=nil{return m,e};defer resp.Body.Close()
+ if resp.StatusCode!=200{return m,ErrReleaseInvalid}
+ raw,e:=io.ReadAll(io.LimitReader(resp.Body,MaxReleaseManifest+1))
+ if e!=nil||len(raw)>MaxReleaseManifest||json.Unmarshal(raw,&m)!=nil||m.SHA256!=id{return ReleaseManifest{},ErrReleaseInvalid}
+ return m,nil
 }

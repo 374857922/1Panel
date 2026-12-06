@@ -30,12 +30,14 @@
             <el-table-column label="大小" width="115"><template #default="{ row }">{{ (row.size / 1048576).toFixed(1) }} MiB</template></el-table-column>
         </el-table>
         <h4>完整升级包分发（不安装）</h4>
-        <p>可混合选择 AMD64 和 ARM64 节点；节点自行再次验签，缓存完整升级包供独立 Updater 使用。</p>
+        <p>可混合选择 AMD64 和 ARM64 节点；节点再次验签，缓存完整升级包。后台任务可在集群任务中心查看，关闭页面不会取消。</p>
         <div class="toolbar">
             <el-select v-model="distributionTargets" multiple filterable collapse-tags placeholder="选择分发节点" style="min-width:260px" :disabled="busy"><el-option v-for="n in nodes" :key="n.nodeId" :label="n.name + ' / ' + (n.arch || '未知架构')" :value="n.nodeId" /></el-select>
             <el-button :disabled="busy" @click="loadNodes">读取节点</el-button>
-            <el-button type="primary" :disabled="busy || !selected || !distributionTargets.length || distributionTargets.length > 16" @click="distribute">分发完整升级包</el-button>
+            <el-button type="primary" :disabled="busy || !selected || !distributionTargets.length || distributionTargets.length > 16" @click="distribute">加入后台分发队列</el-button>
         </div>
+        <p v-if="distributionBatch">后台分发批次：{{ distributionBatch }}，请在持久化任务中心查看。</p>
+        <p v-if="distributionRequest">上次提交未确认；再次点击分发将重试原请求 {{ distributionRequest.id }}，不会创建重复任务。</p>
         <h4>子节点 Fleet Agent 升级</h4>
         <p>一次选择同一架构的节点，逐个升级，失败即停止。不会升级原生 Agent。执行依赖当前请求，关闭页面可能造成结果未确认。</p>
         <div class="toolbar">
@@ -55,7 +57,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { fleetReleaseStatus, fleetOnlineReleases, fleetUploadRelease, fleetDownloadRelease, fleetCachedAgentUpgrade, fleetDistributeRelease, fleetResourceInventory, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+import { fleetReleaseStatus, fleetOnlineReleases, fleetUploadRelease, fleetDownloadRelease, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetResourceInventory, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{version:[string]}>();
 const busy = ref(false);
@@ -70,6 +72,8 @@ const archive = ref<File>();
 const nodes = ref<FleetResourceNode[]>([]);
 const targets = ref<string[]>([]);
 const distributionTargets = ref<string[]>([]);
+const distributionRequest = ref<{ id: string; digest: string; targets: string[] }>();
+const distributionBatch = ref('');
 const arch = ref('amd64');
 const checked = ref(false);
 const results = ref<FleetBatchOperationResult[]>([]);
@@ -103,7 +107,13 @@ const loadNodes = () => perform(async () => {
 async function distribute() {
     if (!selected.value || !distributionTargets.value.length) return;
     try { await ElMessageBox.confirm('确认分发完整升级包？只缓存，不安装。', '分发确认', { type: 'warning' }); } catch { return; }
-    await perform(async () => { results.value = (await fleetDistributeRelease(selected.value!.sha256, distributionTargets.value)).data; });
+    if (!distributionRequest.value) distributionRequest.value = { id: crypto.randomUUID(), digest: selected.value.sha256, targets: [...distributionTargets.value] };
+    await perform(async () => {
+        const request = distributionRequest.value!;
+        const { data } = await fleetQueueReleaseDistribution(request.digest, request.id, request.targets);
+        distributionBatch.value = data.batchId;
+        distributionRequest.value = undefined;
+    });
 }
 async function upgrade(dryRun: boolean) {
     if (!selected.value || !targets.value.length || (!dryRun && !checked.value)) return;

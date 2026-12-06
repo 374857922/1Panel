@@ -512,3 +512,7 @@ export const fleetCachedAgentUpgrade = (digest: string, arch: string, targets: s
 export const fleetDistributeRelease = (digest: string, targets: string[]) =>
     http.postWithConfig<FleetBatchOperationResult[]>(prefix + '/releases/' + encodeURIComponent(digest) + '/distribute',
         { targets, confirm: true }, { ...cfg, timeout: 5400000 });
+
+export const fleetQueueReleaseDistribution = (digest: string, requestId: string, targets: string[]) =>
+    http.postWithConfig<{ batchId: string; version: string; tasks: FleetScheduledTask[] }>(prefix + '/releases/' + encodeURIComponent(digest) + '/queue-distribution',
+        { requestId, targets, confirm: true }, { ...cfg, timeout: 60000 });
