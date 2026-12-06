@@ -200,6 +200,7 @@ export const fleetConsume = (token: string, csr: string) =>
     http.postWithConfig<FleetNode>(prefix + '/enrollments/consume', { token, csr }, cfg);
 
 export interface FleetSSHEnrollRequest {
+    resumeId?: string;
     name: string;
     endpoint: string;
     sshHost?: string;
@@ -217,7 +218,15 @@ export interface FleetSSHEnrollResult {
     node: FleetNode;
     probed: boolean;
     latencyMs: number;
+    transactionId?: string;
+    phase?: string;
 }
+export interface FleetSSHEnrollmentTransaction {
+    id: string; name: string; endpoint: string; sshHost: string; sshPort: number;
+    fingerprint: string; nodeId?: string; phase: string; state: string; updatedAt: string;
+}
+export const fleetSSHTransactions = () => http.get<FleetSSHEnrollmentTransaction[]>(prefix + '/enrollments/ssh/transactions', { limit: 50 }, cfg);
+export const fleetAbandonSSHTransaction = (id: string) => http.postWithConfig(prefix + '/enrollments/ssh/transactions/' + id + '/abandon', { confirm: true }, cfg);
 export const fleetQuickEnrollSSH = (payload: FleetSSHEnrollRequest) =>
     http.postWithConfig<FleetSSHEnrollResult>(prefix + '/enrollments/ssh', payload, { ...cfg, timeout: 300000 });
 

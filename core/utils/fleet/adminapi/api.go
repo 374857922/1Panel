@@ -38,6 +38,8 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/enrollments",a.invitations)
 	g.POST("/enrollments/consume",a.consume)
 	g.POST("/enrollments/ssh",a.quickEnrollSSH)
+	g.GET("/enrollments/ssh/transactions",a.sshTransactions)
+	g.POST("/enrollments/ssh/transactions/:id/abandon",a.abandonSSHTransaction)
 	g.POST("/enrollments/:id/revoke",a.revokeInvitation)
 	g.GET("/summary",a.summary)
 	g.GET("/groups",a.groups)

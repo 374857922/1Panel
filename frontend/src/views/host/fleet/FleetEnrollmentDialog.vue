@@ -17,6 +17,19 @@
                     class="ssh-error-alert"
                 />
                 <el-form :model="sshForm" label-width="112px" class="dialog-form">
+                    <el-form-item label="安装记录">
+                        <el-select v-model="sshForm.resumeId" placeholder="新建接入 / 选择未完成记录" clearable :disabled="busy" @change="selectTransaction">
+                            <el-option v-for="item in transactions" :key="item.id" :value="item.id"
+                                :label="item.name + ' · ' + item.phase + ' · ' + item.state" />
+                        </el-select>
+                        <el-button :disabled="busy" @click="loadTransactions">刷新</el-button>
+                        <div v-if="selectedTransaction" class="helper-text">
+                            {{ selectedTransaction.id }} · {{ selectedTransaction.phase }}
+                            <span v-if="!selectedTransaction.nodeId">（未完成注册，不可自动恢复，请先在目标机核查残留文件）</span>
+                            <el-button v-if="!selectedTransaction.nodeId && selectedTransaction.state === 'open'" link type="warning" :disabled="busy" @click="abandonTransaction">确认放弃记录</el-button>
+                        </div>
+                        <div v-if="transactionError" class="helper-text">{{ transactionError }}</div>
+                    </el-form-item>
                     <el-form-item label="节点名称" required>
                         <el-input v-model="sshForm.name" maxlength="64" placeholder="例如 edge-node-01" :disabled="busy" />
                     </el-form-item>
@@ -61,7 +74,7 @@
                     </el-form-item>
                     <el-form-item>
                         <el-button type="primary" :loading="busy" :disabled="busy || !canSubmitSSH" @click="submitSSH">
-                            一键自动接入
+                            {{ sshForm.resumeId ? '验证并恢复接入' : '一键自动接入' }}
                         </el-button>
                     </el-form-item>
                 </el-form>
@@ -115,7 +128,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { FleetSSHEnrollRequest } from '@/api/modules/fleet';
+import { fleetSSHTransactions, fleetAbandonSSHTransaction, type FleetSSHEnrollmentTransaction, type FleetSSHEnrollRequest } from '@/api/modules/fleet';
+import { ElMessageBox } from 'element-plus';
 
 defineProps<{ busy: boolean; sshError?: string }>();
 const emit = defineEmits<{
@@ -132,6 +146,7 @@ const enrollment = defineModel<{ name: string; endpoint: string; token: string; 
 const { t } = useI18n();
 const activeTab = ref<'ssh' | 'manual'>('ssh');
 const sshForm = reactive({
+    resumeId: '',
     name: '',
     endpoint: '',
     sshHost: '',
@@ -146,7 +161,36 @@ const sshForm = reactive({
     remark: '',
 });
 
+const transactions = ref<FleetSSHEnrollmentTransaction[]>([]);
+const transactionError = ref('');
+const selectedTransaction = computed(() => transactions.value.find((item) => item.id === sshForm.resumeId));
+async function loadTransactions() {
+    transactionError.value = '';
+    try { transactions.value = (await fleetSSHTransactions()).data.filter((item) => item.state === 'open'); }
+    catch { transactionError.value = '读取安装记录失败'; }
+}
+function selectTransaction(id: string) {
+    const item = transactions.value.find((v) => v.id === id);
+    if (!item) return;
+    sshForm.name = item.name;
+    sshForm.endpoint = item.endpoint;
+    sshForm.sshHost = item.sshHost;
+    sshForm.sshPort = item.sshPort;
+    sshForm.sshHostFingerprint = item.fingerprint;
+    sshForm.sshPassword = '';
+    sshForm.sshPrivateKey = '';
+    sshForm.sshPassphrase = '';
+}
+async function abandonTransaction() {
+    const item = selectedTransaction.value;
+    if (!item || item.nodeId) return;
+    try { await ElMessageBox.confirm('仅放弃未注册的安装记录，不会删除目标机文件或服务。请确认已人工检查残留状态。', '放弃安装记录', { type: 'warning' }); }
+    catch { return; }
+    try { await fleetAbandonSSHTransaction(item.id); sshForm.resumeId = ''; await loadTransactions(); }
+    catch { transactionError.value = '放弃记录失败'; }
+}
 const canSubmitSSH = computed(() => {
+    if (sshForm.resumeId && !selectedTransaction.value?.nodeId) return false;
     if (!sshForm.name.trim() || !sshForm.endpoint.trim() || !sshForm.sshUser.trim() || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(sshForm.sshHostFingerprint.trim())) return false;
     return sshForm.authMode === 'password'
         ? sshForm.sshPassword.length > 0
@@ -155,6 +199,8 @@ const canSubmitSSH = computed(() => {
 
 function resetSSH() {
     activeTab.value = 'ssh';
+    sshForm.resumeId = '';
+    void loadTransactions();
     sshForm.name = '';
     sshForm.endpoint = '';
     sshForm.sshHost = '';
@@ -176,6 +222,7 @@ function submitSSH() {
         endpoint = 'https://' + endpoint;
     }
     emit('quickEnroll', {
+        resumeId: sshForm.resumeId || undefined,
         name: sshForm.name.trim(),
         endpoint,
         sshHost: sshForm.sshHost.trim() || undefined,

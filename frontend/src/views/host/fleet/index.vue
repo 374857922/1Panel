@@ -1207,6 +1207,8 @@ function formatSSHEnrollError(err: unknown): string {
         SSH_EXISTING_BINARY_UNSAFE: '目标已有不安全的 Fleet Agent 文件，请在目标机检查文件归属及权限。',
         SSH_PREFLIGHT_FAILED: '系统工具不满足预检要求。',
         SSH_ENROLLMENT_BUSY: '已有 SSH 接入正在进行。',
+        SSH_RESUME_CONFLICT: '安装记录、节点身份或 SSH 指纹不匹配，禁止自动恢复。',
+        SSH_PAIRING_RECOVERY_CONFLICT: '目标配对状态无法确认，请检查原节点身份，禁止覆盖。',
         SSH_SERVICE_START_FAILED: '启动 fleet-agent.service 失败，请在目标机查看 journalctl -u fleet-agent.service。',
     };
     return (labels[code] || code || '一键接入失败，请检查 SSH 连接与主控日志。') + detail;
@@ -1224,7 +1226,7 @@ async function quickEnrollSSH(payload: FleetSSHEnrollRequest) {
         await openDetailAfterMutation(res.node.id);
         notice.value = res.probed
             ? `节点 ${res.node.name} 已自动完成证书签发、配对与启动，探测在线（${res.latencyMs} ms）。`
-            : `节点 ${res.node.name} 已自动完成证书签发与服务启动，但初次探测未通，请检查被控端防火墙是否放行该监听端口后点击「探测」。`;
+            : `节点 ${res.node.name} 已自动完成证书签发与服务启动，但初次探测未通，请检查防火墙，随后从 SSH 安装记录恢复验证。`;
     } catch (err) {
         sshEnrollError.value = formatSSHEnrollError(err);
     } finally {

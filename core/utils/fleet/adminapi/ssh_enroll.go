@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/utils/fleet"
-	"github.com/1Panel-dev/1Panel/core/utils/fleet/monitor"
 	"github.com/1Panel-dev/1Panel/core/utils/fleet/registry"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/ssh"
@@ -104,6 +103,7 @@ WantedBy=multi-user.target
 `
 
 type sshEnrollRequest struct {
+	ResumeID string `json:"resumeId"`
 	Name          string `json:"name"`
 	Endpoint      string `json:"endpoint"`
 	SSHHost       string `json:"sshHost"`
@@ -391,17 +391,19 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		fail(c, 503, "FLEET_CA_UNAVAILABLE")
 		return
 	}
-	caFP, err := fleet.CertificateFingerprint(ca.CertificatePEM())
-	if err != nil {
-		fail(c, 503, "FLEET_CA_UNAVAILABLE")
-		return
-	}
 
 	ctx := c.Request.Context()
 	who := actor(c)
 	if !sshEnrollmentLock.TryLock() { fail(c, 409, "SSH_ENROLLMENT_BUSY"); return }; defer sshEnrollmentLock.Unlock()
 
-	if err := a.Store.CheckSSHEnrollmentTarget(ctx,req.Name,endpoint.URL()); err != nil { result(c,nil,err); return }
+	var journal registry.SSHEnrollmentTransaction
+	if req.ResumeID!="" {
+		journal,err=a.Store.SSHEnrollment(ctx,req.ResumeID)
+		if err!=nil {result(c,nil,err);return}
+		if journal.State!="open" || journal.NodeID=="" || journal.Name!=req.Name || journal.Endpoint!=endpoint.URL() || journal.SSHHost!=req.SSHHost || journal.SSHPort!=req.SSHPort || journal.Fingerprint!=req.SSHHostFingerprint {
+			fail(c,409,"SSH_RESUME_CONFLICT");return
+		}
+	} else if err := a.Store.CheckSSHEnrollmentTarget(ctx,req.Name,endpoint.URL()); err != nil { result(c,nil,err); return }
 	addr := net.JoinHostPort(req.SSHHost, strconv.Itoa(req.SSHPort))
 	if err := a.Store.CheckSSHPin(ctx, addr, req.SSHHostFingerprint); err != nil { fail(c, 409, "SSH_HOST_KEY_CHANGED"); return }
 	sshClient, err := dialTargetSSH(ctx, req, func(fp string) error { return a.Store.PinSSHHost(ctx, addr, fp, who) })
@@ -412,6 +414,10 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	}
 	defer sshClient.Close()
 	if _, _, err := runSSHCommand(sshClient, `test "$(id -u)" = 0`, nil); err != nil { fail(c, 403, "SSH_SUDO_REQUIRED"); return }
+	if req.ResumeID!="" {
+		a.resumeSSHEnrollment(c,sshClient,journal,cp,ca,endpoint)
+		return
+	}
 	if _, _, err := runSSHCommand(sshClient, `test ! -e /etc/1panel/fleet-agent/agent-pairing.json && test ! -L /etc/1panel/fleet-agent/agent-pairing.json && test ! -e /etc/systemd/system/fleet-agent.service && test ! -L /etc/systemd/system/fleet-agent.service && ! systemctl is-active --quiet fleet-agent.service`, nil); err != nil { fail(c,409,"SSH_EXISTING_FLEET_INSTALLATION"); return }
 	if _, _, err := runSSHCommand(sshClient, `command -v systemctl >/dev/null && command -v mktemp >/dev/null && command -v install >/dev/null && command -v ln >/dev/null && test -r /etc/os-release`, nil); err != nil { fail(c,422,"SSH_PREFLIGHT_FAILED"); return }
 
@@ -434,6 +440,8 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		// Never execute an unexpected symlink or writable executable as root.
 		if _,_,err:=runSSHCommand(sshClient,`test ! -L /usr/local/sbin/fleet-agent && test -f /usr/local/sbin/fleet-agent && test "$(stat -c %u /usr/local/sbin/fleet-agent)" = 0 && test -z "$(find /usr/local/sbin/fleet-agent -maxdepth 0 -perm /022 -print)"`,nil);err!=nil{fail(c,409,"SSH_EXISTING_BINARY_UNSAFE");return}
 	}
+	journal,err=a.Store.BeginSSHEnrollment(ctx,who,req.Name,endpoint.URL(),req.SSHHost,req.SSHPort,req.SSHHostFingerprint)
+	if err!=nil {result(c,nil,err);return}
 	if _, _, err := runSSHCommand(sshClient, "test -S /etc/1panel/agent.sock", nil); err != nil {
 		// Refuse to overwrite an existing native installation with a missing socket.
 		if _, _, err := runSSHCommand(sshClient, `test ! -e /usr/local/bin/1panel-agent && test ! -L /usr/local/bin/1panel-agent && test ! -e /usr/local/bin/1pctl && test ! -L /usr/local/bin/1pctl && test ! -e /etc/systemd/system/1panel-agent.service && ! systemctl is-active --quiet 1panel-agent.service && test ! -e /opt/1panel/db`, nil); err != nil { fail(c,409,"SSH_EXISTING_NATIVE_INSTALLATION"); return }
@@ -479,6 +487,7 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		}
 	}
 
+	if err:=a.Store.AdvanceSSHEnrollment(ctx,who,journal.ID,"prepared","native_ready");err!=nil{result(c,nil,err);return}
 	// Step 3: generate or read CSR locally on target (private key remains on target).
 	csrCmd := `umask 077 && install -d -o root -g root -m 0700 /etc/1panel/fleet-agent && if [ -f /etc/1panel/fleet-agent/agent-identity.json ]; then /usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent csr; else /usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent init; fi`
 	csrStdout, _, err := runSSHCommand(sshClient, csrCmd, nil)
@@ -498,13 +507,14 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	// Validate CSR independently before writing any registry record.
 	_,fp,err:=fleet.ValidateEnrollmentCSR([]byte(csrResp.CSR))
 	if err!=nil || fp!=csrResp.Fingerprint {fail(c,409,"FLEET_CSR_FINGERPRINT_MISMATCH");return}
+	if err:=a.Store.AdvanceSSHEnrollment(ctx,who,journal.ID,"native_ready","csr_ready");err!=nil{result(c,nil,err);return}
 	// Step 4: issue invitation, consume CSR, verify fingerprint, approve & sign mTLS cert.
 	inv, err := a.Store.Issue(ctx, who, req.Name, endpoint.URL(), 5*time.Minute)
 	if err != nil {
 		result(c, nil, err)
 		return
 	}
-	node, err := a.Store.Consume(ctx, who, inv.Token, []byte(csrResp.CSR))
+	node, err := a.Store.ConsumeSSHEnrollment(ctx, who, journal.ID, inv.Token, []byte(csrResp.CSR))
 	if err != nil {
 		cleanup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),5*time.Second)
 		_ = a.Store.RevokeInvitation(cleanup,who,inv.Invitation.ID)
@@ -512,86 +522,7 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		result(c, nil, err)
 		return
 	}
-	committed := false
-	defer func(){ if !committed { cleanup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),5*time.Second); defer cancel(); _ = a.Store.Revoke(cleanup,who,node.ID) } }()
-	if csrResp.Fingerprint == "" || node.CSRFingerprint != csrResp.Fingerprint {
-		fail(c,409,"FLEET_CSR_FINGERPRINT_MISMATCH");return
-	}
-	if err := a.Store.Approve(ctx, who, node.ID, node.CSRFingerprint); err != nil {
-		result(c, nil, err)
-		return
-	}
-	if req.Group != "" || req.Remark != "" {
-		_ = a.Store.UpdateMetadata(ctx, who, node.ID, registry.Metadata{
-			DisplayName: req.Name,
-			Group:       req.Group,
-			Remark:      req.Remark,
-		})
-	}
-	certPEM, err := a.Store.IssueCertificate(ctx, who, node.ID, cp, ca, 90*24*time.Hour)
-	if err != nil {
-		result(c, nil, err)
-		return
-	}
-	clientPEM, err := a.PrepareClient(cp, node.ID, ca)
-	if err != nil {
-		fail(c, 503, "FLEET_CLIENT_UNAVAILABLE")
-		return
-	}
-	pairing := fleet.Pairing{
-		ControlPlaneID:   cp,
-		NodeID:           node.ID,
-		Endpoint:         endpoint.URL(),
-		CA:               string(ca.CertificatePEM()),
-		AgentCertificate: string(certPEM),
-		CoreCertificate:  string(clientPEM),
-		CAFingerprint:    caFP,
-	}
-	if _, err := pairing.Validate(caFP, time.Now()); err != nil {
-		fail(c, 409, "FLEET_CERTIFICATE_INVALID")
-		return
-	}
-	pairingBytes, err := json.Marshal(pairing)
-	if err != nil {
-		fail(c, 500, "FLEET_INTERNAL_ERROR")
-		return
-	}
-
-	// Step 5: install pairing JSON via stdin and activate hardened systemd service.
-	installCmd := fmt.Sprintf("umask 077 && test ! -e /etc/1panel/fleet-agent/agent-pairing.json && test ! -L /etc/1panel/fleet-agent/agent-pairing.json && /usr/local/sbin/fleet-agent -dir /etc/1panel/fleet-agent -ca-fingerprint %s install", caFP)
-	if _, _, err := runSSHCommand(sshClient, installCmd, bytes.NewReader(pairingBytes)); err != nil {
-		fail(c, 502, "SSH_PAIRING_INSTALL_FAILED")
-		return
-	}
-	serviceCmd := "set -C; umask 022 && cat > /etc/systemd/system/fleet-agent.service && chmod 0644 /etc/systemd/system/fleet-agent.service && systemctl daemon-reload && systemctl enable fleet-agent.service && systemctl restart fleet-agent.service && sleep 1 && systemctl is-active fleet-agent.service"
-	if _, _, err := runSSHCommand(sshClient, serviceCmd, strings.NewReader(fleetAgentServiceUnit)); err != nil {
-		fail(c, 502, "SSH_SERVICE_START_FAILED")
-		return
-	}
-
-	committed = true
-	// Step 6: immediate connectivity probe (with 1 brief retry while port binds).
-	refreshed, err := a.Store.Get(ctx, node.ID)
-	if err == nil {
-		node = refreshed
-	}
-	m := monitor.Monitor{Store: a.Store, LoadCA: a.LoadCA, LoadClient: a.LoadClient, OnHealthEvent: a.OnHealthEvent}
-	probed := false
-	var latencyMs int64
-	for attempt := 0; attempt < 2; attempt++ {
-		if healthStatus, probeErr := m.Probe(ctx, node); probeErr == nil {
-			probed = true
-			latencyMs = healthStatus.LatencyMs
-			break
-		}
-		time.Sleep(1500 * time.Millisecond)
-	}
-	if updated, err := a.Store.Get(ctx, node.ID); err == nil {
-		node = updated
-	}
-	ok(c, gin.H{
-		"node":      node,
-		"probed":    probed,
-		"latencyMs": latencyMs,
-	})
+	journal.NodeID=node.ID
+	journal.Phase="registered"
+	a.completeSSHEnrollment(c,sshClient,journal,node,cp,ca,endpoint,req.Group,req.Remark)
 }
