@@ -96,7 +96,7 @@ func (m *Management) ConsumeSSHEnrollment(ctx context.Context,actor,id,token str
 		n,e:=s.Consume(ctx,token,csr)
 		if e!=nil{return Node{},id,e}
 		if n.Name!=v.Name||n.Endpoint!=v.Endpoint{return Node{},id,ErrStateConflict}
-		e:=transition(s.db.Model(&SSHEnrollmentTransaction{}).Where("id = ? AND state = ? AND phase = ?",id,"open","csr_ready").Updates(map[string]any{"node_id":n.ID,"phase":"registered","updated_at":s.now().UTC()}))
+		e=transition(s.db.Model(&SSHEnrollmentTransaction{}).Where("id = ? AND state = ? AND phase = ?",id,"open","csr_ready").Updates(map[string]any{"node_id":n.ID,"phase":"registered","updated_at":s.now().UTC()}))
 		return n,id,e
 	})
 }
