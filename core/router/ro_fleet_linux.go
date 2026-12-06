@@ -25,7 +25,7 @@ func (FleetRouter) InitRouter(group *gin.RouterGroup){
 	if global.DB==nil{return}
 	r:=group.Group("fleet")
 	r.Use(middleware.SessionAuth(),middleware.PasswordExpired())
-	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,OnHealthEvent:helper.ReportFleetHealth,FileJobsEnabled:fleet.Env("MONITOR")=="true",TaskSchedulerEnabled:fleet.Env("MONITOR")=="true"&&fleet.Env("TASK_SCHEDULER")=="true",
+	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,OnHealthEvent:helper.ReportFleetHealth,ReleaseOffline:global.CONF.Base.IsOffline||fleet.Env("RELEASE_OFFLINE")=="true",FileJobsEnabled:fleet.Env("MONITOR")=="true",TaskSchedulerEnabled:fleet.Env("MONITOR")=="true"&&fleet.Env("TASK_SCHEDULER")=="true",
 		LoadCandidateCA:func()(string,*fleet.CertificateAuthority,error){
 			cp,dir:=fleet.Env("CONTROL_PLANE_ID"),fleet.Env("CA_NEXT_DIR")
 			if dir==""||dir==fleet.Env("CA_DIR"){return cp,nil,fleet.ErrInvalidCA}

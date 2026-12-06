@@ -26,6 +26,7 @@ done
 find core/cmd/server/web/assets -type f -name '*.js' -size +1024c -print -quit | grep -q . || { echo "No actual frontend JS assets." >&2; exit 1; }
 
 rev=$(git rev-parse HEAD)
+release_version=${FLEET_RELEASE_VERSION:-}
 mkdir -p build/offline dist
 stage=$(mktemp -d "$root/build/offline/.stage-all.XXXXXX")
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
@@ -33,8 +34,8 @@ trap 'rm -rf "$stage"' EXIT HUP INT TERM
 (
     cd "$root/core"
     for arch in amd64 arm64; do
-        CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' -o "$stage/1panel-core-linux-$arch" ./cmd/server
-        CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildVersion=$rev -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildRevision=$rev" -o "$stage/fleet-agent-linux-$arch" ./cmd/fleet-agent
+        CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetReleaseVersion=$release_version -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildRevision=$rev" -o "$stage/1panel-core-linux-$arch" ./cmd/server
+        CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildVersion=$rev -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetReleaseVersion=$release_version -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildRevision=$rev" -o "$stage/fleet-agent-linux-$arch" ./cmd/fleet-agent
         CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' -o "$stage/fleet-ca-linux-$arch" ./cmd/fleet-ca
     done
 )

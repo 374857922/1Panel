@@ -1,0 +1,101 @@
+<template>
+    <el-dialog v-model="visible" title="1Panel Fleet 集群升级中心" append-to-body width="min(1100px,96vw)" @open="refresh">
+        <el-alert title="本阶段支持签名升级包导入及 Fleet Agent 滚动升级。主控和原生 Agent 自动升级尚未开放；不会调用官方升级源。" type="warning" :closable="false" />
+        <p v-if="status">当前：{{ status.currentVersion || '未注入发行版本' }} · {{ status.arch }} · {{ status.revision }} · {{ status.offline ? '纯内网模式' : '在线 / 离线导入' }}</p>
+        <el-alert v-if="status && !status.cacheReady" title="请在主控配置签名公钥和独立 0700 升级包缓存目录（UPDATE_PUBKEY、RELEASE_DIR）。" type="error" :closable="false" />
+        <div class="toolbar">
+            <el-button :disabled="busy" @click="refresh">刷新本地缓存</el-button>
+            <el-button v-if="status && !status.offline" :disabled="busy" @click="online">检测 GitHub 版本</el-button>
+        </div>
+        <el-table v-if="remote.length && !status?.offline" :data="remote" max-height="180">
+            <el-table-column prop="version" label="发行版本" min-width="180" />
+            <el-table-column prop="channel" label="通道" width="95" />
+            <el-table-column label="签名清单" width="110"><template #default="{ row }">{{ row.signedManifestAvailable ? '待验证' : '无' }}</template></el-table-column>
+            <el-table-column prop="notes" label="更新说明" show-overflow-tooltip />
+            <el-table-column label="下载" width="130"><template #default="{ row }"><el-button link type="primary" :disabled="busy || !row.signedManifestAvailable || !status?.cacheReady" @click="download(row.version)">下载并验证</el-button></template></el-table-column>
+        </el-table>
+        <h4>手动上传（纯内网可用）</h4>
+        <div class="toolbar">
+            <label>签名清单 <input type="file" accept=".json" :disabled="busy" @change="choose($event, true)" /></label>
+            <label>双架构升级包 <input type="file" accept=".gz,.tgz" :disabled="busy" @change="choose($event, false)" /></label>
+            <el-button type="primary" :disabled="busy || !status?.cacheReady || !manifest || !archive" @click="upload">上传并验证</el-button>
+        </div>
+        <el-alert v-if="error" :title="error" type="error" :closable="false" />
+        <h4>已验证升级包</h4>
+        <el-table :data="status?.releases || []" highlight-current-row row-key="sha256" max-height="200" @current-change="selectRelease">
+            <el-table-column prop="version" label="版本" min-width="180" />
+            <el-table-column prop="revision" label="构建提交" show-overflow-tooltip />
+            <el-table-column label="大小" width="115"><template #default="{ row }">{{ (row.size / 1048576).toFixed(1) }} MiB</template></el-table-column>
+        </el-table>
+        <h4>子节点 Fleet Agent 升级</h4>
+        <p>一次选择同一架构的节点，逐个升级，失败即停止。不会升级原生 Agent。执行依赖当前请求，关闭页面可能造成结果未确认。</p>
+        <div class="toolbar">
+            <el-button :disabled="busy" @click="loadNodes">读取节点</el-button>
+            <el-select v-model="arch" style="width:150px" :disabled="busy" @change="targets = []; checked = false">
+                <el-option label="AMD64" value="amd64" /><el-option label="ARM64" value="arm64" />
+            </el-select>
+            <el-select v-model="targets" multiple filterable collapse-tags placeholder="选择同架构节点" style="min-width:260px" :disabled="busy" @change="checked = false">
+                <el-option v-for="n in nodes.filter(n => n.arch === arch)" :key="n.nodeId" :label="n.name + ' / ' + n.nodeId.slice(0,8)" :value="n.nodeId" />
+            </el-select>
+            <el-button :disabled="busy || !selected || !targets.length" @click="upgrade(true)">预检</el-button>
+            <el-button type="danger" :disabled="busy || !selected || !targets.length || !checked" @click="upgrade(false)">开始滚动升级</el-button>
+        </div>
+        <el-table v-if="results.length" :data="results"><el-table-column prop="nodeId" label="节点" /><el-table-column prop="state" label="状态" /><el-table-column prop="code" label="结果" /></el-table>
+    </el-dialog>
+</template>
+<script setup lang="ts">
+import { ref } from 'vue';
+import { ElMessageBox } from 'element-plus';
+import { fleetReleaseStatus, fleetOnlineReleases, fleetUploadRelease, fleetDownloadRelease, fleetCachedAgentUpgrade, fleetResourceInventory, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+const visible = defineModel<boolean>({ required: true });
+const emit = defineEmits<{version:[string]}>();
+const busy = ref(false);
+const error = ref('');
+const status = ref<FleetReleaseStatus>();
+const remote = ref<FleetOnlineRelease[]>([]);
+const selected = ref<FleetReleaseManifest>();
+const manifest = ref<File>();
+const archive = ref<File>();
+const nodes = ref<FleetResourceNode[]>([]);
+const targets = ref<string[]>([]);
+const arch = ref('amd64');
+const checked = ref(false);
+const results = ref<FleetBatchOperationResult[]>([]);
+async function perform(fn: () => Promise<void>) {
+    if (busy.value) return;
+    busy.value = true; error.value = '';
+    try { await fn(); } catch { checked.value = false; error.value = '操作未确认，请检查签名、缓存权限、节点状态与主控日志。不要盲目重试升级。'; }
+    finally { busy.value = false; }
+}
+async function readStatus() {
+    status.value = (await fleetReleaseStatus()).data;
+    emit('version', status.value.currentVersion || status.value.revision);
+    if (status.value.offline) remote.value = [];
+}
+const refresh = () => perform(readStatus);
+const online = () => perform(async () => { remote.value = (await fleetOnlineReleases()).data; });
+function choose(event: Event, isManifest: boolean) { const file = (event.target as HTMLInputElement).files?.[0]; if (isManifest) manifest.value = file; else archive.value = file; }
+function selectRelease(row: FleetReleaseManifest | null) { selected.value = row || undefined; checked.value = false; }
+const upload = () => perform(async () => { if (!manifest.value || !archive.value) return; await fleetUploadRelease(manifest.value, archive.value); await readStatus(); });
+const download = (version: string) => perform(async () => { await fleetDownloadRelease(version); await readStatus(); });
+const loadNodes = () => perform(async () => {
+    nodes.value = []; targets.value = []; checked.value = false;
+    let cursor = '';
+    for (let i=0; i<6; i++) {
+        const { data } = await fleetResourceInventory(cursor);
+        nodes.value.push(...data.nodes.filter(n => n.connectivity === 'online'));
+        if (!data.nextAfter || data.nextAfter === cursor) break;
+        cursor = data.nextAfter;
+    }
+});
+async function upgrade(dryRun: boolean) {
+    if (!selected.value || !targets.value.length || (!dryRun && !checked.value)) return;
+    if (!dryRun) { try { await ElMessageBox.confirm('确认逐个升级所选 Fleet Agent？原生 Agent 不会被替换。', '升级确认', { type: 'warning' }); } catch { return; } }
+    await perform(async () => {
+        checked.value = false;
+        results.value = (await fleetCachedAgentUpgrade(selected.value!.sha256, arch.value, targets.value, dryRun)).data;
+        checked.value = dryRun && results.value.length === targets.value.length && results.value.every(r => r.state === 'ready');
+    });
+}
+</script>
+<style scoped>.toolbar { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin:12px 0; }</style>

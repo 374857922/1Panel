@@ -23,6 +23,7 @@ import (
 	"github.com/1Panel-dev/1Panel/core/utils/controller"
 	"github.com/1Panel-dev/1Panel/core/utils/ctl_conf"
 	"github.com/1Panel-dev/1Panel/core/utils/files"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"github.com/1Panel-dev/1Panel/core/utils/req_helper"
 	upgradeUtil "github.com/1Panel-dev/1Panel/core/utils/upgrade"
 	"github.com/1Panel-dev/1Panel/core/utils/xpack"
@@ -89,6 +90,8 @@ func NewIUpgradeService() IUpgradeService {
 }
 
 func (u *UpgradeService) SearchUpgrade() (*dto.UpgradeInfo, error) {
+	// Fork builds must never consult the upstream update source.
+	if fleet.ManagedReleaseOnly(){return &dto.UpgradeInfo{},nil}
 	if global.CONF.Base.IsOffline {
 		return &dto.UpgradeInfo{}, nil
 	}
@@ -132,6 +135,7 @@ func (u *UpgradeService) SearchUpgrade() (*dto.UpgradeInfo, error) {
 }
 
 func (u *UpgradeService) LoadNotes(req dto.Upgrade) (string, error) {
+	if fleet.ManagedReleaseOnly(){return "",fmt.Errorf("use the Fleet release center")}
 	mode := global.CONF.Base.Mode
 	if strings.Contains(req.Version, "beta") {
 		mode = "beta"
@@ -144,6 +148,7 @@ func (u *UpgradeService) LoadNotes(req dto.Upgrade) (string, error) {
 }
 
 func (u *UpgradeService) Upgrade(req dto.Upgrade) error {
+	if fleet.ManagedReleaseOnly(){return fmt.Errorf("upstream upgrade disabled; use the Fleet release center")}
 	global.LOG.Info("start to upgrade now...")
 	itemArch, err := loadArch()
 	if err != nil {
@@ -276,6 +281,7 @@ func (u *UpgradeService) Upgrade(req dto.Upgrade) error {
 }
 
 func (u *UpgradeService) Rollback(req dto.OperateByID) error {
+	if fleet.ManagedReleaseOnly(){return fmt.Errorf("upstream rollback disabled; use a verified Fleet maintenance snapshot")}
 	log, _ := upgradeLogRepo.Get(repo.WithByID(req.ID))
 	if log.ID == 0 {
 		return buserr.New("ErrRecordNotFound")
@@ -298,6 +304,7 @@ type noteDetailHelper struct {
 }
 
 func (u *UpgradeService) LoadRelease() ([]dto.ReleasesNotes, error) {
+	if fleet.ManagedReleaseOnly(){return []dto.ReleasesNotes{},nil}
 	docSource, _ := settingRepo.GetValueByKey("DocSource")
 	lang, _ := settingRepo.GetValueByKey("Language")
 	var notes []dto.ReleasesNotes

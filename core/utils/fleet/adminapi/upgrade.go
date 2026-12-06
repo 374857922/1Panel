@@ -78,6 +78,10 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 	digest:=hex.EncodeToString(hash.Sum(nil))
 	artifactArch,err:=fleet.AgentArtifactArchitecture(tmpName);if err!=nil{fail(c,400,"FLEET_UPDATE_ARTIFACT_INVALID");return}
 	if !fleet.VerifyUpdateSignatureForPlatform(pub,version,digest,signature,"linux",artifactArch){fail(c,403,"FLEET_UPDATE_SIGNATURE_INVALID");return}
+	a.runAgentUpgrade(c,targets,dryRun,version,signature,tmpName,digest,size,artifactArch)
+}
+
+func(a API)runAgentUpgrade(c *gin.Context,targets []string,dryRun bool,version,signature,tmpName,digest string,size int64,artifactArch string){
 	seen:=map[string]bool{};nodes:=make([]registry.Node,len(targets))
 	for i,id:=range targets{if seen[id]{fail(c,400,"FLEET_INVALID_INPUT");return};seen[id]=true;n,h,e:=a.eligibleNode(c.Request.Context(),id,"agent-upgrade");if e!=nil||h.Health==nil||h.Health.OS!="linux"||h.Health.Arch!=artifactArch{fail(c,409,"FLEET_AGENT_UPGRADE_UNAVAILABLE_OR_ARCH_MISMATCH");return};nodes[i]=n}
 	// A cached heartbeat is insufficient: verify the actual Fleet binary

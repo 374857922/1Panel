@@ -486,3 +486,25 @@ export const fleetTaskPolicies = (before = '') =>
     http.get<FleetScheduledPolicy[]>(prefix + '/task-policies', { before, limit: 100 }, cfg);
 export const fleetStopTaskPolicy = (id: string) =>
     http.postWithConfig(prefix + '/task-policies/' + encodeURIComponent(id) + '/stop', { confirm: true }, cfg);
+
+export interface FleetReleaseManifest {
+    schema: number; repository: string; version: string; revision: string; channel: string;
+    createdAt: string; archive: string; sha256: string; size: number;
+    agents: { arch: string; sha256: string; size: number; signature: string }[];
+}
+export interface FleetReleaseStatus {
+    offline: boolean; configured: boolean; cacheReady: boolean; currentVersion: string; revision: string;
+    arch: string; releases: FleetReleaseManifest[];
+}
+export interface FleetOnlineRelease { version: string; channel: string; publishedAt: string; notes: string; signedManifestAvailable: boolean }
+export const fleetReleaseStatus = () => http.get<FleetReleaseStatus>(prefix + '/releases', {}, cfg);
+export const fleetOnlineReleases = () => http.get<FleetOnlineRelease[]>(prefix + '/releases/online', {}, { ...cfg, timeout: 15000 });
+export const fleetUploadRelease = (manifest: File, archive: File) => {
+    const form = new FormData(); form.append('manifest', manifest); form.append('archive', archive);
+    return http.postWithConfig<FleetReleaseManifest>(prefix + '/releases/upload', form, { ...cfg, timeout: 1200000 });
+};
+export const fleetDownloadRelease = (version: string) =>
+    http.postWithConfig<FleetReleaseManifest>(prefix + '/releases/download', { version }, { ...cfg, timeout: 1200000 });
+export const fleetCachedAgentUpgrade = (digest: string, arch: string, targets: string[], dryRun: boolean) =>
+    http.postWithConfig<FleetBatchOperationResult[]>(prefix + '/releases/' + encodeURIComponent(digest) + '/agent-upgrade',
+        { arch, targets, dryRun, confirm: !dryRun }, { ...cfg, timeout: 5400000 });

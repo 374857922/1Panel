@@ -26,6 +26,7 @@ type API struct {
 	Store *registry.Management
 	FileJobsEnabled bool
 	TaskSchedulerEnabled bool
+	ReleaseOffline bool
 	Authorize Authorize
 	LoadCA LoadCA
 	LoadCandidateCA LoadCA
@@ -101,6 +102,11 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/batch/docker/platform",a.imagePlatformCheck)
 	g.POST("/batch/native",a.batchNative)
 	g.POST("/batch/agent/upgrade",a.batchAgentUpgrade)
+	g.GET("/releases",a.releaseStatus)
+	g.GET("/releases/online",a.onlineReleases)
+	g.POST("/releases/upload",a.uploadRelease)
+	g.POST("/releases/download",a.downloadRelease)
+	g.POST("/releases/:digest/agent-upgrade",a.cachedAgentUpgrade)
 	g.POST("/transfer/file",a.transferFile)
 	g.GET("/transfer/file/jobs/:id",a.fileJob)
 	g.POST("/transfer/file/jobs/:id/cancel",a.cancelFileJob)
@@ -127,7 +133,8 @@ func (a API) guard(c *gin.Context){
 	if strings.HasSuffix(c.FullPath(),"/enrollments/ssh"){budget=5*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/docker/action")||strings.HasSuffix(c.FullPath(),"/batch/docker/action"){budget=90*time.Second}
 	if strings.HasSuffix(c.FullPath(),"/batch/native")||strings.HasSuffix(c.FullPath(),"/transfer/file"){budget=30*time.Minute}
-	if strings.HasSuffix(c.FullPath(),"/batch/agent/upgrade"){budget=90*time.Minute}
+	if strings.HasSuffix(c.FullPath(),"/batch/agent/upgrade")||strings.HasSuffix(c.FullPath(),"/:digest/agent-upgrade"){budget=90*time.Minute}
+	if strings.HasSuffix(c.FullPath(),"/releases/upload")||strings.HasSuffix(c.FullPath(),"/releases/download"){budget=20*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/batch/docker/platform"){budget=3*time.Minute}
 	ctx,cancel:=context.WithTimeout(c.Request.Context(),budget)
 	defer cancel()
