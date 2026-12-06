@@ -432,3 +432,30 @@ export const fleetGuardedFirewallUpdate = (
         payload,
         { ...cfg, timeout: 190000 },
     );
+
+export interface FleetCARollout {
+    id: string; controlPlaneId: string; oldFingerprint: string; newFingerprint: string;
+    state: string; endsAt: string; createdAt: string;
+}
+export interface FleetCARolloutNode {
+    rolloutId: string; nodeId: string; name: string; endpoint: string; oldFingerprint: string;
+    candidateFingerprint?: string; state: string; verifiedAt?: string;
+}
+export interface FleetCARolloutReadiness {
+    snapshot: number; verified: number; blocked: number; changed: number; untracked: number;
+    stale: number; preparationReady: boolean; retirementAllowed: boolean;
+}
+const caRolloutPath = (id: string) => prefix + '/ca/rollouts/' + encodeURIComponent(id);
+export const fleetCARollouts = () => http.get<FleetCARollout[]>(prefix + '/ca/rollouts', { limit: 100 }, cfg);
+export const fleetBeginCARollout = (oldFingerprint: string, newFingerprint: string, transition: Record<string, unknown>) =>
+    http.postWithConfig<FleetCARollout>(prefix + '/ca/rollouts', { confirm: true, oldFingerprint, newFingerprint, transition }, cfg);
+export const fleetCARolloutNodes = (id: string, after?: string) =>
+    http.get<FleetCARolloutNode[]>(caRolloutPath(id) + '/nodes', { limit: 100, after }, cfg);
+export const fleetCARolloutReadiness = (id: string) =>
+    http.get<FleetCARolloutReadiness>(caRolloutPath(id) + '/readiness', {}, cfg);
+export const fleetCancelCARollout = (id: string) =>
+    http.postWithConfig(caRolloutPath(id) + '/cancel', { confirm: true }, cfg);
+export const fleetStageCARollout = (id: string, nodeId: string) =>
+    http.postWithConfig<{ transition: Record<string, unknown>; pairing: FleetPairing }>(caRolloutPath(id) + '/nodes/' + encodeURIComponent(nodeId) + '/stage', { confirm: true }, cfg);
+export const fleetProbeCARollout = (id: string, nodeId: string) =>
+    http.postWithConfig(caRolloutPath(id) + '/nodes/' + encodeURIComponent(nodeId) + '/probe', { confirm: true }, cfg);

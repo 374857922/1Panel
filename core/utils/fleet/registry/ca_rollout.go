@@ -144,3 +144,41 @@ func(m *Management) CancelCARollout(ctx context.Context,actor,id string)error{
   return true,id,e
  });return err
 }
+
+
+// Readiness is a conservative preparation barrier, not permission to retire
+// the old root. Recompute against the current registry, never cached UI counts.
+type CARolloutReadiness struct{
+ Snapshot int64 `json:"snapshot"`
+ Verified int64 `json:"verified"`
+ Blocked int64 `json:"blocked"`
+ Changed int64 `json:"changed"`
+ Untracked int64 `json:"untracked"`
+ Stale int64 `json:"stale"`
+ PreparationReady bool `json:"preparationReady"`
+ RetirementAllowed bool `json:"retirementAllowed"`
+}
+func(m *Management) CARolloutReadiness(ctx context.Context,id string)(CARolloutReadiness,error){
+ var v CARolloutReadiness
+ if !validID(id){return v,ErrInvalidInput}
+ err:=m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
+  var p CARollout
+  if e:=tx.Where("id = ?",id).Take(&p).Error;e!=nil{return e}
+  now:=m.store.now().UTC()
+  rows:=func()*gorm.DB{return tx.Table("fleet_ca_rollout_nodes AS r").Where("r.rollout_id = ?",id)}
+  current:=func()*gorm.DB{return rows().Joins("LEFT JOIN fleet_nodes AS n ON n.id = r.node_id").Joins("LEFT JOIN fleet_agent_credentials AS c ON c.node_id = r.node_id")}
+  if e:=rows().Count(&v.Snapshot).Error;e!=nil{return e}
+  if e:=rows().Where("r.state = ?","blocked").Count(&v.Blocked).Error;e!=nil{return e}
+  if e:=current().Where("n.id IS NULL OR n.state <> ? OR n.endpoint <> r.endpoint OR c.node_id IS NULL OR c.fingerprint <> r.old_fingerprint OR c.not_after <= ? OR c.not_before > ?",Approved,now,now).Count(&v.Changed).Error;e!=nil{return e}
+  if e:=rows().Where("r.state = ? AND (r.verified_at IS NULL OR r.verified_at < ? OR r.verified_at > ?)","probe_verified",now.Add(-10*time.Minute),now).Count(&v.Stale).Error;e!=nil{return e}
+  if e:=current().Where("r.state = ? AND r.verified_at >= ? AND r.verified_at <= ? AND n.state = ? AND n.endpoint = r.endpoint AND c.fingerprint = r.old_fingerprint AND c.not_before <= ? AND c.not_after > ?","probe_verified",now.Add(-10*time.Minute),now,Approved,now,now).Count(&v.Verified).Error;e!=nil{return e}
+  if e:=tx.Table("fleet_nodes AS n").Where("n.state <> ? AND NOT EXISTS (SELECT 1 FROM fleet_ca_rollout_nodes AS r WHERE r.rollout_id = ? AND r.node_id = n.id)",Revoked,id).Count(&v.Untracked).Error;e!=nil{return e}
+  v.PreparationReady=p.State=="preparing"&&now.Before(p.EndsAt)&&v.Snapshot>0&&v.Verified==v.Snapshot&&v.Blocked==0&&v.Changed==0&&v.Untracked==0&&v.Stale==0
+  // Explicitly false until production cutover, signer migration and active
+  // new-root-only proof are implemented. An isolated probe is insufficient.
+  v.RetirementAllowed=false
+  return nil
+ })
+ if errors.Is(err,gorm.ErrRecordNotFound){err=ErrNotFound}
+ return v,err
+}

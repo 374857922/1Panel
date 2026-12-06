@@ -13,3 +13,5 @@ If automatic renewal is enabled, also pass -renewal-dir /var/lib/1panel-fleet-re
 POST /ca/rollouts/ID/nodes/NODE/probe {confirm:true} proves the staged leaf over a fresh candidate-pinned TLS connection to that fixed private IP/port, then records probe_verified. Stop the temporary listener. POST /ca/rollouts/ID/cancel {confirm:true} cancels Core authorization for the plan. The temporary listener ends on its own deadline or local Ctrl-C.
 
 A proof is not an active-root switch, old-root rejection proof, or retirement permission. Any node membership/pin changes require reconciliation. No automated production root switch, signer migration, or retirement is enabled. Do not delete old CA files.
+
+The certificate inventory now includes a CA preparation dialog. Readiness recomputes the full snapshot against current membership, active fingerprints, state and a ten-minute proof freshness window. New/untracked nodes, disabled or revoked nodes, changed active pins and stale proof prevent readiness. RetirementAllowed remains false even if all preparation probes pass. Cancel and recreate the plan after membership changes; there is no automatic bypass.

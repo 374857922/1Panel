@@ -93,3 +93,7 @@ func(a API) probeCARollout(c *gin.Context){
  if _,e=fleet.ProbeHealth(c.Request.Context(),client,target,p.NodeID);e!=nil{fail(c,502,"FLEET_CA_PROBE_FAILED");return}
  result(c,nil,a.Store.RecordCARolloutProbe(c.Request.Context(),actor(c),id,p.NodeID,fp))
 }
+
+func(a API) caRolloutReadiness(c *gin.Context){
+ v,err:=a.Store.CARolloutReadiness(c.Request.Context(),c.Param("id"));result(c,v,err)
+}

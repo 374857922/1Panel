@@ -37,6 +37,14 @@ func TestCARolloutJournal(t *testing.T){
  if e=m.AuthorizeCARolloutProbe(ctx,p.ID,n.ID,candidate.CandidateFingerprint);e!=nil{t.Fatal(e)}
  if e=m.RecordCARolloutProbe(ctx,"admin",p.ID,n.ID,candidate.CandidateFingerprint);e!=nil{t.Fatal(e)}
  rows,e:=m.CARolloutNodes(ctx,p.ID,"",100);if e!=nil||len(rows)!=1||rows[0].State!="probe_verified"||len(rows[0].Candidate)!=0{t.Fatal("proof not recorded or certificate leaked in list",e)}
+ ready,e:=m.CARolloutReadiness(ctx,p.ID);if e!=nil||!ready.PreparationReady||ready.RetirementAllowed{t.Fatal("incorrect preparation barrier",ready,e)}
+ // A new enrollment is not silently omitted from retirement assessment.
+ newInvite,e:=m.Issue(ctx,"admin","new-edge","https://10.0.0.3:9443",time.Minute);if e!=nil{t.Fatal(e)}
+ if _,e=m.Consume(ctx,"admin",newInvite.Token,csr);e!=nil{t.Fatal(e)}
+ ready,e=m.CARolloutReadiness(ctx,p.ID);if e!=nil||ready.Untracked!=1||ready.PreparationReady{t.Fatal("new node did not block readiness",ready,e)}
+ now=now.Add(11*time.Minute)
+ m.store.now=func()time.Time{return now}
+ ready,e=m.CARolloutReadiness(ctx,p.ID);if e!=nil||ready.Stale!=1||ready.PreparationReady{t.Fatal("stale proof did not block readiness",ready,e)}
  if e=m.SetEnabled(ctx,"admin",n.ID,false);e!=nil{t.Fatal(e)}
  if e=m.AuthorizeCARolloutProbe(ctx,p.ID,n.ID,candidate.CandidateFingerprint);e==nil{t.Fatal("disabled node allowed")}
  if e=m.CancelCARollout(ctx,"admin",p.ID);e!=nil{t.Fatal(e)}

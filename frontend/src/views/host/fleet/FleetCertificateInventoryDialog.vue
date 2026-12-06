@@ -16,6 +16,7 @@
                 />
             </el-select>
             <el-button :disabled="busy" @click="load(true)">{{ t('fleetDialogs.auditRefresh') }}</el-button>
+            <el-button @click="rolloutVisible = true">根 CA 轮换准备</el-button>
         </div>
         <el-alert
             v-if="ca"
@@ -65,6 +66,7 @@
             <el-button :loading="busy" @click="load(false)">{{ t('fleetDialogs.certificateLoadMore') }}</el-button>
         </template>
     </el-dialog>
+    <FleetCARolloutDialog v-model="rolloutVisible" />
 </template>
 
 <script setup lang="ts">
@@ -77,6 +79,8 @@ import {
     type FleetCertificateStatus,
 } from '@/api/modules/fleet';
 
+import FleetCARolloutDialog from './FleetCARolloutDialog.vue';
+const rolloutVisible = ref(false);
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ select: [nodeId: string] }>();
 const { t } = useI18n();
