@@ -165,7 +165,13 @@ func(m *Management) FinishScheduledTask(ctx context.Context,t ScheduledTask,stat
   if state!="confirmed"&&state!="unknown"{return ErrInvalidInput}
  }else{return ErrInvalidInput}
  if len(code)>64{return ErrInvalidInput}
- return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{return settleScheduled(tx,t,t.Actor,state,code,now,false)})
+ return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
+  // A worker that has lost its lease cannot settle a task even if the
+  // periodic expiration scan has not yet run. A receipt can still reconcile
+  // the unknown state through the separate proof path.
+  if e:=transition(tx.Model(&ScheduledTask{}).Where("id = ? AND state = ? AND lease_token = ? AND lease_until > ?",t.ID,t.State,t.LeaseToken,now).UpdateColumn("lease_token",gorm.Expr("lease_token")));e!=nil{return e}
+  return settleScheduled(tx,t,t.Actor,state,code,now,false)
+ })
 }
 func(m *Management) ExpireScheduledTasks(ctx context.Context)error{
  now:=m.store.now().UTC()

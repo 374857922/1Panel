@@ -38,5 +38,9 @@ func(m *Management) ReconcileScheduledProof(ctx context.Context,t ScheduledTask,
 func(m *Management) RenewScheduledClaim(ctx context.Context,t ScheduledTask)error{
  if !validID(t.ID)||!validID(t.LeaseToken)||(t.State!="claimed"&&t.State!="dispatching"){return ErrInvalidInput}
  now:=m.store.now().UTC()
- return transition(m.store.db.WithContext(ctx).Model(&ScheduledTask{}).Where("id = ? AND state = ? AND lease_token = ? AND lease_until > ? AND deadline > ?",t.ID,t.State,t.LeaseToken,now,now).Update("lease_until",now.Add(TaskClaimTTL)))
+ return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
+  // Invalidate heartbeats on disable/re-enrollment or a changed node pin.
+  if e:=transition(tx.Model(&ScheduledTask{}).Where("id = ? AND node_id = ? AND generation = ? AND state = ? AND lease_token = ? AND lease_until > ? AND deadline > ?",t.ID,t.NodeID,t.Generation,t.State,t.LeaseToken,now,now).Update("lease_until",now.Add(TaskClaimTTL)));e!=nil{return e}
+  return transition(tx.Model(&Node{}).Where("id = ? AND state = ? AND probe_generation = ?",t.NodeID,Approved,t.Generation).UpdateColumn("probe_generation",gorm.Expr("probe_generation")))
+ })
 }

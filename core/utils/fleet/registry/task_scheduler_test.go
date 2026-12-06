@@ -97,3 +97,24 @@ func TestScheduledReceiptProof(t *testing.T){
  list,e=m.PendingScheduledProofs(ctx,"",100);if e!=nil||len(list)!=0{t.Fatal("resolved task still pending",e)}
  if e=m.ReconcileScheduledProof(ctx,task,cp,r);!errors.Is(e,ErrStateConflict){t.Fatal("double proof accepted",e)}
 }
+
+func TestSchedulerHeartbeatFencing(t *testing.T){
+ m,nodes,now:=schedulerFixture(t);ctx:=context.Background()
+ req:=ScheduledBatchRequest{RequestID:uuid.NewString(),Action:"restart",Targets:[]ScheduledTarget{{NodeID:nodes[0].ID,ContainerID:strings.Repeat("c",64)}}}
+ if _,e:=m.EnqueueScheduledBatch(ctx,"admin",req);e!=nil{t.Fatal(e)}
+ task,e:=m.ClaimScheduledTask(ctx);if e!=nil{t.Fatal(e)}
+ if e=m.DispatchScheduledTask(ctx,task);e!=nil{t.Fatal(e)}
+ task.State="dispatching"
+ *now=now.Add(60*time.Second)
+ if e=m.RenewScheduledClaim(ctx,task);e!=nil{t.Fatal(e)}
+ *now=now.Add(40*time.Second)
+ if e=m.ExpireScheduledTasks(ctx);e!=nil{t.Fatal(e)}
+ rows,e:=m.ScheduledTasks(ctx,req.RequestID,"","",100);if e!=nil||len(rows)!=1||rows[0].State!="dispatching"{t.Fatal("renewed claim expired early",rows,e)}
+ if e=m.SetEnabled(ctx,"admin",task.NodeID,false);e!=nil{t.Fatal(e)}
+ if e=m.RenewScheduledClaim(ctx,task);!errors.Is(e,ErrStateConflict){t.Fatal("disabled node retained heartbeat",e)}
+ *now=now.Add(51*time.Second)
+ if e=m.FinishScheduledTask(ctx,task,"confirmed","");!errors.Is(e,ErrStateConflict){t.Fatal("expired worker settled before sweeper",e)}
+ if e=m.RenewScheduledClaim(ctx,task);!errors.Is(e,ErrStateConflict){t.Fatal("expired worker renewed",e)}
+ if e=m.ExpireScheduledTasks(ctx);e!=nil{t.Fatal(e)}
+ rows,e=m.ScheduledTasks(ctx,req.RequestID,"","",100);if e!=nil||rows[0].State!="unknown"{t.Fatal("expired dispatch was not quarantined",rows,e)}
+}
