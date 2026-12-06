@@ -44,7 +44,7 @@ func scanReleaseArchive(ctx context.Context,input io.Reader,outputs map[string]i
   if !releaseEntryName.MatchString(name)||seen[name]||(h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeRegA)||h.Size<0||h.Size>256<<20{return nil,ErrReleaseInvalid}
   seen[name]=true;total+=h.Size;if total>1<<30{return nil,ErrReleaseInvalid}
   arch,ok:=expected[name]
-  if name=="fleet-updater-linux-amd64"{arch,ok="amd64",true};if name=="fleet-updater-linux-arm64"{arch,ok="arm64",true}
+  if name=="fleet-updater-linux-amd64"||name=="fleet-release-linux-amd64"{arch,ok="amd64",true};if name=="fleet-updater-linux-arm64"||name=="fleet-release-linux-arm64"{arch,ok="arm64",true}
   if !ok{
    if h.Size>4<<20||!(name=="BUILD-INFO"||name=="README.md"||name=="SHA256SUMS"||strings.HasSuffix(name,".sh")||strings.HasSuffix(name,".service")||strings.HasSuffix(name,".conf")||strings.HasSuffix(name,".timer")||strings.HasSuffix(name,".py")){return nil,ErrReleaseInvalid}
    w:=io.Writer(io.Discard);if out:=outputs[name];out!=nil{w=out}
@@ -61,7 +61,7 @@ func scanReleaseArchive(ctx context.Context,input io.Reader,outputs map[string]i
   items=append(items,ReleaseBinary{Arch:arch,Name:name,SHA256:hex.EncodeToString(hash.Sum(nil)),Size:h.Size})
  }
  for name:=range expected{if !seen[name]{return nil,ErrReleaseInvalid}}
- if seen["fleet-updater-linux-amd64"]!=seen["fleet-updater-linux-arm64"]||!seen["BUILD-INFO"]||!seen["SHA256SUMS"]||!seen["README.md"]{return nil,ErrReleaseInvalid}
+ if seen["fleet-release-linux-amd64"]!=seen["fleet-release-linux-arm64"]||seen["fleet-updater-linux-amd64"]!=seen["fleet-updater-linux-arm64"]||!seen["BUILD-INFO"]||!seen["SHA256SUMS"]||!seen["README.md"]{return nil,ErrReleaseInvalid}
  for name:=range outputs{if !seen[name]{return nil,ErrReleaseInvalid}}
  return items,nil
 }

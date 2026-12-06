@@ -2,6 +2,8 @@ import hashlib
 import importlib.util
 import sqlite3
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -71,14 +73,17 @@ class NativeUpgradeTransactionTest(unittest.TestCase):
 
             # Simulate post-upgrade DB migration in WAL mode with uncommitted/new rows.
             core_db = dbdir / "core.db"
-            conn = sqlite3.connect(core_db)
-            try:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.execute("PRAGMA wal_autocheckpoint=0")
-                conn.execute("INSERT INTO example VALUES ('after-upgrade-bad')")
-                conn.commit()
-            finally:
-                conn.close()
+            # Last normal close checkpoints/removes WAL. Simulate a process
+            # exit without SQLite cleanup, leaving committed WAL sidecars.
+            subprocess.run([sys.executable, "-c", """
+import os, sqlite3, sys
+conn=sqlite3.connect(sys.argv[1])
+conn.execute("PRAGMA journal_mode=WAL")
+conn.execute("PRAGMA wal_autocheckpoint=0")
+conn.execute("INSERT INTO example VALUES ('after-upgrade-bad')")
+conn.commit()
+os._exit(0)
+""", str(core_db)], check=True)
             self.assertTrue((dbdir / "core.db-wal").exists())
 
             restored = tx.rollback_upgrade(snapshot_dir, base, check=lambda: None, binaries=bins)

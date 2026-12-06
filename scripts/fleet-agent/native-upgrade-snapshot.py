@@ -69,6 +69,10 @@ def sqlite_snapshot(source, target):
         with closing(sqlite3.connect(target, timeout=5)) as dst:
             src.backup(dst, pages=128, progress=progress, sleep=0.1)
             dst.commit()
+            # Store a standalone snapshot, not a WAL-mode database that may
+            # create fresh sidecars when later opened for integrity checks.
+            if dst.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete":
+                raise ValueError("cannot normalize snapshot journal mode")
             result = dst.execute("PRAGMA quick_check").fetchall()
             if result != [("ok",)]:
                 raise ValueError("SQLite snapshot integrity check failed")

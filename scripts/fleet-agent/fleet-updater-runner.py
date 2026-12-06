@@ -16,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
+from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -167,7 +169,10 @@ def health(cfg, services, bins, expected, seconds=90):
                     ready=False
                     break
                 with open("/proc/%d/exe"%pid,"rb") as exe:
-                    if hashlib.file_digest(exe,"sha256").hexdigest()!=expected[binary.name]:
+                    h=hashlib.sha256()
+                    for block in iter(lambda:exe.read(1024*1024),b""):
+                        h.update(block)
+                    if h.hexdigest()!=expected[binary.name]:
                         ready=False
                         break
             if ready and native_ready():
@@ -193,7 +198,7 @@ def core_scheduler_idle(cfg):
         return
     db=cfg["baseDir"]/"1panel"/"db"/"core.db"
     secure(db,file=True)
-    with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,timeout=5) as conn:
+    with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,timeout=5)) as conn:
         tables={row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "fleet_scheduled_tasks" in tables and conn.execute("SELECT 1 FROM fleet_scheduled_tasks WHERE state IN ('queued','claimed','dispatching') OR (state='unknown' AND acknowledged=0) LIMIT 1").fetchone():
             raise ValueError("Core scheduler not drained")
@@ -289,7 +294,39 @@ def run_one(cfg,path,job,snap,tx):
 def valid_job(job, path):
     return isinstance(job,dict) and ID.fullmatch(str(job.get("id",""))) and path.name==job["id"]+".json" and DIGEST.fullmatch(str(job.get("digest",""))) and isinstance(job.get("state"),str)
 
+def submit_local(cfg,digest):
+    if not DIGEST.fullmatch(digest):
+        raise ValueError("invalid archive digest")
+    # Root-only bootstrap admission. Verify the package using the same
+    # independent binary before writing a job, even on a beta.2 panel.
+    for path in cfg["jobDir"].glob("*.json"):
+        old=read_json(path)
+        if not valid_job(old,path) or old["state"] not in TERMINAL-{"unknown"}:
+            raise ValueError("pending or uncertain maintenance exists")
+    if len(list(cfg["jobDir"].glob("*.json")))>=128:
+        raise ValueError("maintenance journal full")
+    core_scheduler_idle(cfg)
+    out=subprocess.run([UPDATER,"-cache",str(cfg["cacheDir"]),"-pubkey-file",str(cfg["publicKeyFile"]),"list"],check=True,capture_output=True,text=True,timeout=60)
+    matches=[m for m in json.loads(out.stdout) if m["sha256"]==digest]
+    if len(matches)!=1:
+        raise ValueError("signed release not cached")
+    m=matches[0]
+    ledger=cfg["workDir"]/"installed.json"
+    current=read_json(ledger)["version"] if ledger.exists() else cfg["initialVersion"]
+    if version_key(m["version"])<=version_key(current):
+        raise ValueError("non-increasing release version")
+    now=int(time.time())
+    job={"id":str(uuid.uuid4()),"digest":digest,"version":m["version"],"revision":m["revision"],"state":"queued","createdAt":now,"updatedAt":now}
+    durable_json(cfg["jobDir"]/(job["id"]+".json"),job)
+    print(json.dumps(job))
+
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--submit",help="root-only bootstrap: enqueue an already verified cached digest")
+    parser.add_argument("--confirm-maintenance",action="store_true")
+    args=parser.parse_args()
+    if args.submit and not args.confirm_maintenance:
+        parser.error("explicit maintenance confirmation required")
     if os.geteuid()!=0:
         raise ValueError("root runner required")
     secure(HERE)
@@ -302,6 +339,11 @@ def main():
         try:
             fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
+            if args.submit:
+                raise ValueError("updater busy")
+            return
+        if args.submit:
+            submit_local(cfg,args.submit)
             return
         jobs=[]
         for path in sorted(cfg["jobDir"].glob("*.json")):

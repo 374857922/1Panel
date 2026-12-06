@@ -38,6 +38,7 @@ trap 'rm -rf "$stage"' EXIT HUP INT TERM
         CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildVersion=$rev -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetReleaseVersion=$release_version -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildRevision=$rev" -o "$stage/fleet-agent-linux-$arch" ./cmd/fleet-agent
         CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' -o "$stage/fleet-ca-linux-$arch" ./cmd/fleet-ca
         CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' -o "$stage/fleet-updater-linux-$arch" ./cmd/fleet-updater
+        CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' -o "$stage/fleet-release-linux-$arch" ./cmd/fleet-release
     done
 )
 (
@@ -52,7 +53,7 @@ cp docs/fleet/OFFLINE.md "$stage/README.md"
 printf 'revision=%s\nplatform=linux/all (amd64+arm64)\nkvm_amd64_sha256=%s\nkvm_arm64_sha256=%s\n' "$rev" "$expected_amd64" "$expected_arm64" > "$stage/BUILD-INFO"
 (
     cd "$stage"
-    sha256sum 1panel-core-linux-* 1panel-agent-linux-* fleet-agent-linux-* fleet-ca-linux-* fleet-updater-linux-* *.sh *.service *.conf *.timer *.py README.md BUILD-INFO > SHA256SUMS
+    sha256sum 1panel-core-linux-* 1panel-agent-linux-* fleet-agent-linux-* fleet-ca-linux-* fleet-updater-linux-* fleet-release-linux-* *.sh *.service *.conf *.timer *.py README.md BUILD-INFO > SHA256SUMS
     tar -czf "$root/dist/1panel-fleet-linux-all-$rev.tar.gz" .
 )
 sha256sum "dist/1panel-fleet-linux-all-$rev.tar.gz" > "dist/1panel-fleet-linux-all-$rev.tar.gz.sha256"
