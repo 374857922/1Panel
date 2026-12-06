@@ -9,6 +9,7 @@
             </el-select>
             <el-input v-model="nodeId" clearable placeholder="节点 UUID（可选）" :disabled="busy" @keyup.enter="reset" @clear="reset" />
             <el-button :disabled="busy" @click="reset">查询 / 刷新</el-button>
+            <el-button type="primary" @click="schedulerVisible = true">持久化任务调度</el-button>
         </div>
         <p class="hint">操作记录来自 Core 数据库，刷新浏览器后仍可查看。结果未知不代表失败；核对任务只查询原有任务，不重新执行部署、恢复或升级。</p>
         <el-alert v-if="error" :title="error" type="warning" :closable="false" />
@@ -63,12 +64,15 @@
         </template>
         <TaskLog ref="taskLog" width="75%" />
     </el-dialog>
+    <FleetTaskSchedulerDialog v-model="schedulerVisible" />
 </template>
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount } from 'vue';
 import TaskLog from '@/components/log/task/index.vue';
 import { fleetOperationPage, fleetReconcileNativeTask, fleetNodeDetail, fleetCancelFileJob, fleetResumeFileJob, fleetFileJob, type FleetOperationRow } from '@/api/modules/fleet';
 
+import FleetTaskSchedulerDialog from './FleetTaskSchedulerDialog.vue';
+const schedulerVisible = ref(false);
 const visible = defineModel<boolean>({ required: true });
 const items = ref<FleetOperationRow[]>([]);
 const busy = ref(false);
