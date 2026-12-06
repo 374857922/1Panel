@@ -460,14 +460,14 @@ export const fleetStageCARollout = (id: string, nodeId: string) =>
 export const fleetProbeCARollout = (id: string, nodeId: string) =>
     http.postWithConfig(caRolloutPath(id) + '/nodes/' + encodeURIComponent(nodeId) + '/probe', { confirm: true }, cfg);
 
-export interface FleetScheduledTarget { nodeId: string; containerId?: string; body?: Record<string, unknown> }
+export interface FleetScheduledTarget { nodeId: string; containerId?: string; body?: Record<string, unknown>; after?: number[] }
 export interface FleetScheduledTask {
-    id: string; batchId: string; nodeId: string; containerId?: string; action: string; dependsOn?: string;
+    id: string; batchId: string; nodeId: string; containerId?: string; action: string; dependsOn?: string; priority?: number;
     actor: string; state: string; attempts: number; runAt: string; deadline: string;
     code?: string; acknowledged: boolean; createdAt: string; finishedAt?: string;
 }
 export interface FleetScheduledRequest {
-    requestId: string; action: string; targets: FleetScheduledTarget[]; runAt?: string; confirm?: boolean; sequential?: boolean;
+    requestId: string; action: string; targets: FleetScheduledTarget[]; runAt?: string; confirm?: boolean; sequential?: boolean; priority?: number;
 }
 export const fleetEnqueueTasks = (request: FleetScheduledRequest) =>
     http.postWithConfig<FleetScheduledTask[]>(prefix + '/tasks', request, cfg);

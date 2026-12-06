@@ -23,12 +23,14 @@ type ScheduledTarget struct{
  NodeID string `json:"nodeId"`
  ContainerID string `json:"containerId,omitempty"`
  Body json.RawMessage `json:"body,omitempty"`
+ After []int `json:"after,omitempty"`
 }
 type ScheduledBatchRequest struct{
  RequestID string `json:"requestId"`
  Action string `json:"action"`
  Confirm bool `json:"confirm,omitempty"`
  Sequential bool `json:"sequential,omitempty"`
+ Priority int `json:"priority,omitempty"`
  Targets []ScheduledTarget `json:"targets"`
  RunAt *time.Time `json:"runAt,omitempty"`
 }
@@ -43,6 +45,7 @@ type ScheduledTask struct{
  ID string `gorm:"primaryKey;size:36" json:"id"`
  BatchID string `gorm:"index;size:36" json:"batchId"`
  DependsOn string `gorm:"size:36;not null;default:''" json:"dependsOn,omitempty"`
+ Priority int `gorm:"not null;default:0" json:"priority"`
  NodeID string `gorm:"index;size:36" json:"nodeId"`
  ContainerID string `json:"containerId,omitempty"`
  Body []byte `json:"-"`
@@ -61,7 +64,7 @@ type ScheduledTask struct{
  FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }
 func(ScheduledTask)TableName()string{return "fleet_scheduled_tasks"}
-func MigrateTaskScheduler(db *gorm.DB)error{return db.AutoMigrate(&ScheduledBatch{},&ScheduledTask{})}
+func MigrateTaskScheduler(db *gorm.DB)error{return db.AutoMigrate(&ScheduledBatch{},&ScheduledTask{},&ScheduledDependency{})}
 
 func schedulerAudit(tx *gorm.DB,t ScheduledTask,actor,state string,now time.Time)error{
  resource,id,_:=scheduledResource(t)
@@ -72,6 +75,7 @@ func schedulerAudit(tx *gorm.DB,t ScheduledTask,actor,state string,now time.Time
 // same request ID with the same actor and content returns the original batch.
 func(m *Management) EnqueueScheduledBatch(ctx context.Context,actor string,req ScheduledBatchRequest)([]ScheduledTask,error){
  if !validActor(actor)||!validID(req.RequestID)||len(req.Targets)==0||len(req.Targets)>MaxBatchNodes{return nil,ErrInvalidInput}
+ if req.Priority < -5 || req.Priority > 5 || !validScheduledGraph(req.Targets,req.Sequential){return nil,ErrInvalidInput}
  seen:=map[string]bool{}
  native:=NativeScheduledResource(req.Action)!=""
  if native&&!req.Confirm{return nil,ErrInvalidInput}
@@ -113,7 +117,7 @@ func(m *Management) EnqueueScheduledBatch(ctx context.Context,actor string,req S
   for _,target:=range req.Targets{
    var n Node
    if e:=tx.Where("id = ? AND state = ?",target.NodeID,Approved).Take(&n).Error;e!=nil{return ErrStateConflict}
-   t:=ScheduledTask{ID:uuid.NewString(),BatchID:batch.ID,NodeID:n.ID,ContainerID:target.ContainerID,Body:target.Body,Actor:actor,Action:req.Action,Generation:n.ProbeGeneration,State:"queued",RunAt:run,Deadline:run.Add(time.Hour),CreatedAt:now}
+   t:=ScheduledTask{ID:uuid.NewString(),BatchID:batch.ID,NodeID:n.ID,ContainerID:target.ContainerID,Body:target.Body,Actor:actor,Action:req.Action,Generation:n.ProbeGeneration,Priority:req.Priority,State:"queued",RunAt:run,Deadline:run.Add(time.Hour),CreatedAt:now}
    if req.Sequential{t.DependsOn=predecessor;predecessor=t.ID}
    if e:=tx.Create(&t).Error;e!=nil{return e}
    resource,id,action:=scheduledResource(t)
@@ -121,6 +125,9 @@ func(m *Management) EnqueueScheduledBatch(ctx context.Context,actor string,req S
    if e:=tx.Create(&op).Error;e!=nil{return e}
    if e:=schedulerAudit(tx,t,actor,"queued",now);e!=nil{return e}
    tasks=append(tasks,t)
+  }
+  for i,target:=range req.Targets{
+   for _,index:=range target.After{if e:=tx.Create(&ScheduledDependency{TaskID:tasks[i].ID,PredecessorID:tasks[index].ID}).Error;e!=nil{return e}}
   }
   return nil
  })
@@ -135,7 +142,7 @@ func(m *Management) ClaimScheduledTask(ctx context.Context)(ScheduledTask,error)
  now:=m.store.now().UTC();token:=uuid.NewString();until:=now.Add(TaskClaimTTL)
  var t ScheduledTask
  err:=m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
-  r:=tx.Exec("UPDATE fleet_scheduled_tasks SET state = ?, lease_token = ?, lease_until = ?, attempts = attempts + 1 WHERE id = (SELECT q.id FROM fleet_scheduled_tasks q WHERE q.state = ? AND q.run_at <= ? AND q.deadline > ? AND q.attempts < ? AND (q.depends_on = '' OR EXISTS (SELECT 1 FROM fleet_scheduled_tasks d WHERE d.id = q.depends_on AND d.batch_id = q.batch_id AND d.state = 'confirmed')) AND NOT EXISTS (SELECT 1 FROM fleet_scheduled_tasks a WHERE a.node_id = q.node_id AND (a.state IN ('claimed','dispatching') OR (a.state = 'unknown' AND a.acknowledged = ?))) AND (SELECT COUNT(*) FROM fleet_scheduled_tasks WHERE state IN ('claimed','dispatching')) < ? ORDER BY q.run_at, q.created_at, q.id LIMIT 1) AND state = ?","claimed",token,until,"queued",now,now,taskMaxAttempts,false,TaskSchedulerConcurrency,"queued")
+  r:=tx.Exec("UPDATE fleet_scheduled_tasks SET state = ?, lease_token = ?, lease_until = ?, attempts = attempts + 1 WHERE id = (SELECT q.id FROM fleet_scheduled_tasks q WHERE q.state = ? AND q.run_at <= ? AND q.deadline > ? AND q.attempts < ? AND (q.depends_on = '' OR EXISTS (SELECT 1 FROM fleet_scheduled_tasks d WHERE d.id = q.depends_on AND d.batch_id = q.batch_id AND d.state = 'confirmed')) AND NOT EXISTS (SELECT 1 FROM fleet_task_dependencies e LEFT JOIN fleet_scheduled_tasks p ON p.id = e.predecessor_id AND p.batch_id = q.batch_id WHERE e.task_id = q.id AND (p.id IS NULL OR p.state <> 'confirmed')) AND NOT EXISTS (SELECT 1 FROM fleet_scheduled_tasks a WHERE a.node_id = q.node_id AND (a.state IN ('claimed','dispatching') OR (a.state = 'unknown' AND a.acknowledged = ?))) AND (SELECT COUNT(*) FROM fleet_scheduled_tasks WHERE state IN ('claimed','dispatching')) < ? ORDER BY q.priority DESC, q.run_at, q.created_at, q.id LIMIT 1) AND state = ?","claimed",token,until,"queued",now,now,taskMaxAttempts,false,TaskSchedulerConcurrency,"queued")
   if r.Error!=nil{return r.Error}
   if r.RowsAffected!=1{return ErrNotFound}
   return tx.Where("lease_token = ? AND state = ?",token,"claimed").Take(&t).Error
@@ -191,6 +198,7 @@ func(m *Management) FinishScheduledTask(ctx context.Context,t ScheduledTask,stat
 }
 func(m *Management) ExpireScheduledTasks(ctx context.Context)error{
  now:=m.store.now().UTC()
+ if e:=m.rejectBlockedScheduledTasks(ctx);e!=nil{return e}
  var tasks []ScheduledTask
  if e:=m.store.db.WithContext(ctx).Where("(state = ? AND deadline <= ?) OR (state IN ? AND lease_until <= ?)","queued",now,[]string{"claimed","dispatching"},now).Limit(100).Find(&tasks).Error;e!=nil{return e}
  for _,t:=range tasks{

@@ -153,3 +153,22 @@ func TestRecurringNativeBackup(t *testing.T){
  policies,e:=m.TaskPolicies(ctx,"",100);if e!=nil||len(policies)!=1||policies[0].ID!=p.ID||policies[0].LastBatchID==""{t.Fatal("native backup policy missing",e)}
  task,e:=m.ClaimScheduledTask(ctx);if e!=nil||task.Action!="backup.create"||len(task.Body)==0{t.Fatal("backup not materialized",e)}
 }
+
+func TestScheduledGraphAndPriority(t *testing.T){
+ m,nodes,_:=schedulerFixture(t);ctx:=context.Background()
+ req:=ScheduledBatchRequest{RequestID:uuid.NewString(),Action:"start",Targets:[]ScheduledTarget{
+  {NodeID:nodes[0].ID,ContainerID:strings.Repeat("a",64),After:[]int{1}},
+  {NodeID:nodes[1].ID,ContainerID:strings.Repeat("b",64),After:[]int{0}},
+ }}
+ if _,e:=m.EnqueueScheduledBatch(ctx,"admin",req);!errors.Is(e,ErrInvalidInput){t.Fatal("cycle accepted",e)}
+ req.Targets[0].After=nil
+ req.Targets=append(req.Targets,ScheduledTarget{NodeID:nodes[2].ID,ContainerID:strings.Repeat("c",64),After:[]int{0,1}})
+ low,e:=m.EnqueueScheduledBatch(ctx,"admin",req);if e!=nil{t.Fatal(e)}
+ high,e:=m.EnqueueScheduledBatch(ctx,"admin",ScheduledBatchRequest{RequestID:uuid.NewString(),Action:"start",Priority:5,Targets:[]ScheduledTarget{{NodeID:nodes[3].ID,ContainerID:strings.Repeat("d",64)}}});if e!=nil{t.Fatal(e)}
+ first,e:=m.ClaimScheduledTask(ctx);if e!=nil||first.ID!=high[0].ID{t.Fatal("priority ignored",e)}
+ root,e:=m.ClaimScheduledTask(ctx);if e!=nil||root.ID!=low[0].ID{t.Fatal("dependency ignored",e)}
+ if e=m.CancelScheduledTask(ctx,"admin",root.ID);e!=nil{t.Fatal(e)}
+ for range 3{if e=m.ExpireScheduledTasks(ctx);e!=nil{t.Fatal(e)}}
+ rows,e:=m.ScheduledTasks(ctx,req.RequestID,"","",100);if e!=nil||len(rows)!=3{t.Fatal(e)}
+ for _,row:=range rows{if row.ID!=root.ID&&(row.State!="rejected"||row.Code!="DEPENDENCY_FAILED"){t.Fatal("dependency failure not propagated",row)}}
+}

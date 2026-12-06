@@ -31,13 +31,14 @@
                         <el-option v-for="op in nativeActions" :key="op" :label="op" :value="op" />
                     </el-select>
                     <el-date-picker v-model="nativeAt" type="datetime" placeholder="指定执行时间" :disabled="busy || !!pending" />
+                    <el-input-number v-model="nativePriority" :min="-5" :max="5" :disabled="busy || !!pending || nativeInterval !== 0" />
                     <el-checkbox v-model="sequential" :disabled="busy || !!pending || nativeInterval !== 0">顺序执行 / 失败暂停</el-checkbox>
                     <el-select v-if="nativeAction === 'backup.create'" v-model="nativeInterval" style="width:150px" :disabled="busy || !!pending">
                         <el-option label="仅执行一次" :value="0" /><el-option label="每天备份" :value="86400" /><el-option label="每周备份" :value="604800" /><el-option label="Cron (UTC)" :value="-1" />
                     </el-select>
                     <el-input v-if="nativeInterval === -1" v-model="nativeCron" placeholder="0 18 * * * (UTC)" :disabled="busy || !!pending" style="width:200px" />
                 </div>
-                <p>目标 JSON 数组（每节点一项，填写真实 UUID；按数组顺序执行）：</p>
+                <p>目标 JSON 数组（每节点一项；关闭顺序模式后可用 after:[0,1] 指定前置目标下标）：</p>
                 <el-input v-model="nativeTargets" type="textarea" :rows="5" :placeholder="nativeExample" :disabled="busy || !!pending" />
                 <el-button type="primary" :disabled="busy || !!pending || !nativeTargets.trim()" @click="submitNative">确认提交原生任务</el-button>
             </el-collapse-item>
@@ -71,6 +72,7 @@
             <el-table-column prop="nodeId" label="节点 UUID" min-width="150" show-overflow-tooltip />
             <el-table-column prop="containerId" label="容器 ID" min-width="140" show-overflow-tooltip />
             <el-table-column prop="action" label="操作" min-width="140" />
+            <el-table-column prop="priority" label="优先级" width="85" />
             <el-table-column prop="dependsOn" label="前置任务" min-width="130" show-overflow-tooltip />
             <el-table-column prop="state" label="任务状态" width="120" />
             <el-table-column prop="attempts" label="认领次数" width="100" />
@@ -112,6 +114,7 @@ const nativeAction = ref('compose.operate');
 const nativeTargets = ref('');
 const nativeAt = ref<Date>();
 const sequential = ref(true);
+const nativePriority = ref(0);
 const nativeInterval = ref(0);
 watch(nativeAction, () => { nativeInterval.value = 0; });
 const nativeExample = computed(() => JSON.stringify([{ nodeId: '节点UUID', body: ({
@@ -177,7 +180,7 @@ async function submitNative() {
         if (!Array.isArray(targets) || !targets.length || targets.length > 50 || targets.some(t => !t || typeof t.nodeId !== 'string' || !t.body || typeof t.body !== 'object' || Array.isArray(t.body))) throw Error();
     } catch { error.value = '请填写有效的目标 JSON 数组（节点 UUID 和引用 body）。'; return; }
     if (!await confirm('确认执行 ' + nativeAction.value + '，涉及 ' + targets.length + ' 台节点？请核查备份和业务影响。')) return;
-    pending.value = { requestId: crypto.randomUUID(), action: nativeAction.value, targets, confirm: true, ...(nativeAt.value ? {runAt:nativeAt.value.toISOString()} : {}), ...(nativeInterval.value === -1 ? {cron:nativeCron.value.trim()} : nativeInterval.value ? {intervalSeconds:nativeInterval.value} : {sequential:sequential.value}) };
+    pending.value = { requestId: crypto.randomUUID(), action: nativeAction.value, targets, confirm: true, ...(nativeAt.value ? {runAt:nativeAt.value.toISOString()} : {}), ...(nativeInterval.value === -1 ? {cron:nativeCron.value.trim()} : nativeInterval.value ? {intervalSeconds:nativeInterval.value} : {sequential:sequential.value,priority:nativePriority.value}) };
     await sendPending();
 }
 async function sendPending() {
