@@ -16,6 +16,8 @@ type Monitor struct {
 	Store *registry.Management
 	LoadCA func()(string,*fleet.CertificateAuthority,error)
 	LoadClient func(string,string,[]byte)([]byte,[]byte,error)
+	// Read-only loader: never issue client credentials for a disabled/revoked node.
+	LoadRevocationClient func(string,string,[]byte)([]byte,[]byte,error)
 	OnHealthEvent func(string,string,time.Time)
 }
 

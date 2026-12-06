@@ -29,6 +29,7 @@ type AuthorizationLease struct {
 	Challenge string `json:"challenge"`
 	IssuedAt int64 `json:"issuedAt"`
 	ExpiresAt int64 `json:"expiresAt"`
+	Denied bool `json:"denied"`
 }
 type SignedAuthorizationLease struct {
 	Lease AuthorizationLease `json:"lease"`
@@ -55,6 +56,16 @@ func leaseDigest(v AuthorizationLease)([32]byte,error){
 // IssueAuthorizationLease must only be called by the Core's trusted issuer
 // after checking live registry approval and the registered Agent pin.
 func (ca *CertificateAuthority) IssueAuthorizationLease(cp,node,challenge string,clientPEM []byte,now time.Time)(SignedAuthorizationLease,error){
+	return ca.issueAuthorizationLease(cp,node,challenge,clientPEM,now,false)
+}
+
+// IssueAuthorizationDenial signs a fail-closed policy update. It does not
+// authorize any operation, even with a valid client key.
+func (ca *CertificateAuthority) IssueAuthorizationDenial(cp,node,challenge string,clientPEM []byte,now time.Time)(SignedAuthorizationLease,error){
+	return ca.issueAuthorizationLease(cp,node,challenge,clientPEM,now,true)
+}
+
+func (ca *CertificateAuthority) issueAuthorizationLease(cp,node,challenge string,clientPEM []byte,now time.Time,denied bool)(SignedAuthorizationLease,error){
 	var out SignedAuthorizationLease
 	if ca==nil||ca.certificate==nil||ca.privateKey==nil||ca.certificate.Subject.CommonName!="1Panel Fleet CA "+cp||now.IsZero(){return out,ErrInvalidCA}
 	if err:=VerifyControlPlaneClientCertificate(clientPEM,ca.CertificatePEM(),cp,node,now);err!=nil{return out,err}
@@ -66,7 +77,7 @@ func (ca *CertificateAuthority) IssueAuthorizationLease(cp,node,challenge string
 	if cert.NotAfter.Before(exp){exp=cert.NotAfter}
 	if ca.certificate.NotAfter.Before(exp){exp=ca.certificate.NotAfter}
 	if !exp.After(now){return out,ErrPeerDenied}
-	out.Lease=AuthorizationLease{ControlPlaneID:cp,NodeID:node,ClientFingerprint:fp,Challenge:challenge,IssuedAt:now.UnixNano(),ExpiresAt:exp.UnixNano()}
+	out.Lease=AuthorizationLease{ControlPlaneID:cp,NodeID:node,ClientFingerprint:fp,Challenge:challenge,IssuedAt:now.UnixNano(),ExpiresAt:exp.UnixNano(),Denied:denied}
 	digest,err:=leaseDigest(out.Lease)
 	if err!=nil{return SignedAuthorizationLease{},err}
 	out.Signature,err=ecdsa.SignASN1(rand.Reader,ca.privateKey,digest[:])
@@ -123,7 +134,7 @@ func(g *AuthorizationLeaseGate) Authorize(ctx context.Context,node,fp string)err
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now:=g.now()
-	if g.current.ClientFingerprint!=fp||!now.Before(g.deadline)||now.UnixNano()>=g.current.ExpiresAt{return ErrPeerDenied}
+	if g.current.Denied||g.current.ClientFingerprint!=fp||!now.Before(g.deadline)||now.UnixNano()>=g.current.ExpiresAt{return ErrPeerDenied}
 	return nil
 }
 

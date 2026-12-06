@@ -37,6 +37,15 @@ func TestAuthorizationLeaseGate(t *testing.T){
 	if err=g.Accept(renewed,nextFP);err!=nil{t.Fatal(err)}
 	if err=g.Authorize(ctx,testNodeID,fp);err==nil{t.Fatal("old client pin still allowed")}
 	if err=g.Accept(signed,fp);err==nil{t.Fatal("superseded lease accepted")}
+	now=now.Add(time.Minute)
+	denial,err:=ca.IssueAuthorizationDenial(testControlPlaneID,testNodeID,g.Challenge(),next,now);if err!=nil{t.Fatal(err)}
+	if err=g.Accept(denial,nextFP);err!=nil{t.Fatal(err)}
+	if err=g.Authorize(ctx,testNodeID,nextFP);err==nil{t.Fatal("signed denial left management open")}
+	if err=g.Accept(renewed,nextFP);err==nil{t.Fatal("stale grant bypassed denial")}
+	now=now.Add(time.Minute)
+	renewed,err=ca.IssueAuthorizationLease(testControlPlaneID,testNodeID,g.Challenge(),next,now);if err!=nil{t.Fatal(err)}
+	if err=g.Accept(renewed,nextFP);err!=nil{t.Fatal("later grant rejected",err)}
+	if err=g.Authorize(ctx,testNodeID,nextFP);err!=nil{t.Fatal("reenabled grant not authorized",err)}
 	now=now.Add(4*time.Minute)
 	if err=g.Accept(renewed,nextFP);err!=nil{t.Fatal("idempotent retry rejected",err)}
 	now=now.Add(time.Minute)

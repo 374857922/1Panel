@@ -23,6 +23,9 @@ func startFleetMonitor(ctx context.Context){
 	}
 	m:=monitor.Monitor{Store:registry.NewManagement(global.DB),OnHealthEvent:helper.ReportFleetHealth,
 		LoadCA:func()(string,*fleet.CertificateAuthority,error){ca,e:=fleet.LoadStoredCA(dir,cp,time.Now());return cp,ca,e},
+		LoadRevocationClient:func(cp,id string,roots []byte)([]byte,[]byte,error){
+			return fleet.LoadCoreClient(dir,cp,id,roots,time.Now())
+		},
 		LoadClient:func(cp,id string,roots []byte)([]byte,[]byte,error){
 			ca,e:=fleet.LoadStoredCA(dir,cp,time.Now())
 			if e!=nil{return nil,nil,e}
