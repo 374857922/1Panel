@@ -10,6 +10,7 @@ import (
  "time"
 
  "github.com/google/uuid"
+ "github.com/1Panel-dev/1Panel/core/utils/fleet"
  "gorm.io/gorm"
 )
 
@@ -73,4 +74,26 @@ func TestSchedulerConcurrentGlobalCap(t *testing.T){
  seen:=map[string]bool{}
  for v:=range results{if seen[v.NodeID]{t.Fatal("duplicate lane")};seen[v.NodeID]=true}
  if len(seen)!=TaskSchedulerConcurrency{t.Fatalf("global cap: %d",len(seen))}
+}
+
+func TestScheduledReceiptProof(t *testing.T){
+ m,nodes,now:=schedulerFixture(t)
+ ctx:=context.Background()
+ req:=ScheduledBatchRequest{RequestID:uuid.NewString(),Action:"restart",Targets:[]ScheduledTarget{{NodeID:nodes[0].ID,ContainerID:strings.Repeat("a",64)}}}
+ if _,e:=m.EnqueueScheduledBatch(ctx,"admin",req);e!=nil{t.Fatal(e)}
+ task,e:=m.ClaimScheduledTask(ctx);if e!=nil{t.Fatal(e)}
+ *now=now.Add(30*time.Second)
+ if e=m.RenewScheduledClaim(ctx,task);e!=nil{t.Fatal(e)}
+ if e=m.DispatchScheduledTask(ctx,task);e!=nil{t.Fatal(e)}
+ task.State="dispatching"
+ if e=m.FinishScheduledTask(ctx,task,"unknown","LOST_RESPONSE");e!=nil{t.Fatal(e)}
+ list,e:=m.PendingScheduledProofs(ctx,"",100);if e!=nil||len(list)!=1{t.Fatal("missing unknown task",e)}
+ cp:=uuid.NewString()
+ r:=fleet.DockerTaskReceipt{Intent:fleet.DockerTaskIntent{ID:task.ID,Action:fleet.ContainerAction{ID:task.ContainerID,Action:task.Action}},ControlPlaneID:cp,NodeID:task.NodeID,State:"confirmed",StartedAt:*now,FinishedAt:now}
+ bad:=r;bad.Intent.Action.Action="stop"
+ if e=m.ReconcileScheduledProof(ctx,list[0],cp,bad);!errors.Is(e,ErrInvalidInput){t.Fatal("wrong receipt accepted",e)}
+ if e=m.ReconcileScheduledProof(ctx,list[0],cp,r);e!=nil{t.Fatal(e)}
+ op,e:=m.Operation(ctx,task.NodeID,task.ID);if e!=nil||op.State!="confirmed"{t.Fatal("operation not reconciled",op,e)}
+ list,e=m.PendingScheduledProofs(ctx,"",100);if e!=nil||len(list)!=0{t.Fatal("resolved task still pending",e)}
+ if e=m.ReconcileScheduledProof(ctx,task,cp,r);!errors.Is(e,ErrStateConflict){t.Fatal("double proof accepted",e)}
 }
