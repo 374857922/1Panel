@@ -41,7 +41,7 @@ def safe_name(raw):
         raw = raw[2:]
     if not NAME.fullmatch(raw):
         raise ValueError("archive contains non-flat or unsafe entry")
-    if raw not in REQUIRED and raw not in UNIVERSAL_BINARIES and raw not in CROSS_AGENT_BINARIES and not raw.endswith((".sh", ".service", ".conf", ".timer", ".py")):
+    if raw not in REQUIRED and raw != "BETA3_INSTALL.md" and raw not in UNIVERSAL_BINARIES and raw not in CROSS_AGENT_BINARIES and not raw.endswith((".sh", ".service", ".conf", ".timer", ".py")):
         raise ValueError("unexpected component archive entry")
     return raw
 

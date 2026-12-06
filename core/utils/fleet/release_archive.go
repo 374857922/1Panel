@@ -46,7 +46,7 @@ func scanReleaseArchive(ctx context.Context,input io.Reader,outputs map[string]i
   arch,ok:=expected[name]
   if name=="fleet-updater-linux-amd64"||name=="fleet-release-linux-amd64"{arch,ok="amd64",true};if name=="fleet-updater-linux-arm64"||name=="fleet-release-linux-arm64"{arch,ok="arm64",true}
   if !ok{
-   if h.Size>4<<20||!(name=="BUILD-INFO"||name=="README.md"||name=="SHA256SUMS"||strings.HasSuffix(name,".sh")||strings.HasSuffix(name,".service")||strings.HasSuffix(name,".conf")||strings.HasSuffix(name,".timer")||strings.HasSuffix(name,".py")){return nil,ErrReleaseInvalid}
+   if h.Size>4<<20||!(name=="BUILD-INFO"||name=="README.md"||name=="BETA3_INSTALL.md"||name=="SHA256SUMS"||strings.HasSuffix(name,".sh")||strings.HasSuffix(name,".service")||strings.HasSuffix(name,".conf")||strings.HasSuffix(name,".timer")||strings.HasSuffix(name,".py")){return nil,ErrReleaseInvalid}
    w:=io.Writer(io.Discard);if out:=outputs[name];out!=nil{w=out}
    if _,e=io.Copy(w,tr);e!=nil{return nil,e};continue
   }

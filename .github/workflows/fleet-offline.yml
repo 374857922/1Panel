@@ -5,6 +5,7 @@ on:
     branches:
       - 'feat/fleet-multi-node'
       - 'release/fleet-beta.2'
+      - 'release/fleet-beta.3'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -51,7 +52,7 @@ jobs:
       - name: Fetch KVM helpers and package universal bundle
         env:
           AMD_HASH: ${{ inputs.kvm_amd64_sha256 || '506a0724b65b50632198b2e2bf53d4063b8bbc0bfef15c1c2fca0536939b54b6' }}
-          FLEET_RELEASE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || '' }}
+          FLEET_RELEASE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || (github.ref == 'refs/heads/release/fleet-beta.3' && 'v0.1.0-fleet-beta.3') || '' }}
           ARM_HASH: ${{ inputs.kvm_arm64_sha256 || 'f1008adbadbc7c10bb198a8dca7a40aafa9b053a486560606713fff3063fa9ab' }}
         run: |
           set -eu
@@ -65,6 +66,7 @@ jobs:
             printf '%s  %s\n' "$hash" "$target" | sha256sum -c -
             chmod 755 "$target"
           done
+          python3 -m py_compile scripts/fleet-agent/install-updater.py scripts/fleet-agent/fleet-updater-runner.py
           python3 -m unittest discover -s scripts/fleet-agent -p 'test_native_upgrade_*.py'
           (cd core && go test -race -count=1 ./utils/fleet/... ./cmd/fleet-ca ./cmd/fleet-agent ./cmd/fleet-release ./cmd/fleet-updater)
           sh scripts/fleet-agent/package-offline-all.sh "$AMD_HASH" "$ARM_HASH"
@@ -88,6 +90,21 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
           (cd core && go run ./cmd/fleet-release -key "$key" -version "$RELEASE_TAG" -revision "$GITHUB_SHA" -archive "../dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz" -out ../dist/fleet-release.json)
+      - name: Sign beta.3 candidate when an operator key is configured
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/fleet-beta.3'
+        env:
+          SIGNING_KEY: ${{ secrets.FLEET_RELEASE_SIGNING_KEY }}
+        run: |
+          set -eu
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::notice::No release signing key configured; uploading verified bootstrap artifact only. Local signing is documented."
+            exit 0
+          fi
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          (cd core && go run ./cmd/fleet-release -key "$key" -version v0.1.0-fleet-beta.3 -revision "$GITHUB_SHA" -archive "../dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz" -out ../dist/fleet-release.json)
       - uses: actions/upload-artifact@v4
         with:
           name: 1panel-fleet-linux-all-offline
@@ -137,3 +154,30 @@ jobs:
           gh release create "$TAG" "$archive" "$archive.sha256" --verify-tag --prerelease \
             --title "1Panel Fleet v0.1.0-fleet-beta.2 (Universal amd64 + arm64)" \
             --notes-file docs/fleet/RELEASE_BETA2.md
+
+      - name: Publish signed beta.3 candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/fleet-beta.3'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.1.0-fleet-beta.3
+        run: |
+          set -eu
+          if [ ! -s dist/fleet-release.json ]; then
+            echo "::notice::Unsigned bootstrap artifact only; no Release or Tag published."
+            exit 0
+          fi
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          archive="dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz"
+          sha256sum -c "$archive.sha256"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release exists; not replacing assets."
+            exit 0
+          fi
+          gh release create "$TAG" "$archive" "$archive.sha256" dist/fleet-release.json --verify-tag --prerelease --title "1Panel Fleet beta.3 (Universal amd64 + arm64)" --notes-file docs/fleet/BETA3_INSTALL.md
