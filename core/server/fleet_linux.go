@@ -41,6 +41,7 @@ func startFleetMonitor(ctx context.Context){
 		go m.RunCertificateRenewal(ctx,func(id string,_ error){global.LOG.Warnf("Fleet certificate renewal not confirmed for node %s",id)})
 	}
 	a:=adminapi.API{Store:m.Store,LoadCA:m.LoadCA,LoadClient:m.LoadClient}
+	if fleet.Env("TASK_SCHEDULER")=="true"{go a.RunTaskScheduler(ctx,func(error){global.LOG.Warnf("Fleet scheduler attempt not confirmed")})}
 	go a.RunNativeReconciler(ctx,func(error){global.LOG.Warnf("Fleet native task reconciliation failed")})
 	go a.RunFileWorker(ctx, func(err error) { global.LOG.Warnf("Fleet file job worker failed: %v", err) })
 }

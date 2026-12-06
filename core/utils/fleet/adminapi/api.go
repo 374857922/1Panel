@@ -25,6 +25,7 @@ type LoadCA func() (string,*fleet.CertificateAuthority,error)
 type API struct {
 	Store *registry.Management
 	FileJobsEnabled bool
+	TaskSchedulerEnabled bool
 	Authorize Authorize
 	LoadCA LoadCA
 	LoadCandidateCA LoadCA
@@ -62,6 +63,10 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/audit",a.audit)
 	g.GET("/health/alerts",a.healthAlerts)
 	g.GET("/operations",a.operationPage)
+	g.POST("/tasks",a.enqueueScheduledTasks)
+	g.GET("/tasks",a.scheduledTasks)
+	g.POST("/tasks/:id/cancel",a.cancelScheduledTask)
+	g.POST("/tasks/:id/acknowledge",a.acknowledgeScheduledTask)
 	g.POST("/nodes/:id/pairing",a.pairing)
 	g.POST("/nodes/:id/probe",a.probe)
 	g.GET("/nodes/:id/health",a.healthStatus)
