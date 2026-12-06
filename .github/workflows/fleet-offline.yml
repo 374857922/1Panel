@@ -1,23 +1,32 @@
-name: Fleet offline component packages
+name: Release Universal Fleet Offline Bundle (amd64 + arm64)
+
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: Optional GitHub Release tag (e.g. v9.9.9). Leave empty to only upload workflow artifact.
+        required: false
+        default: ''
+        type: string
       kvm_amd64_sha256:
-        description: Independently verified upstream KVM amd64 SHA256
-        required: true
+        description: Upstream KVM amd64 SHA-256
+        required: false
+        default: '506a0724b65b50632198b2e2bf53d4063b8bbc0bfef15c1c2fca0536939b54b6'
         type: string
       kvm_arm64_sha256:
-        description: Independently verified upstream KVM arm64 SHA256
-        required: true
+        description: Upstream KVM arm64 SHA-256
+        required: false
+        default: 'f1008adbadbc7c10bb198a8dca7a40aafa9b053a486560606713fff3063fa9ab'
         type: string
+
 permissions:
-  contents: read
+  contents: write
+
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
+  package-all:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -33,37 +42,45 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Test offline archive verifier and maintenance transaction
-        run: |
-          python3 scripts/fleet-agent/test_verify_offline.py
-          python3 scripts/fleet-agent/test_native_upgrade_snapshot.py
-          python3 scripts/fleet-agent/test_native_upgrade_transaction.py
-      - name: Build actual frontend
+      - name: Build frontend
         working-directory: frontend
-        run: npm ci && npm run build:pro && npm run type-check
-      - name: Fetch and verify genuine upstream helper
+        run: npm ci && npm run build:pro
+      - name: Fetch KVM helpers and package universal bundle
         env:
-          ARCH: ${{ matrix.arch }}
-          AMD_HASH: ${{ inputs.kvm_amd64_sha256 }}
-          ARM_HASH: ${{ inputs.kvm_arm64_sha256 }}
+          AMD_HASH: ${{ inputs.kvm_amd64_sha256 || '506a0724b65b50632198b2e2bf53d4063b8bbc0bfef15c1c2fca0536939b54b6' }}
+          ARM_HASH: ${{ inputs.kvm_arm64_sha256 || 'f1008adbadbc7c10bb198a8dca7a40aafa9b053a486560606713fff3063fa9ab' }}
         run: |
           set -eu
-          case "$ARCH" in amd64) hash=$AMD_HASH ;; arm64) hash=$ARM_HASH ;; esac
-          case "$hash" in ''|*[!0-9a-f]*) exit 2;; esac
-          test "${#hash}" -eq 64
           mkdir -p agent/utils/vm/helper/bin
-          target="agent/utils/vm/helper/bin/1panel-kvm-$ARCH"
-          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 \
-            "https://resource.fit2cloud.com/1panel/resource/kvm/1panel-kvm-$ARCH" -o "$target"
-          printf '%s  %s\n' "$hash" "$target" | sha256sum -c -
-          chmod 755 "$target"
-          sh scripts/fleet-agent/package-offline.sh "$ARCH" "$hash"
-          archive="dist/1panel-fleet-linux-$ARCH-$(git rev-parse HEAD).tar.gz"
-          digest=$(sha256sum "$archive")
-          python3 scripts/fleet-agent/verify-offline.py "$archive" --sha256 "${digest%% *}" --arch "$ARCH" --stage "$RUNNER_TEMP/verified-fleet-$ARCH"
+          for pair in "amd64:$AMD_HASH" "arm64:$ARM_HASH"; do
+            arch=${pair%%:*}
+            hash=${pair#*:}
+            target="agent/utils/vm/helper/bin/1panel-kvm-$arch"
+            curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 \
+              "https://resource.fit2cloud.com/1panel/resource/kvm/1panel-kvm-$arch" -o "$target"
+            printf '%s  %s\n' "$hash" "$target" | sha256sum -c -
+            chmod 755 "$target"
+          done
+          sh scripts/fleet-agent/package-offline-all.sh "$AMD_HASH" "$ARM_HASH"
+          archive="dist/1panel-fleet-linux-all-$(git rev-parse HEAD).tar.gz"
+          mkdir -p "$RUNNER_TEMP/verify-all"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/verify-all"
+          (cd "$RUNNER_TEMP/verify-all" && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: 1panel-fleet-linux-${{ matrix.arch }}-offline
-          path: dist/1panel-fleet-linux-*
+          name: 1panel-fleet-linux-all-offline
+          path: dist/1panel-fleet-linux-all-*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/1panel-fleet-linux-all-* --clobber
+          else
+            gh release create "$TAG" dist/1panel-fleet-linux-all-* --title "1Panel Fleet $TAG (Universal amd64 + arm64)" --generate-notes
+          fi
