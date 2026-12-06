@@ -104,6 +104,7 @@ WantedBy=multi-user.target
 
 type sshEnrollRequest struct {
 	ResumeID string `json:"resumeId"`
+	CompensateOnly bool `json:"compensateOnly"`
 	Name          string `json:"name"`
 	Endpoint      string `json:"endpoint"`
 	SSHHost       string `json:"sshHost"`
@@ -382,15 +383,16 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		fail(c, 400, "FLEET_INVALID_INPUT")
 		return
 	}
-	if a.LoadCA == nil || a.PrepareClient == nil || a.LoadClient == nil {
+	if !req.CompensateOnly && (a.LoadCA == nil || a.PrepareClient == nil || a.LoadClient == nil) {
 		fail(c, 503, "FLEET_CA_UNAVAILABLE")
 		return
 	}
-	cp, ca, err := a.LoadCA()
-	if err != nil || ca == nil {
-		fail(c, 503, "FLEET_CA_UNAVAILABLE")
-		return
-	}
+	var cp string
+	var ca *fleet.CertificateAuthority
+	if !req.CompensateOnly {
+		cp,ca,err=a.LoadCA()
+		if err!=nil||ca==nil{fail(c,503,"FLEET_CA_UNAVAILABLE");return}
+	} else if req.ResumeID==""{fail(c,400,"FLEET_INVALID_INPUT");return}
 
 	ctx := c.Request.Context()
 	who := actor(c)
@@ -400,7 +402,7 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	if req.ResumeID!="" {
 		journal,err=a.Store.SSHEnrollment(ctx,req.ResumeID)
 		if err!=nil {result(c,nil,err);return}
-		if journal.State!="open" || journal.NodeID=="" || journal.Name!=req.Name || journal.Endpoint!=endpoint.URL() || journal.SSHHost!=req.SSHHost || journal.SSHPort!=req.SSHPort || journal.Fingerprint!=req.SSHHostFingerprint {
+		if journal.State!="open" || (req.CompensateOnly && (journal.NodeID!=""||journal.FleetBinarySHA256=="")) || (!req.CompensateOnly && journal.NodeID=="") || journal.Name!=req.Name || journal.Endpoint!=endpoint.URL() || journal.SSHHost!=req.SSHHost || journal.SSHPort!=req.SSHPort || journal.Fingerprint!=req.SSHHostFingerprint {
 			fail(c,409,"SSH_RESUME_CONFLICT");return
 		}
 	} else if err := a.Store.CheckSSHEnrollmentTarget(ctx,req.Name,endpoint.URL()); err != nil { result(c,nil,err); return }
@@ -414,6 +416,11 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	}
 	defer sshClient.Close()
 	if _, _, err := runSSHCommand(sshClient, `test "$(id -u)" = 0`, nil); err != nil { fail(c, 403, "SSH_SUDO_REQUIRED"); return }
+	if req.CompensateOnly {
+		if err=a.compensateEnrollmentFleetBinary(ctx,sshClient,who,journal.ID);err!=nil{fail(c,409,"SSH_COMPENSATION_UNCONFIRMED");return}
+		ok(c,gin.H{"transactionId":journal.ID,"state":"compensated_binary"})
+		return
+	}
 	if req.ResumeID!="" {
 		a.resumeSSHEnrollment(c,sshClient,journal,cp,ca,endpoint)
 		return
@@ -442,6 +449,7 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	}
 	journal,err=a.Store.BeginSSHEnrollment(ctx,who,req.Name,endpoint.URL(),req.SSHHost,req.SSHPort,req.SSHHostFingerprint)
 	if err!=nil {result(c,nil,err);return}
+	defer a.tryEnrollmentCompensation(ctx,sshClient,who,journal.ID)
 	if _, _, err := runSSHCommand(sshClient, "test -S /etc/1panel/agent.sock", nil); err != nil {
 		// Refuse to overwrite an existing native installation with a missing socket.
 		if _, _, err := runSSHCommand(sshClient, `test ! -e /usr/local/bin/1panel-agent && test ! -L /usr/local/bin/1panel-agent && test ! -e /usr/local/bin/1pctl && test ! -L /usr/local/bin/1pctl && test ! -e /etc/systemd/system/1panel-agent.service && ! systemctl is-active --quiet 1panel-agent.service && test ! -e /opt/1panel/db`, nil); err != nil { fail(c,409,"SSH_EXISTING_NATIVE_INSTALLATION"); return }
@@ -481,7 +489,7 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 			})
 			return
 		}
-		if err := uploadFileOverSSH(sshClient, localBin, "/usr/local/sbin/fleet-agent", "0755"); err != nil {
+		if err := a.publishEnrollmentFleetBinary(ctx,sshClient,who,journal,localBin); err != nil {
 			fail(c, 502, "SSH_UPLOAD_FAILED")
 			return
 		}
@@ -524,5 +532,6 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	}
 	journal.NodeID=node.ID
 	journal.Phase="registered"
+	if saved,e:=a.Store.SSHEnrollment(ctx,journal.ID);e==nil{discardEnrollmentReceipt(sshClient,saved)}
 	a.completeSSHEnrollment(c,sshClient,journal,node,cp,ca,endpoint,req.Group,req.Remark)
 }

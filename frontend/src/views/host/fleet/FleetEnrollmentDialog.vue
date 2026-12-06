@@ -25,10 +25,12 @@
                         <el-button :disabled="busy" @click="loadTransactions">刷新</el-button>
                         <div v-if="selectedTransaction" class="helper-text">
                             {{ selectedTransaction.id }} · {{ selectedTransaction.phase }}
-                            <span v-if="!selectedTransaction.nodeId">（未完成注册，不可自动恢复，请先在目标机核查残留文件）</span>
+                            <span v-if="!selectedTransaction.nodeId">（未完成注册，核查并保留原生服务和数据）</span>
+                            <el-button v-if="!selectedTransaction.nodeId && selectedTransaction.fleetBinarySHA256" link type="warning" :disabled="busy || compensating || !hasSSHCredentials" @click="compensateBinary">安全清理本次 Fleet 二进制</el-button>
                             <el-button v-if="!selectedTransaction.nodeId && selectedTransaction.state === 'open'" link type="warning" :disabled="busy" @click="abandonTransaction">确认放弃记录</el-button>
                         </div>
                         <div v-if="transactionError" class="helper-text">{{ transactionError }}</div>
+                        <div v-if="compensating" class="helper-text">正在通过原 SSH 主机指纹核验安装产物…</div>
                     </el-form-item>
                     <el-form-item label="节点名称" required>
                         <el-input v-model="sshForm.name" maxlength="64" placeholder="例如 edge-node-01" :disabled="busy" />
@@ -128,7 +130,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { fleetSSHTransactions, fleetAbandonSSHTransaction, type FleetSSHEnrollmentTransaction, type FleetSSHEnrollRequest } from '@/api/modules/fleet';
+import { fleetSSHTransactions, fleetAbandonSSHTransaction, fleetQuickEnrollSSH, type FleetSSHEnrollmentTransaction, type FleetSSHEnrollRequest } from '@/api/modules/fleet';
 import { ElMessageBox } from 'element-plus';
 
 defineProps<{ busy: boolean; sshError?: string }>();
@@ -163,6 +165,7 @@ const sshForm = reactive({
 
 const transactions = ref<FleetSSHEnrollmentTransaction[]>([]);
 const transactionError = ref('');
+const compensating = ref(false);
 const selectedTransaction = computed(() => transactions.value.find((item) => item.id === sshForm.resumeId));
 async function loadTransactions() {
     transactionError.value = '';
@@ -189,13 +192,26 @@ async function abandonTransaction() {
     try { await fleetAbandonSSHTransaction(item.id); sshForm.resumeId = ''; await loadTransactions(); }
     catch { transactionError.value = '放弃记录失败'; }
 }
-const canSubmitSSH = computed(() => {
-    if (sshForm.resumeId && !selectedTransaction.value?.nodeId) return false;
+const hasSSHCredentials = computed(() => {
     if (!sshForm.name.trim() || !sshForm.endpoint.trim() || !sshForm.sshUser.trim() || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(sshForm.sshHostFingerprint.trim())) return false;
     return sshForm.authMode === 'password'
         ? sshForm.sshPassword.length > 0
         : sshForm.sshPrivateKey.trim().length > 0;
 });
+const canSubmitSSH = computed(() => !compensating.value && (!sshForm.resumeId || !!selectedTransaction.value?.nodeId) && hasSSHCredentials.value);
+async function compensateBinary() {
+    const item = selectedTransaction.value;
+    if (!item || item.nodeId || !item.fleetBinarySHA256 || !hasSSHCredentials.value || compensating.value) return;
+    try { await ElMessageBox.confirm('仅清理本次安装且尚未注册的 Fleet 二进制；不删除原生 1Panel、身份文件或业务数据。', '确认安全清理', { type: 'warning' }); }
+    catch { return; }
+    compensating.value = true;
+    transactionError.value = '';
+    try {
+        await fleetQuickEnrollSSH({ resumeId: item.id, compensateOnly: true, name: item.name, endpoint: item.endpoint, sshHost: item.sshHost, sshPort: item.sshPort, sshHostFingerprint: item.fingerprint, sshUser: sshForm.sshUser.trim(), authMode: sshForm.authMode, sshPassword: sshForm.authMode === 'password' ? sshForm.sshPassword : undefined, sshPrivateKey: sshForm.authMode === 'key' ? sshForm.sshPrivateKey : undefined, sshPassphrase: sshForm.authMode === 'key' ? sshForm.sshPassphrase : undefined });
+        await loadTransactions();
+    } catch { transactionError.value = '清理结果未确认，请检查原安装记录及目标机，不要强制删除。'; }
+    finally { compensating.value = false; sshForm.sshPassword = ''; sshForm.sshPrivateKey = ''; sshForm.sshPassphrase = ''; }
+}
 
 function resetSSH() {
     activeTab.value = 'ssh';

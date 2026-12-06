@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"errors"
+	"encoding/hex"
 	"net"
 	"strconv"
 	"time"
@@ -23,6 +24,7 @@ type SSHEnrollmentTransaction struct {
 	SSHPort int `gorm:"not null" json:"sshPort"`
 	Fingerprint string `gorm:"not null;size:64" json:"fingerprint"`
 	Actor string `gorm:"not null;size:128" json:"actor"`
+	FleetBinarySHA256 string `gorm:"size:64;not null;default:''" json:"fleetBinarySHA256,omitempty"`
 	NodeID string `gorm:"size:36;index" json:"nodeId,omitempty"`
 	Phase string `gorm:"not null;size:32" json:"phase"`
 	State string `gorm:"not null;size:16;index" json:"state"`
@@ -107,6 +109,26 @@ func (m *Management) AbandonSSHEnrollment(ctx context.Context,actor,id string)er
 	if !validID(id){return ErrInvalidInput}
 	_,err:=mutate(m,ctx,actor,"ssh.enroll.abandon",func(s *Store)(bool,string,error){
 		e:=transition(s.db.Model(&SSHEnrollmentTransaction{}).Where("id = ? AND state = ? AND node_id = ?",id,"open","").Updates(map[string]any{"state":"abandoned","updated_at":s.now().UTC()}))
+		return true,id,e
+	})
+	return err
+}
+
+// RecordSSHBinaryIntent persists the exact artifact hash BEFORE publication.
+// Only the initial pre-registration transaction may acquire an artifact.
+func(m *Management) RecordSSHBinaryIntent(ctx context.Context,actor,id,hash string)error{
+	b,e:=hex.DecodeString(hash)
+	if !validID(id)||e!=nil||len(b)!=32||hex.EncodeToString(b)!=hash{return ErrInvalidInput}
+	_,err:=mutate(m,ctx,actor,"ssh.enroll.artifact",func(s *Store)(bool,string,error){
+		e:=transition(s.db.Model(&SSHEnrollmentTransaction{}).Where("id = ? AND state = ? AND node_id = ? AND phase = ? AND fleet_binary_sha256 = ?",id,"open","","prepared","").Updates(map[string]any{"fleet_binary_sha256":hash,"updated_at":s.now().UTC()}))
+		return true,id,e
+	})
+	return err
+}
+func(m *Management) ClearSSHBinaryIntent(ctx context.Context,actor,id,hash string)error{
+	if !validID(id)||len(hash)!=64{return ErrInvalidInput}
+	_,err:=mutate(m,ctx,actor,"ssh.enroll.compensate",func(s *Store)(bool,string,error){
+		e:=transition(s.db.Model(&SSHEnrollmentTransaction{}).Where("id = ? AND state = ? AND node_id = ? AND fleet_binary_sha256 = ?",id,"open","",hash).Updates(map[string]any{"fleet_binary_sha256":"","updated_at":s.now().UTC()}))
 		return true,id,e
 	})
 	return err

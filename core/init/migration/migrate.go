@@ -94,5 +94,6 @@ func coreMigrations() []*gormigrate.Migration {
 		migrations.AddFleetSSHHostPins,
 		migrations.AddFleetSSHEnrollmentTransactions,
 		migrations.AddFleetCertificateRotations,
+		migrations.AddFleetSSHBinaryReceipts,
 	}
 }

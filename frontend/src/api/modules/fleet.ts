@@ -203,6 +203,7 @@ export const fleetConsume = (token: string, csr: string) =>
 
 export interface FleetSSHEnrollRequest {
     resumeId?: string;
+    compensateOnly?: boolean;
     name: string;
     endpoint: string;
     sshHost?: string;
@@ -225,7 +226,7 @@ export interface FleetSSHEnrollResult {
 }
 export interface FleetSSHEnrollmentTransaction {
     id: string; name: string; endpoint: string; sshHost: string; sshPort: number;
-    fingerprint: string; nodeId?: string; phase: string; state: string; updatedAt: string;
+    fingerprint: string; nodeId?: string; fleetBinarySHA256?: string; phase: string; state: string; updatedAt: string;
 }
 export const fleetSSHTransactions = () => http.get<FleetSSHEnrollmentTransaction[]>(prefix + '/enrollments/ssh/transactions', { limit: 50 }, cfg);
 export const fleetAbandonSSHTransaction = (id: string) => http.postWithConfig(prefix + '/enrollments/ssh/transactions/' + id + '/abandon', { confirm: true }, cfg);
