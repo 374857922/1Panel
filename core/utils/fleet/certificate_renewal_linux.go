@@ -29,6 +29,7 @@ func LoadAgentPairingWithRenewal(dir,renewalDir string,now time.Time)(Pairing,[]
 	var saved savedPairing
 	if err:=readFleetJSON(dir,"agent-pairing.json",&saved);err!=nil{return Pairing{},nil,err}
 	p:=saved.Pairing
+	if p.CAFingerprint!=""&&p.CAFingerprint!=saved.CAFingerprint{return Pairing{},nil,ErrInvalidCA}
 	p.CAFingerprint=saved.CAFingerprint
 	base,err:=parseLeafCertificate([]byte(p.AgentCertificate))
 	if err!=nil{return Pairing{},nil,err}
