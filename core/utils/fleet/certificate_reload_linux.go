@@ -16,6 +16,7 @@ import (
 type AgentCertificateReloader struct {
 	mu sync.Mutex
 	dir string
+	renewalDir string
 	base Pairing
 	current *tls.Certificate
 	lastAttempt time.Time
@@ -23,11 +24,19 @@ type AgentCertificateReloader struct {
 }
 
 func NewAgentCertificateReloader(dir string,p Pairing,key []byte)(*AgentCertificateReloader,error){
+	return NewAgentCertificateReloaderWithRenewal(dir,"",p,key)
+}
+
+func NewAgentCertificateReloaderWithRenewal(dir,renewalDir string,p Pairing,key []byte)(*AgentCertificateReloader,error){
+	if renewalDir!="" {
+		if renewalDir==dir{return nil,ErrInvalidCertificate}
+		if err:=checkCADirectory(renewalDir);err!=nil{return nil,err}
+	}
 	now:=time.Now()
 	if _,err:=p.validateStored(p.CAFingerprint,now);err!=nil{return nil,err}
 	pair,err:=parseReloadCertificate(p.AgentCertificate,key)
 	if err!=nil{return nil,err}
-	return &AgentCertificateReloader{dir:dir,base:p,current:pair,now:time.Now},nil
+	return &AgentCertificateReloader{dir:dir,renewalDir:renewalDir,base:p,current:pair,now:time.Now},nil
 }
 
 func parseReloadCertificate(pem string,key []byte)(*tls.Certificate,error){
@@ -39,7 +48,7 @@ func parseReloadCertificate(pem string,key []byte)(*tls.Certificate,error){
 }
 
 func (r *AgentCertificateReloader) reloadLocked(now time.Time)error{
-	p,key,err:=LoadAgentPairing(r.dir,now)
+	p,key,err:=LoadAgentPairingWithRenewal(r.dir,r.renewalDir,now)
 	if err!=nil{return err}
 	if p.NodeID!=r.base.NodeID||p.ControlPlaneID!=r.base.ControlPlaneID||p.Endpoint!=r.base.Endpoint||p.CAFingerprint!=r.base.CAFingerprint||p.CA!=r.base.CA{
 		return ErrInvalidCertificate

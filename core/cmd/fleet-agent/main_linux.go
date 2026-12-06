@@ -24,6 +24,7 @@ import (
 
 func run()error{
 	dir:=flag.String("dir","","existing absolute 0700 directory")
+	renewalDir:=flag.String("renewal-dir",fleet.Env("AGENT_RENEWAL_DIR"),"optional protected writable directory for same-CA leaf renewal")
 	caFP:=flag.String("ca-fingerprint","","independently verified SHA-256 root certificate fingerprint")
 	dockerEnabled:=flag.Bool("docker",false,"enable typed local Docker management (root-equivalent socket access)")
 	panelEnabled:=flag.Bool("panel-proxy",false,"enable allowlisted native 1Panel Agent API proxy over the local Unix socket")
@@ -62,14 +63,14 @@ func run()error{
 	case "check-pairing":
 		// Verify stored certificates and matching local private key without
 		// exposing credentials or starting a listener.
-		p,_,err:=fleet.LoadAgentPairing(*dir,time.Now())
+		p,_,err:=fleet.LoadAgentPairingWithRenewal(*dir,*renewalDir,time.Now())
 		if err!=nil{return err}
 		if _,err=fleet.PinnedCoreAuthorizer(p);err!=nil{return err}
 		if _,err=fleet.ParseAgentEndpoint(p.Endpoint);err!=nil{return err}
 		if _,err=os.Lstat(filepath.Join(*dir,"core-revoked"));!os.IsNotExist(err){return errors.New("Fleet pairing locally revoked or revocation status unavailable")}
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"nodeId":p.NodeID,"endpoint":p.Endpoint,"state":"valid"})
 	case "serve":
-		p,key,err:=fleet.LoadAgentPairing(*dir,time.Now())
+		p,key,err:=fleet.LoadAgentPairingWithRenewal(*dir,*renewalDir,time.Now())
 		if err!=nil{return err}
 		endpoint,err:=fleet.ParseAgentEndpoint(p.Endpoint)
 		if err!=nil{return err}
@@ -86,7 +87,7 @@ func run()error{
 		}
 		cfg,err:=fleet.NewAgentTLSConfig([]byte(p.CA),[]byte(p.AgentCertificate),key,p.ControlPlaneID,p.NodeID,endpoint,check)
 		if err!=nil{return err}
-		reloader,err:=fleet.NewAgentCertificateReloader(*dir,p,key)
+		reloader,err:=fleet.NewAgentCertificateReloaderWithRenewal(*dir,*renewalDir,p,key)
 		if err!=nil{return err}
 		cfg.GetCertificate=reloader.GetCertificate
 		// Clear static fallback so every new handshake uses the validated source.
@@ -113,7 +114,7 @@ func run()error{
 				upgrade=fleet.NewAgentUpgradeHandler(*updateBinary,pub,func(){_ = syscall.Kill(os.Getpid(),syscall.SIGTERM)})
 			}else if !os.IsNotExist(e){return e}
 		}
-		server:=&http.Server{TLSConfig:cfg,Handler:fleet.AgentHandlerWithPanelProxy(p,check,docker,panel,upgrade),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Minute,WriteTimeout:30*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16<<10}
+		server:=&http.Server{TLSConfig:cfg,Handler:fleet.WrapAgentLeafRenewal(p,check,fleet.AgentHandlerWithPanelProxy(p,check,docker,panel,upgrade),reloader),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Minute,WriteTimeout:30*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16<<10}
 		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 		defer stop()
 		done:=make(chan struct{})
