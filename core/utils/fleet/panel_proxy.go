@@ -48,14 +48,14 @@ func PanelAgentPathAllowed(method string,u *url.URL)bool{
 		default:return false
 		}
 	}
-	// Firewall lifecycle/rule/forwarding changes can sever management
-	// access. Until provider-specific rollback exists, allow only inventory.
+	// Direct firewall lifecycle/rule/forwarding writes remain denied; remote
+	// rule edits must use the guarded lease apply + fresh-connection confirm path.
 	if clean=="/api/v2/hosts/firewall"||strings.HasPrefix(clean,"/api/v2/hosts/firewall/"){
 		switch method{
 		case http.MethodGet,http.MethodHead:
 			switch clean{case "/api/v2/hosts/firewall/settings","/api/v2/hosts/firewall/rules/backups","/api/v2/hosts/firewall/docker/ports","/api/v2/hosts/firewall/docker/endpoints":return true}
 		case http.MethodPost:
-			switch clean{case "/api/v2/hosts/firewall/base","/api/v2/hosts/firewall/forward/base","/api/v2/hosts/firewall/forward/search","/api/v2/hosts/firewall/rules/search","/api/v2/hosts/firewall/rules/native/detail","/api/v2/hosts/firewall/rules/rollback-preview":return true}
+			switch clean{case "/api/v2/hosts/firewall/base","/api/v2/hosts/firewall/forward/base","/api/v2/hosts/firewall/forward/search","/api/v2/hosts/firewall/rules/search","/api/v2/hosts/firewall/rules/native/detail","/api/v2/hosts/firewall/rules/rollback-preview","/api/v2/hosts/firewall/rules/guarded/update","/api/v2/hosts/firewall/rules/guarded/confirm":return true}
 		}
 		return false
 	}

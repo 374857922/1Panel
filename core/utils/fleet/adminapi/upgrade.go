@@ -67,7 +67,7 @@ func(a API)batchAgentUpgrade(c *gin.Context){
 	dryRun,_:=strconv.ParseBool(c.PostForm("dryRun"));confirm,_:=strconv.ParseBool(c.PostForm("confirm"))
 	if !dryRun&&!confirm{fail(c,400,"FLEET_INVALID_INPUT");return}
 	if !dryRun{if !fleetUpgradeMu.TryLock(){fail(c,409,"FLEET_UPGRADE_ALREADY_RUNNING");return};defer fleetUpgradeMu.Unlock()}
-	pub,err:=fleet.ParseUpdatePublicKey(os.Getenv("1PANEL_FLEET_UPDATE_PUBKEY"));if err!=nil{fail(c,503,"FLEET_UPDATE_KEY_UNAVAILABLE");return}
+	pub,err:=fleet.ParseUpdatePublicKey(fleet.Env("UPDATE_PUBKEY"));if err!=nil{fail(c,503,"FLEET_UPDATE_KEY_UNAVAILABLE");return}
 	file,header,err:=c.Request.FormFile("artifact");if err!=nil{fail(c,400,"FLEET_UPDATE_ARTIFACT_REQUIRED");return};defer file.Close()
 	if header.Size<=0||header.Size>fleet.MaxAgentUpdateSize{fail(c,413,"FLEET_UPDATE_TOO_LARGE");return}
 	tmp,err:=os.CreateTemp("","fleet-agent-update-*");if err!=nil{fail(c,500,"FLEET_UPDATE_STAGING_FAILED");return};tmpName:=tmp.Name();defer os.Remove(tmpName)

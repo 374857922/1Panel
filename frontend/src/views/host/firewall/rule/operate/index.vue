@@ -108,7 +108,7 @@
                 {{ $t('commons.button.cancel') }}
             </el-button>
             <el-button type="primary" :disabled="loading || (remotePreview && (mode !== 'edit' || editAccess !== 'rule'))" @click="onSubmit">
-                {{ remotePreview ? '只读回滚预检查' : $t('commons.button.submit') }}
+                {{ remotePreview ? '回滚预检查并受保护应用' : $t('commons.button.submit') }}
             </el-button>
         </template>
     </DrawerPro>
@@ -117,6 +117,7 @@
 <script lang="ts" setup>
 import { Firewall } from '@/api/interface/firewall';
 import { createFirewallRules, updateFirewallRule, previewFirewallRollback } from '@/api/modules/firewall';
+import { fleetGuardedFirewallUpdate } from '@/api/modules/fleet';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 import { Rules } from '@/global/form-rules';
 import i18n from '@/lang';
@@ -572,8 +573,54 @@ const onSubmit = async () => {
                 MsgError('节点身份已变更，请重新打开规则。');return;
             }
             if(mode.value!=='edit'||editAccess.value!=='rule'||!editingTarget.value||!(await prepareRulesFromForm()))return;
-            const result=(await previewFirewallRollback(editingTarget.value,previewRules.value[0],pinnedNode.value,pinnedFleetID.value)).data;
-            await ElMessageBox.alert(result.planAvailable ? '已生成原生变更与逆向计划：'+result.provider+'；变更命令 '+result.forwardCommands+' 项、逆向命令 '+result.rollbackCommands+' 项。未执行任何修改，远程实际提交仍禁用。' : '无法验证逆向计划，未执行修改。','回滚预检查',{type:'info'});
+            const result = (
+                await previewFirewallRollback(
+                    editingTarget.value,
+                    previewRules.value[0],
+                    pinnedNode.value,
+                    pinnedFleetID.value,
+                )
+            ).data;
+            if (!result.planAvailable) {
+                await ElMessageBox.alert('无法验证逆向计划，未执行修改。', '回滚预检查', { type: 'warning' });
+                return;
+            }
+            try {
+                await ElMessageBox.confirm(
+                    '已生成原生变更与逆向计划：' +
+                        result.provider +
+                        '；变更命令 ' +
+                        result.forwardCommands +
+                        ' 项、逆向命令 ' +
+                        result.rollbackCommands +
+                        ' 项。确认应用后将启用 Agent 侧 90 秒自动回滚租约与持久化回滚日志，须建立新的 mTLS 连接确认才生效；若管理连接中断将自动回滚。',
+                    '受保护远端防火墙变更确认',
+                    {
+                        confirmButtonText: '确认受保护应用',
+                        cancelButtonText: i18n.global.t('commons.button.cancel'),
+                        type: 'warning',
+                    },
+                );
+            } catch {
+                return;
+            }
+            if (
+                !pinnedFleetID.value ||
+                currentNode.value !== pinnedNode.value ||
+                currentFleetNodeID.value !== pinnedFleetID.value
+            ) {
+                MsgError('节点身份已变更，请重新打开规则。');
+                return;
+            }
+            await fleetGuardedFirewallUpdate(pinnedFleetID.value, {
+                instanceKey: editingTarget.value.instanceKey,
+                scope: editingTarget.value.scope,
+                rule: previewRules.value[0],
+                confirm: true,
+            });
+            MsgSuccess('远端防火墙规则已通过新连接校验并提交生效。');
+            emit('search');
+            drawerVisible.value = false;
             return;
         }
         if (mode.value === 'create') {

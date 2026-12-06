@@ -143,7 +143,7 @@ func(m *Management) SearchOperations(ctx context.Context,s OperationSearch)(Oper
 	out:=OperationPage{Items:make([]OperationRow,0)}
 	if s.Limit<1||s.Limit>100||(s.NodeID!=""&&!validID(s.NodeID))||(s.Before!=""&&!validID(s.Before)){return out,ErrInvalidInput}
 	switch s.State{case "","queued","started","submitted","confirmed","rejected","unknown":default:return out,ErrInvalidInput}
-	switch s.ResourceType{case "","container","compose","app","backup","file","agent","network":default:return out,ErrInvalidInput}
+	switch s.ResourceType{case "","container","compose","app","backup","file","agent","network","firewall":default:return out,ErrInvalidInput}
 	db:=m.store.db.WithContext(ctx)
 	q:=db.Table("fleet_operations AS o").Select("o.*, COALESCE(n.name, '') AS node_name, COALESCE(n.display_name, '') AS node_display_name").Joins("LEFT JOIN fleet_nodes AS n ON n.id = o.node_id")
 	if s.NodeID!=""{q=q.Where("o.node_id = ?",s.NodeID)}

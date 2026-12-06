@@ -33,8 +33,11 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Test offline archive verifier
-        run: python3 scripts/fleet-agent/test_verify_offline.py
+      - name: Test offline archive verifier and maintenance transaction
+        run: |
+          python3 scripts/fleet-agent/test_verify_offline.py
+          python3 scripts/fleet-agent/test_native_upgrade_snapshot.py
+          python3 scripts/fleet-agent/test_native_upgrade_transaction.py
       - name: Build actual frontend
         working-directory: frontend
         run: npm ci && npm run build:pro && npm run type-check

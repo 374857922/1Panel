@@ -5,10 +5,13 @@ package router
 import "testing"
 
 func TestFleetRouterRegistered(t *testing.T) {
-	for _, route := range commonGroups() {
+	count := 0
+	for _, route := range RouterGroups() {
 		if _, ok := route.(*FleetRouter); ok {
-			return
+			count++
 		}
 	}
-	t.Fatal("FleetRouter is not registered in common Core routes")
+	if count != 1 {
+		t.Fatalf("expected FleetRouter to be registered exactly once in Core routes, got %d", count)
+	}
 }

@@ -72,7 +72,7 @@ type firewallRuleBatchItem struct {
 }
 
 func LoadPanelPort() string {
-	if !global.IsMaster {
+	if !global.IsMaster || global.CoreDB == nil {
 		return global.CONF.Base.Port
 	}
 	var portSetting model.Setting
@@ -2505,28 +2505,30 @@ func (e *firewallCompletedOperationError) Unwrap() error {
 }
 
 func InitializeFirewallWhitelistPorts(entries []firewall.PortWhitelist) ([]firewall.PortWhitelist, error) {
-	entries = slices.Clone(entries)
+	filtered := make([]firewall.PortWhitelist, 0, len(entries))
 	var sshPort string
-	for i := range entries {
-		entry := &entries[i]
-		if entry.Type == "" || entry.Port != "" {
-			continue
-		}
-		switch entry.Type {
-		case firewall.PortWhitelistTypePanel:
-			entry.Port = LoadPanelPort()
-		case firewall.PortWhitelistTypeSSH:
-			if sshPort == "" {
-				var err error
-				sshPort, err = loadSSHWhitelistPortFrom(sshPath)
-				if err != nil {
-					return nil, err
+	for _, entry := range entries {
+		if entry.Type != "" && entry.Port == "" {
+			switch entry.Type {
+			case firewall.PortWhitelistTypePanel:
+				entry.Port = LoadPanelPort()
+				if strings.TrimSpace(entry.Port) == "" {
+					continue
 				}
+			case firewall.PortWhitelistTypeSSH:
+				if sshPort == "" {
+					var err error
+					sshPort, err = loadSSHWhitelistPortFrom(sshPath)
+					if err != nil {
+						return nil, err
+					}
+				}
+				entry.Port = sshPort
 			}
-			entry.Port = sshPort
 		}
+		filtered = append(filtered, entry)
 	}
-	return firewall.ValidatePortWhitelist(entries)
+	return firewall.ValidatePortWhitelist(filtered)
 }
 func (s *FirewallService) readFirewallInventory(ctx context.Context, provider filter.Provider, scopes []filter.Scope) (dto.FirewallRuleInventoryResponse, error) {
 	response := dto.FirewallRuleInventoryResponse{Items: make([]filter.InventoryItem, 0)}
@@ -2592,9 +2594,16 @@ func saveFirewallDescription(ctx context.Context, observed filter.ObservedRule, 
 
 // Optional preview compiles exactly the same provider-native rule change,
 // but returns before executing commands, persisting rules or saving metadata.
-func (s *FirewallService) updateObservedRule(ctx context.Context, request dto.FirewallRuleUpdate, preview ...func(filter.Adapter,filter.RuleSet,[]filter.RuleChange)error) error {
-	readOnly:=len(preview)>0
-	if readOnly&&(request.Rule==nil||preview[0]==nil){return filter.ErrInvalidRule}
+func (s *FirewallService) updateObservedRule(ctx context.Context, request dto.FirewallRuleUpdate, preview ...func(filter.Adapter, filter.RuleSet, []filter.RuleChange) error) error {
+	readOnly := len(preview) > 0
+	if readOnly && (request.Rule == nil || preview[0] == nil) {
+		return filter.ErrInvalidRule
+	}
+	if !readOnly {
+		if err := ensureFirewallGuardIdle(); err != nil {
+			return err
+		}
+	}
 	metadata := request.Description != nil || request.OrderIndex != nil || request.Priority != nil
 	if (request.Rule != nil) == metadata || request.OrderIndex != nil && request.Priority != nil {
 		return filter.ErrInvalidRule

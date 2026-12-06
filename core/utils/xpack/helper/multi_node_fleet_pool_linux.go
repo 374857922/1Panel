@@ -8,7 +8,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
@@ -67,8 +66,8 @@ func (p *fleetProxyPool) client(ctx context.Context, db *gorm.DB, name string) (
 	}
 	key := fleetProxyKey{
 		target: target, db: db,
-		cp:  os.Getenv("1PANEL_FLEET_CONTROL_PLANE_ID"),
-		dir: os.Getenv("1PANEL_FLEET_CA_DIR"),
+		cp:  fleet.Env("CONTROL_PLANE_ID"),
+		dir: fleet.Env("CA_DIR"),
 	}
 	previous, exists := p.entries[name]
 	if exists && previous.key == key && now.Before(previous.expires) {

@@ -22,6 +22,9 @@ import (
 
 func GetUpgradeVersionInfo() (*dto.UpgradeInfo, error) {
 	var upgrade dto.UpgradeInfo
+	if global.CoreDB == nil {
+		return &upgrade, nil
+	}
 	var currentVersion model.Setting
 	if err := global.CoreDB.Model(&model.Setting{}).Where("key = ?", "SystemVersion").First(&currentVersion).Error; err != nil {
 		global.LOG.Errorf("load %s from db setting failed, err: %v", "SystemVersion", err)

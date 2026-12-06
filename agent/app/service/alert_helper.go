@@ -912,6 +912,9 @@ func calculateWebsiteExpiryDays(websites []model.Website, cycle uint) (map[int][
 }
 
 func getSettingValue(key string) (string, error) {
+	if global.CoreDB == nil {
+		return "", nil
+	}
 	var setting model.Setting
 	if err := global.CoreDB.Model(&model.Setting{}).Where("key = ?", key).First(&setting).Error; err != nil {
 		global.LOG.Errorf("load %s from db setting failed: %v", key, err)

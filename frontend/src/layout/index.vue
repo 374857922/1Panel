@@ -45,9 +45,12 @@
             <mobile-header v-if="classObj.mobile" />
             <Tabs v-if="classObj.openMenuTabs && !fleetPageSwitching" />
             <div v-if="!fleetPageSwitching && !isXpackOrEE && globalStore.isAdmin && currentNode !== 'local'" class="fleet-node-banner">
-                <div><el-tag type="warning">远程节点</el-tag> <strong>{{ currentNode }}</strong>
-                    <span class="fleet-address">{{ currentNodeAddr }}</span>
-                    <span>当前原生管理操作面向此节点</span>
+                <div class="fleet-banner-info">
+                    <el-tag type="warning" size="small" effect="light">远程节点</el-tag>
+                    <span class="fleet-node-name">{{ currentNode }}</span>
+                    <span v-if="currentNodeAddr" class="fleet-address">{{ currentNodeAddr }}</span>
+                    <span class="fleet-banner-divider">·</span>
+                    <span class="fleet-banner-hint">当前原生管理操作面向此节点</span>
                 </div>
                 <div class="fleet-banner-actions">
                     <el-button size="small" @click="openFleetOverview">节点管理</el-button>
@@ -268,13 +271,51 @@ onMounted(() => {
     overflow-x: hidden;
 }
 .fleet-node-banner {
-    display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
-    gap:8px; padding:8px 20px; background:var(--el-color-warning-light-9);
-    color:var(--el-text-color-primary); border-bottom:1px solid var(--el-color-warning-light-5);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 8px 20px;
+    font-size: 13px;
+    line-height: 20px;
+    background: var(--el-color-warning-light-9);
+    color: var(--el-text-color-primary);
+    border-bottom: 1px solid var(--el-color-warning-light-5);
 }
-.fleet-node-banner > div { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
-.fleet-address { overflow-wrap:anywhere; color:var(--el-text-color-secondary); }
-.fleet-banner-actions :deep(.el-button) { margin:0; }
+.fleet-banner-info,
+.fleet-banner-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+}
+.fleet-node-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+}
+.fleet-address {
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--el-fill-color-blank);
+    border: 1px solid var(--el-border-color-lighter);
+    color: var(--el-text-color-secondary);
+    overflow-wrap: anywhere;
+}
+.fleet-banner-divider {
+    color: var(--el-text-color-placeholder);
+}
+.fleet-banner-hint {
+    font-size: 13px;
+    color: var(--el-text-color-regular);
+}
+.fleet-banner-actions :deep(.el-button) {
+    margin: 0;
+}
 .app-main {
     padding: 7px 20px;
     flex: 1;

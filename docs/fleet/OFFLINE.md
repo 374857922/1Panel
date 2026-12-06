@@ -57,3 +57,23 @@ For a standard installation with all three systemd units present, stop the servi
 sudo python3 native-upgrade-snapshot.py --base-dir /opt --snapshot /backup/1panel-before-upgrade --confirm-all-writers-stopped
 ```
 The tool checks service state before and after capture; uses the SQLite backup API and integrity checks, preserves old binaries and per-file hashes/ownership metadata; refuses unknown DB objects and detects source changes. Keep the snapshot private and separately backed up. It intentionally does not stop services, copy certificates, service units, language files, app data, or install or restore anything. Complete configuration/credential backups and a tested migration/restore run are still required before native upgrades.
+
+### Staged maintenance apply and cold snapshot rollback
+
+Once the offline archive has been verified into `--stage` and a matching cold snapshot has been captured in `--snapshot` with all three systemd units stopped, apply the staged binaries atomically (verifying snapshot integrity, ELF architecture, and zero live-binary drift, with automatic compensation if installation fails mid-way):
+
+```sh
+sudo python3 native-upgrade-transaction.py apply \
+  --stage ./verified-fleet --snapshot /backup/1panel-before-upgrade --arch arm64 \
+  --confirm-all-writers-stopped
+```
+
+Start the services manually and verify health/migrations. If verification fails, stop the three services again and restore both the SQLite databases (clearing stale WAL/SHM/journal sidecars and running `PRAGMA quick_check` before and after) and the original binaries from the cold snapshot:
+
+```sh
+sudo python3 native-upgrade-transaction.py rollback \
+  --snapshot /backup/1panel-before-upgrade --base-dir /opt \
+  --confirm-all-writers-stopped
+```
+
+Both subcommands record a private `TRANSACTION.json` summary inside the snapshot directory and never start services automatically.

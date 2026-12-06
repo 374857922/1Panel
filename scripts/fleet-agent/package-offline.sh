@@ -25,18 +25,26 @@ trap 'rm -rf "$stage"' EXIT HUP INT TERM
     cd "$root/core"
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' -o "$stage/1panel-core" ./cmd/server
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildVersion=$rev -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildRevision=$rev" -o "$stage/fleet-agent" ./cmd/fleet-agent
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildVersion=$rev -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildRevision=$rev" -o "$stage/fleet-agent-linux-amd64" ./cmd/fleet-agent
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildVersion=$rev -X github.com/1Panel-dev/1Panel/core/utils/fleet.FleetBuildRevision=$rev" -o "$stage/fleet-agent-linux-arm64" ./cmd/fleet-agent
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' -o "$stage/fleet-ca" ./cmd/fleet-ca
 )
 (
     cd "$root/agent"
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' -o "$stage/1panel-agent" ./cmd/server
+    if [ -s "$root/agent/utils/vm/helper/bin/1panel-kvm-amd64" ]; then
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o "$stage/1panel-agent-linux-amd64" ./cmd/server
+    fi
+    if [ -s "$root/agent/utils/vm/helper/bin/1panel-kvm-arm64" ]; then
+        CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w' -o "$stage/1panel-agent-linux-arm64" ./cmd/server
+    fi
 )
 cp scripts/fleet-agent/*.sh scripts/fleet-agent/*.service scripts/fleet-agent/*.conf "$stage/"
 cp docs/fleet/OFFLINE.md "$stage/README.md"
 printf 'revision=%s\nplatform=linux/%s\nkvm_sha256=%s\n' "$rev" "$arch" "$expected" > "$stage/BUILD-INFO"
 (
     cd "$stage"
-    sha256sum 1panel-core 1panel-agent fleet-agent fleet-ca *.sh *.service *.conf README.md BUILD-INFO > SHA256SUMS
+    sha256sum 1panel-core 1panel-agent 1panel-agent-linux-* fleet-agent fleet-agent-linux-amd64 fleet-agent-linux-arm64 fleet-ca *.sh *.service *.conf README.md BUILD-INFO > SHA256SUMS
     tar -czf "$root/dist/1panel-fleet-linux-$arch-$rev.tar.gz" .
 )
 sha256sum "dist/1panel-fleet-linux-$arch-$rev.tar.gz" > "dist/1panel-fleet-linux-$arch-$rev.tar.gz.sha256"

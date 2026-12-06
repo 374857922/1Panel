@@ -1,0 +1,15 @@
+[Unit]
+Description=1Panel Core
+After=network-online.target 1panel-agent.service
+Wants=network-online.target 1panel-agent.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/1panel-core
+Restart=always
+RestartSec=5
+LimitNOFILE=1048576
+LimitNPROC=1048576
+
+[Install]
+WantedBy=multi-user.target

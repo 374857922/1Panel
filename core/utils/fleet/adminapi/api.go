@@ -37,6 +37,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/enrollments",a.issue)
 	g.GET("/enrollments",a.invitations)
 	g.POST("/enrollments/consume",a.consume)
+	g.POST("/enrollments/ssh",a.quickEnrollSSH)
 	g.POST("/enrollments/:id/revoke",a.revokeInvitation)
 	g.GET("/summary",a.summary)
 	g.GET("/groups",a.groups)
@@ -64,10 +65,14 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/nodes/:id/operations/:operation/reconcile",a.reconcileNativeTask)
 	g.GET("/nodes/:id/metrics",a.metrics)
 	g.POST("/nodes/:id/network/change",a.guardedNetworkChange)
+	g.POST("/nodes/:id/firewall/rule",a.guardedFirewallRuleUpdate)
 	g.GET("/inventory/containers",a.containerInventory)
 	g.GET("/inventory/apps",a.appInventory)
 	g.GET("/inventory/backups",a.backupInventory)
 	g.GET("/nodes/:id/backups/policies/:policy/runs",a.backupRuns)
+	g.POST("/nodes/:id/backups/policies/:policy/status",a.updateBackupPolicyStatus)
+	g.POST("/nodes/:id/backups/policies/:policy/update",a.updateBackupPolicy)
+	g.POST("/nodes/:id/backups/policies/:policy/delete",a.deleteBackupPolicy)
 	g.GET("/inventory/resources",a.resourceInventory)
 	g.GET("/inventory/metrics",a.metricSeries)
 	g.GET("/inventory/certificates", a.certificateInventory)
@@ -96,8 +101,9 @@ func (a API) guard(c *gin.Context){
 	c.Set("fleet.actor",actor)
 	budget:=10*time.Second
 	if strings.HasSuffix(c.FullPath(),"/inventory/apps")||strings.HasSuffix(c.FullPath(),"/inventory/backups"){budget=45*time.Second}
-	if strings.HasSuffix(c.FullPath(),"/backups/policies/:policy/runs"){budget=25*time.Second}
-	if strings.HasSuffix(c.FullPath(),"/network/change"){budget=3*time.Minute}
+	if strings.Contains(c.FullPath(),"/backups/policies/:policy/"){budget=45*time.Second}
+	if strings.HasSuffix(c.FullPath(),"/network/change")||strings.HasSuffix(c.FullPath(),"/firewall/rule"){budget=3*time.Minute}
+	if strings.HasSuffix(c.FullPath(),"/enrollments/ssh"){budget=5*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/docker/action")||strings.HasSuffix(c.FullPath(),"/batch/docker/action"){budget=90*time.Second}
 	if strings.HasSuffix(c.FullPath(),"/batch/native")||strings.HasSuffix(c.FullPath(),"/transfer/file"){budget=30*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/batch/agent/upgrade"){budget=90*time.Minute}

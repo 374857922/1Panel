@@ -280,7 +280,7 @@ func loadUpgradeTree(fileOp fileUtils.FileOp) dto.CleanTree {
 		sort.Slice(upgradeTree.Children, func(i, j int) bool {
 			return common.CompareVersion(upgradeTree.Children[i].Label, upgradeTree.Children[j].Label)
 		})
-		if global.IsMaster {
+		if global.IsMaster && global.CoreDB != nil {
 			var copiesSetting model.Setting
 			_ = global.CoreDB.Where("key = ?", "UpgradeBackupCopies").First(&copiesSetting).Error
 			copies, _ := strconv.Atoi(copiesSetting.Value)

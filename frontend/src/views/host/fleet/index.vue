@@ -1,24 +1,38 @@
 <template>
     <section class="fleet-page" v-loading="busy">
         <div class="page-header">
-            <div>
+            <div class="page-title">
                 <h2>多服务器管理</h2>
                 <p>统一注册、分组、监控和管理已接入的 1Panel 服务器</p>
             </div>
             <div class="header-actions">
                 <el-button v-if="currentNode !== 'local'" :disabled="busy" @click="returnToCore">返回主控</el-button>
-                <el-switch v-model="autoRefresh" active-text="自动刷新（30秒）" />
-                <el-button :disabled="busy" @click="refreshAllAction">刷新数据</el-button>
-                <el-button :disabled="busy" @click="showCertificateInventory = true">{{ t('fleetDialogs.certificateInventory') }}</el-button>
-                <el-button :disabled="busy" @click="showAppCenter = true">统一应用管理</el-button>
-                <el-button :disabled="busy" @click="openBackupCenter()">统一备份管理</el-button>
-                <el-button :disabled="busy" @click="showMetricCenter = true">集群历史监控</el-button>
-                <el-button :disabled="busy" @click="showOperationCenter = true">运维任务中心</el-button>
-                <el-button :disabled="busy" @click="showAudit = true">{{ t('fleetDialogs.audit') }}</el-button>
-                <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openNativeBatch">多节点批量运维</el-button>
-                <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openAgentUpgrade">Agent 滚动升级</el-button>
-                <el-button :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="showImagePlatform=true">镜像架构检查</el-button>
-                <el-button :disabled="busy || transferNodes.length < 2" @click="openFileTransfer">跨节点文件传输</el-button>
+                <el-switch v-model="autoRefresh" inline-prompt active-text="自动刷新" inactive-text="手动" />
+                <el-button :disabled="busy" @click="refreshAllAction">刷新</el-button>
+                <el-dropdown :disabled="busy" @command="handleCenterCommand">
+                    <el-button :disabled="busy">集群中心</el-button>
+                    <template #dropdown>
+                        <el-dropdown-menu>
+                            <el-dropdown-item command="app">统一应用管理</el-dropdown-item>
+                            <el-dropdown-item command="backup">统一备份管理</el-dropdown-item>
+                            <el-dropdown-item command="metric">集群历史监控</el-dropdown-item>
+                            <el-dropdown-item command="operation">运维任务中心</el-dropdown-item>
+                            <el-dropdown-item divided command="cert">{{ t('fleetDialogs.certificateInventory') }}</el-dropdown-item>
+                            <el-dropdown-item command="audit">{{ t('fleetDialogs.audit') }}</el-dropdown-item>
+                        </el-dropdown-menu>
+                    </template>
+                </el-dropdown>
+                <el-dropdown :disabled="busy" @command="handleOpsCommand">
+                    <el-button :disabled="busy">批量运维</el-button>
+                    <template #dropdown>
+                        <el-dropdown-menu>
+                            <el-dropdown-item command="native" :disabled="!selectedRows.some(row => row.state === 'approved')">多节点批量运维</el-dropdown-item>
+                            <el-dropdown-item command="upgrade" :disabled="!selectedRows.some(row => row.state === 'approved')">Agent 滚动升级</el-dropdown-item>
+                            <el-dropdown-item command="image" :disabled="!selectedRows.some(row => row.state === 'approved')">镜像架构检查</el-dropdown-item>
+                            <el-dropdown-item divided command="transfer" :disabled="transferNodes.length < 2">跨节点文件传输</el-dropdown-item>
+                        </el-dropdown-menu>
+                    </template>
+                </el-dropdown>
                 <el-button type="primary" :disabled="busy" @click="openEnrollment">注册服务器</el-button>
             </div>
         </div>
@@ -53,208 +67,234 @@
             </el-card>
         </div>
 
-        <el-card class="section-card">
-            <template #header>
-                <div class="section-heading">
-                    <span>服务器节点 · 管理入口</span>
-                    <div class="header-actions">
-                        <el-button size="small"  :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="probeSelected">
-                            探测已启用节点
-                        </el-button>
-                        <el-button size="small" :disabled="busy" @click="toggleInvitations">
-                            {{ showInvitations ? '收起邀请记录' : '邀请记录' }}
-                        </el-button>
+        <el-card class="section-card tabs-card">
+            <el-tabs v-model="activeMainTab" class="fleet-main-tabs">
+                <el-tab-pane :label="`服务器节点 · 管理入口（${summary.total}）`" name="nodes">
+                    <div class="tab-toolbar">
+                        <div class="filter-bar compact-bar">
+                            <el-input
+                                v-model="filters.q"
+                                :disabled="busy"
+                                clearable
+                                class="search-input"
+                                placeholder="搜索名称、地址或备注"
+                                @keyup.enter="applyFilters"
+                                @clear="applyFilters"
+                            />
+                            <el-select v-model="filters.state" :disabled="busy" clearable placeholder="全部管理状态" class="filter-select" @change="applyFilters">
+                                <el-option label="待审批" value="pending" />
+                                <el-option label="已启用" value="approved" />
+                                <el-option label="已禁用" value="disabled" />
+                                <el-option label="已吊销" value="revoked" />
+                            </el-select>
+                            <el-select v-model="filters.connectivity" :disabled="busy" clearable placeholder="全部连接状态" class="filter-select" @change="applyFilters">
+                                <el-option label="在线" value="online" />
+                                <el-option label="连接过期" value="stale" />
+                                <el-option label="不可达" value="unreachable" />
+                                <el-option label="未配置凭据" value="unconfigured" />
+                                <el-option label="未知" value="unknown" />
+                            </el-select>
+                            <el-select v-model="filters.group" :disabled="busy" clearable filterable placeholder="全部分组" class="filter-select" @change="applyFilters">
+                                <el-option v-for="group in groups" :key="group" :label="group" :value="group" />
+                            </el-select>
+                            <el-button type="primary" :disabled="busy" @click="applyFilters">查询</el-button>
+                            <el-button :disabled="busy" @click="resetFilters">重置</el-button>
+                        </div>
+                        <div class="header-actions">
+                            <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="probeSelected">
+                                探测已启用节点
+                            </el-button>
+                            <el-button size="small" :disabled="busy" @click="toggleInvitations">
+                                {{ showInvitations ? '收起邀请记录' : '邀请记录' }}
+                            </el-button>
+                        </div>
                     </div>
-                </div>
-            </template>
 
-            <div class="filter-bar">
-                <span class="muted">本页已选 {{ selectedRows.length }} 台</span>
-                <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state === 'disabled')" @click="openBatch('enable')">批量启用</el-button>
-                <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openBatch('disable')">批量禁用</el-button>
-                <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state !== 'revoked')" @click="openBatch('group')">批量分组</el-button>
-                <el-button size="small" type="danger" plain :disabled="busy || !selectedRows.some(row => row.state !== 'revoked')" @click="openBatch('revoke')">批量吊销</el-button>
-            </div>
-            <div class="filter-bar">
-                <el-input
-                    v-model="filters.q"
-                    :disabled="busy"
-                    clearable
-                    class="search-input"
-                    placeholder="搜索名称、地址或备注"
-                    @keyup.enter="applyFilters"
-                    @clear="applyFilters"
-                />
-                <el-select v-model="filters.state" :disabled="busy" clearable placeholder="全部管理状态" class="filter-select" @change="applyFilters">
-                    <el-option label="待审批" value="pending" />
-                    <el-option label="已启用" value="approved" />
-                    <el-option label="已禁用" value="disabled" />
-                    <el-option label="已吊销" value="revoked" />
-                </el-select>
-                <el-select v-model="filters.connectivity" :disabled="busy" clearable placeholder="全部连接状态" class="filter-select" @change="applyFilters">
-                    <el-option label="在线" value="online" />
-                    <el-option label="连接过期" value="stale" />
-                    <el-option label="不可达" value="unreachable" />
-                    <el-option label="未配置凭据" value="unconfigured" />
-                    <el-option label="未知" value="unknown" />
-                </el-select>
-                <el-select v-model="filters.group" :disabled="busy" clearable filterable placeholder="全部分组" class="filter-select" @change="applyFilters">
-                    <el-option v-for="group in groups" :key="group" :label="group" :value="group" />
-                </el-select>
-                <el-button type="primary" :disabled="busy" @click="applyFilters">查询</el-button>
-                <el-button :disabled="busy" @click="resetFilters">重置</el-button>
-            </div>
+                    <div class="batch-toolbar">
+                        <span class="muted">本页已选 <strong>{{ selectedRows.length }}</strong> 台</span>
+                        <div class="batch-actions">
+                            <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state === 'disabled')" @click="openBatch('enable')">批量启用</el-button>
+                            <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state === 'approved')" @click="openBatch('disable')">批量禁用</el-button>
+                            <el-button size="small" :disabled="busy || !selectedRows.some(row => row.state !== 'revoked')" @click="openBatch('group')">批量分组</el-button>
+                            <el-button size="small" type="danger" plain :disabled="busy || !selectedRows.some(row => row.state !== 'revoked')" @click="openBatch('revoke')">批量吊销</el-button>
+                        </div>
+                    </div>
 
-            <el-table
-                ref="nodeTable"
-                :data="nodes"
-                row-key="id"
-                highlight-current-row
-                empty-text="暂无服务器，点击右上角注册服务器"
-                @selection-change="selectionChanged"
-                @row-dblclick="openDetail"
-            >
-                <el-table-column type="selection" width="44"  />
-                <el-table-column label="服务器" min-width="175">
-                    <template #default="{ row }">
-                        <el-button link type="primary" class="node-title" @click="openDetail(row)">{{ row.displayName || row.name }}</el-button>
-                        <el-tag v-if="currentNode === row.name" size="small" type="success">当前节点</el-tag>
-                        <small class="muted">{{ row.name }}</small>
-                    </template>
-                </el-table-column>
-                <el-table-column label="内网地址" min-width="210">
-                    <template #default="{ row }"><span class="break-text">{{ row.endpoint }}</span></template>
-                </el-table-column>
-                <el-table-column label="分组" min-width="110">
-                    <template #default="{ row }">{{ row.group || '未分组' }}</template>
-                </el-table-column>
-                <el-table-column label="管理状态" width="105">
-                    <template #default="{ row }">
-                        <el-tag :type="stateTagType(row.state)" effect="light">{{ stateLabel(row.state) }}</el-tag>
-                    </template>
-                </el-table-column>
-                <el-table-column label="连接状态" width="115">
-                    <template #default="{ row }">
-                        <el-tag :type="connectivityTagType(row.connectivity)" effect="light">{{ connectivityLabel(row.connectivity) }}</el-tag>
-                    </template>
-                </el-table-column>
-                <el-table-column label="延迟" width="85">
-                    <template #default="{ row }">{{ row.connectivity === 'online' ? row.probeLatencyMs + ' ms' : '—' }}</template>
-                </el-table-column>
-                <el-table-column label="最后在线" min-width="165">
-                    <template #default="{ row }">{{ formatTime(row.lastSeenAt) }}</template>
-                </el-table-column>
-                <el-table-column label="操作" fixed="right" width="260">
-                    <template #default="{ row }">
-                        <el-button link type="primary" :disabled="busy || row.state !== 'approved' || row.connectivity !== 'online'" @click="openNative(row, 'home')">管理</el-button>
-                        <el-dropdown :disabled="busy || row.state !== 'approved' || row.connectivity !== 'online'" @command="route => openNative(row, String(route))">
-                            <el-button link type="primary">快捷入口</el-button>
-                            <template #dropdown>
-                                <el-dropdown-menu>
-                                    <template v-for="group in fleetNavigationGroups" :key="group.label">
-                                        <el-dropdown-item disabled divided>{{ group.label }}</el-dropdown-item>
-                                        <el-dropdown-item v-for="entry in group.entries" :key="entry.route" :command="entry.route">{{ entry.label }}</el-dropdown-item>
-                                    </template>
-                                </el-dropdown-menu>
+                    <el-table
+                        ref="nodeTable"
+                        :data="nodes"
+                        row-key="id"
+                        highlight-current-row
+                        empty-text="暂无服务器，点击右上角注册服务器"
+                        @selection-change="selectionChanged"
+                        @row-dblclick="openDetail"
+                    >
+                        <el-table-column type="selection" width="44" />
+                        <el-table-column label="服务器" min-width="180">
+                            <template #default="{ row }">
+                                <div class="node-cell">
+                                    <div class="node-cell-main">
+                                        <el-button link type="primary" class="node-title" @click="openDetail(row)">{{ row.displayName || row.name }}</el-button>
+                                        <el-tag v-if="currentNode === row.name" size="small" type="success">当前节点</el-tag>
+                                    </div>
+                                    <small class="muted">{{ row.name }}</small>
+                                </div>
                             </template>
-                        </el-dropdown>
-                        <el-button link type="primary" :disabled="busy" @click="openDetail(row)">详情</el-button>
-                        <el-button link :disabled="busy || row.state === 'revoked'" @click="editNode(row)">编辑</el-button>
-                    </template>
-                </el-table-column>
-            </el-table>
+                        </el-table-column>
+                        <el-table-column label="内网地址" min-width="210">
+                            <template #default="{ row }"><span class="break-text">{{ row.endpoint }}</span></template>
+                        </el-table-column>
+                        <el-table-column label="分组" min-width="110">
+                            <template #default="{ row }">{{ row.group || '未分组' }}</template>
+                        </el-table-column>
+                        <el-table-column label="管理状态" width="105">
+                            <template #default="{ row }">
+                                <el-tag :type="stateTagType(row.state)" effect="light">{{ stateLabel(row.state) }}</el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="连接状态" width="115">
+                            <template #default="{ row }">
+                                <el-tag :type="connectivityTagType(row.connectivity)" effect="light">{{ connectivityLabel(row.connectivity) }}</el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="延迟" width="85">
+                            <template #default="{ row }">{{ row.connectivity === 'online' ? row.probeLatencyMs + ' ms' : '—' }}</template>
+                        </el-table-column>
+                        <el-table-column label="最后在线" min-width="165">
+                            <template #default="{ row }">{{ formatTime(row.lastSeenAt) }}</template>
+                        </el-table-column>
+                        <el-table-column label="操作" fixed="right" width="235">
+                            <template #default="{ row }">
+                                <div class="table-actions">
+                                    <el-button link type="primary" :disabled="busy || row.state !== 'approved' || row.connectivity !== 'online'" @click="openNative(row, 'home')">管理</el-button>
+                                    <el-dropdown :disabled="busy || row.state !== 'approved' || row.connectivity !== 'online'" @command="route => openNative(row, String(route))">
+                                        <el-button link type="primary" :disabled="busy || row.state !== 'approved' || row.connectivity !== 'online'">快捷入口</el-button>
+                                        <template #dropdown>
+                                            <el-dropdown-menu>
+                                                <template v-for="group in fleetNavigationGroups" :key="group.label">
+                                                    <el-dropdown-item disabled divided>{{ group.label }}</el-dropdown-item>
+                                                    <el-dropdown-item v-for="entry in group.entries" :key="entry.route" :command="entry.route">{{ entry.label }}</el-dropdown-item>
+                                                </template>
+                                            </el-dropdown-menu>
+                                        </template>
+                                    </el-dropdown>
+                                    <el-button link type="primary" :disabled="busy" @click="openDetail(row)">详情</el-button>
+                                    <el-button link :disabled="busy || row.state === 'revoked'" @click="editNode(row)">编辑</el-button>
+                                </div>
+                            </template>
+                        </el-table-column>
+                    </el-table>
 
-            <div class="table-footer">
-                <span class="muted">每页 {{ pageSize }} 条 · 当前第 {{ pageIndex + 1 }} 页</span>
-                <div class="header-actions">
-                    <el-button size="small" :disabled="busy || pageIndex === 0" @click="previousPage">上一页</el-button>
-                    <el-button size="small" :disabled="busy || !hasNextPage" @click="nextPage">下一页</el-button>
-                </div>
-            </div>
-        </el-card>
+                    <div class="table-footer">
+                        <span class="muted">每页 {{ pageSize }} 条 · 当前第 {{ pageIndex + 1 }} 页</span>
+                        <div class="header-actions">
+                            <el-button size="small" :disabled="busy || pageIndex === 0" @click="previousPage">上一页</el-button>
+                            <el-button size="small" :disabled="busy || !hasNextPage" @click="nextPage">下一页</el-button>
+                        </div>
+                    </div>
+                </el-tab-pane>
 
-        <el-card class="section-card">
-            <template #header>
-                <div class="section-heading">
-                    <span>服务器资源总览</span>
-                    <div class="header-actions">
-                        <el-select v-model="resourceGroup" clearable placeholder="全部分组" :disabled="busy" @change="refreshResources">
-                            <el-option v-for="group in groups" :key="group" :label="group" :value="group" />
-                        </el-select>
-                        <el-button :disabled="busy" @click="refreshResources">刷新</el-button>
-                        <el-button v-if="resourceAfter" :disabled="busy" @click="moreResources">加载更多</el-button>
+                <el-tab-pane :label="`服务器资源总览（${resourceNodes.length}）`" name="resources">
+                    <div class="tab-toolbar">
+                        <span class="muted">汇总已加载在线节点的 CPU、内存与根分区容量</span>
+                        <div class="header-actions">
+                            <el-select v-model="resourceGroup" size="small" clearable placeholder="全部分组" class="filter-select" :disabled="busy" @change="refreshResources">
+                                <el-option v-for="group in groups" :key="group" :label="group" :value="group" />
+                            </el-select>
+                            <el-button size="small" :disabled="busy" @click="refreshResources">刷新</el-button>
+                            <el-button v-if="resourceAfter" size="small" :disabled="busy" @click="moreResources">加载更多</el-button>
+                        </div>
                     </div>
-                </div>
-            </template>
-            <div class="summary-grid">
-                <el-statistic title="已加载在线 CPU 核数" :value="resourceTotals.cpus" />
-                <el-statistic title="在线内存容量（GiB）" :value="resourceTotals.memory / 1073741824" :precision="1" />
-                <el-statistic title="在线根分区容量（GiB）" :value="resourceTotals.disk / 1073741824" :precision="1" />
-                <el-statistic title="有资源样本的节点" :value="resourceTotals.samples" />
-            </div>
-            <el-table :data="resourceNodes" row-key="nodeId" max-height="440">
-                <el-table-column prop="name" label="节点" min-width="140" />
-                <el-table-column prop="group" label="分组" min-width="100" />
-                <el-table-column prop="connectivity" label="连接" width="110" />
-                <el-table-column label="平台" min-width="190" show-overflow-tooltip>
-                    <template #default="{row}">{{ row.distributionName || [row.distribution, row.distributionVersion].filter(Boolean).join(' ') || row.os || '—' }} · {{ row.arch || '—' }}</template>
-                </el-table-column>
-                <el-table-column label="CPU" min-width="120">
-                    <template #default="{ row }">{{ row.resources?.cpuPercent == null ? '—' : row.resources.cpuPercent.toFixed(1) + '%' }}</template>
-                </el-table-column>
-                <el-table-column label="内存" min-width="160">
-                    <template #default="{ row }">{{ row.resources ? formatBytes(row.resources.memoryTotal - row.resources.memoryAvailable) + ' / ' + formatBytes(row.resources.memoryTotal) : '—' }}</template>
-                </el-table-column>
-                <el-table-column label="根分区" min-width="160">
-                    <template #default="{ row }">{{ row.resources ? formatBytes(row.resources.rootDiskTotal - row.resources.rootDiskFree) + ' / ' + formatBytes(row.resources.rootDiskTotal) : '—' }}</template>
-                </el-table-column>
-                <el-table-column prop="lastSeenAt" label="上次成功采样" min-width="180" />
-            </el-table>
-            <div class="helper-text">仅统计已加载的在线节点；离线、过期或没有指标的节点不参与容量汇总。根分区不是全盘容量。</div>
-        </el-card>
-        <el-card class="section-card">
-            <template #header>
-                <div class="section-heading">
-                    <span>跨节点容器总览</span>
-                    <div class="header-actions">
-                        <el-button size="small" :disabled="busy" @click="refreshFleetInventory">刷新容器</el-button>
-                        <el-button v-if="containerInventoryNextAfter" size="small" :disabled="busy" @click="loadMoreFleetInventory">下一页节点</el-button>
+                    <div class="resource-summary-grid">
+                        <div class="resource-stat-box">
+                            <el-statistic title="已加载在线 CPU 核数" :value="resourceTotals.cpus" />
+                        </div>
+                        <div class="resource-stat-box">
+                            <el-statistic title="在线内存容量（GiB）" :value="resourceTotals.memory / 1073741824" :precision="1" />
+                        </div>
+                        <div class="resource-stat-box">
+                            <el-statistic title="在线根分区容量（GiB）" :value="resourceTotals.disk / 1073741824" :precision="1" />
+                        </div>
+                        <div class="resource-stat-box">
+                            <el-statistic title="有资源样本的节点" :value="resourceTotals.samples" />
+                        </div>
                     </div>
-                </div>
-            </template>
-            <el-table :data="fleetInventory.nodes" row-key="nodeId" empty-text="点击刷新容器读取已启用节点">
-                <el-table-column prop="name" label="服务器" min-width="160" />
-                <el-table-column prop="state" label="采集状态" width="110" />
-                <el-table-column prop="containers" label="容器数" width="90" />
-                <el-table-column prop="code" label="说明" min-width="160" />
-            </el-table>
-            <div class="filter-bar">
-                <span>已选择 {{ chosenContainers.length }} 个容器（最多 50 个）</span>
-                <el-button v-for="action in containerActions" :key="action" :disabled="busy || !chosenContainers.length || chosenContainers.length > 50" @click="batchSelectedContainers(action)">{{ action }}</el-button>
-            </div>
-            <el-table v-if="dockerBatchResults.length" :data="dockerBatchResults" :row-key="row => row.nodeId + ':' + row.containerId">
-                <el-table-column prop="nodeId" label="节点 ID" min-width="160" />
-                <el-table-column prop="containerId" label="容器 ID" min-width="180" show-overflow-tooltip />
-                <el-table-column prop="state" label="执行结果" />
-                <el-table-column prop="code" label="结果代码" />
-            </el-table>
-            <el-table :data="fleetInventory.containers" :row-key="containerRowKey" @selection-change="onContainerSelection" empty-text="当前节点页没有可展示的容器">
-                <el-table-column type="selection" width="45" />
-                <el-table-column prop="nodeName" label="服务器" min-width="130" />
-                <el-table-column label="容器" min-width="150">
-                    <template #default="{ row }">{{ (row.container.names || []).join(', ') || row.container.id.slice(0, 12) }}</template>
-                </el-table-column>
-                <el-table-column prop="container.image" label="镜像" min-width="180" show-overflow-tooltip />
-                <el-table-column prop="container.status" label="状态" min-width="110" />
-                <el-table-column label="操作" width="170">
-                    <template #default="{ row }">
-                        <el-button link :disabled="busy" @click="operateFleetContainer(row, 'start')">启动</el-button>
-                        <el-button link :disabled="busy" @click="operateFleetContainer(row, 'stop')">停止</el-button>
-                        <el-button link :disabled="busy" @click="operateFleetContainer(row, 'restart')">重启</el-button>
-                    </template>
-                </el-table-column>
-            </el-table>
-            <div class="helper-text">离线、未启用 Docker 或探测失败的节点会单独标记，不会被当作空容器列表。</div>
+                    <el-table :data="resourceNodes" row-key="nodeId" empty-text="暂无已加载的节点资源样本">
+                        <el-table-column prop="name" label="节点" min-width="140" />
+                        <el-table-column label="分组" min-width="100">
+                            <template #default="{ row }">{{ row.group || '未分组' }}</template>
+                        </el-table-column>
+                        <el-table-column label="连接" width="110">
+                            <template #default="{ row }">
+                                <el-tag :type="connectivityTagType(row.connectivity)" effect="light">{{ connectivityLabel(row.connectivity) }}</el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="平台" min-width="190" show-overflow-tooltip>
+                            <template #default="{row}">{{ row.distributionName || [row.distribution, row.distributionVersion].filter(Boolean).join(' ') || row.os || '—' }} · {{ row.arch || '—' }}</template>
+                        </el-table-column>
+                        <el-table-column label="CPU" min-width="110">
+                            <template #default="{ row }">{{ row.resources?.cpuPercent == null ? '—' : row.resources.cpuPercent.toFixed(1) + '%' }}</template>
+                        </el-table-column>
+                        <el-table-column label="内存" min-width="160">
+                            <template #default="{ row }">{{ row.resources ? formatBytes(row.resources.memoryTotal - row.resources.memoryAvailable) + ' / ' + formatBytes(row.resources.memoryTotal) : '—' }}</template>
+                        </el-table-column>
+                        <el-table-column label="根分区" min-width="160">
+                            <template #default="{ row }">{{ row.resources ? formatBytes(row.resources.rootDiskTotal - row.resources.rootDiskFree) + ' / ' + formatBytes(row.resources.rootDiskTotal) : '—' }}</template>
+                        </el-table-column>
+                        <el-table-column label="上次成功采样" min-width="175">
+                            <template #default="{ row }">{{ formatTime(row.lastSeenAt) }}</template>
+                        </el-table-column>
+                    </el-table>
+                    <div class="helper-text">仅统计已加载的在线节点；离线、过期或没有指标的节点不参与容量汇总。根分区不是全盘容量。</div>
+                </el-tab-pane>
+
+                <el-tab-pane :label="`跨节点容器总览（${fleetInventory.containers.length}）`" name="containers">
+                    <div class="tab-toolbar">
+                        <span class="muted">按节点采集 Docker 容器列表并支持批量启停/重启</span>
+                        <div class="header-actions">
+                            <el-button size="small" type="primary" :disabled="busy" @click="refreshFleetInventory">刷新容器</el-button>
+                            <el-button v-if="containerInventoryNextAfter" size="small" :disabled="busy" @click="loadMoreFleetInventory">下一页节点</el-button>
+                        </div>
+                    </div>
+                    <el-table :data="fleetInventory.nodes" row-key="nodeId" empty-text="点击「刷新容器」读取已启用节点的 Docker 容器" class="sub-table">
+                        <el-table-column prop="name" label="服务器" min-width="160" />
+                        <el-table-column prop="state" label="采集状态" width="110" />
+                        <el-table-column prop="containers" label="容器数" width="90" />
+                        <el-table-column prop="code" label="说明" min-width="160" />
+                    </el-table>
+                    <div class="batch-toolbar">
+                        <span class="muted">已选择 <strong>{{ chosenContainers.length }}</strong> 个容器（最多 50 个）</span>
+                        <div class="batch-actions">
+                            <el-button size="small" v-for="action in containerActions" :key="action" :disabled="busy || !chosenContainers.length || chosenContainers.length > 50" @click="batchSelectedContainers(action)">{{ action }}</el-button>
+                        </div>
+                    </div>
+                    <el-table v-if="dockerBatchResults.length" :data="dockerBatchResults" :row-key="row => row.nodeId + ':' + row.containerId" class="sub-table">
+                        <el-table-column prop="nodeId" label="节点 ID" min-width="160" />
+                        <el-table-column prop="containerId" label="容器 ID" min-width="180" show-overflow-tooltip />
+                        <el-table-column prop="state" label="执行结果" />
+                        <el-table-column prop="code" label="结果代码" />
+                    </el-table>
+                    <el-table :data="fleetInventory.containers" :row-key="containerRowKey" @selection-change="onContainerSelection" empty-text="当前节点页没有可展示的容器">
+                        <el-table-column type="selection" width="45" />
+                        <el-table-column prop="nodeName" label="服务器" min-width="130" />
+                        <el-table-column label="容器" min-width="150">
+                            <template #default="{ row }">{{ (row.container.names || []).join(', ') || row.container.id.slice(0, 12) }}</template>
+                        </el-table-column>
+                        <el-table-column prop="container.image" label="镜像" min-width="180" show-overflow-tooltip />
+                        <el-table-column prop="container.status" label="状态" min-width="110" />
+                        <el-table-column label="操作" width="170" fixed="right">
+                            <template #default="{ row }">
+                                <div class="table-actions">
+                                    <el-button link type="primary" :disabled="busy" @click="operateFleetContainer(row, 'start')">启动</el-button>
+                                    <el-button link type="primary" :disabled="busy" @click="operateFleetContainer(row, 'stop')">停止</el-button>
+                                    <el-button link type="primary" :disabled="busy" @click="operateFleetContainer(row, 'restart')">重启</el-button>
+                                </div>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+                    <div class="helper-text">离线、未启用 Docker 或探测失败的节点会单独标记，不会被当作空容器列表。</div>
+                </el-tab-pane>
+            </el-tabs>
         </el-card>
 
         <el-card v-if="batchResults.length" class="section-card">
@@ -331,9 +371,11 @@
             v-model="showEnrollment"
             v-model:enrollment="enrollment"
             :busy="busy"
+            :ssh-error="sshEnrollError"
             @create-invitation="createInvitation"
             @submit-enrollment="submitEnrollment"
             @copy-token="copyText"
+            @quick-enroll="quickEnrollSSH"
         />
 
         <FleetNodeEditDialog v-model="showEdit" v-model:edit-form="editForm" :busy="busy" @save="saveNodeMetadata" />
@@ -363,7 +405,7 @@
                 <div v-if="selected.state === 'approved' && health?.connectivity === 'online' && health?.health?.capabilities?.includes('panel-proxy')" class="native-entry">
                     <h3>原生 1Panel 管理</h3>
                     <p class="helper-text">切换至此服务器，复用原有页面和 API。切换前会重新校验节点状态及版本。</p>
-                    <el-alert type="info" :closable="false" title="网络修改采用确认超时回滚；远程防火墙当前仅支持查看，修改请使用节点本机控制台。" />
+                    <el-alert type="info" :closable="false" title="远端网络与防火墙规则修改均采用 Agent 侧 90 秒自动回滚租约与新连接确认机制。" />
                     <el-input v-model="workspaceQuery" clearable placeholder="搜索节点功能（文件、Docker、数据库等）" />
                     <el-empty v-if="!workspaceGroups.length" description="没有匹配的功能" />
                     <div v-for="group in workspaceGroups" :key="group.label" class="native-group">
@@ -723,10 +765,10 @@ import bus from '@/global/bus';
 import { fleetNavigationGroups, isFleetDestination } from '@/utils/fleet-navigation';
 import { useGlobalStore } from '@/composables/useGlobalStore';
 import {
-    fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation,
+    fleetSummary, fleetGroups, fleetNodes, fleetNodeDetail, fleetHealth, fleetCertificate, fleetInvitations, fleetRevokeInvitation, fleetQuickEnrollSSH,
     fleetContainers, fleetOperations, fleetPost, fleetInvite, fleetConsume, fleetDelete, fleetPatch, fleetBatch,
     fleetMetrics, fleetContainerInventory, fleetResourceInventory, fleetBatchDockerAction, fleetBatchNative, fleetReconcileNativeTask, fleetTransferFile, fleetBatchAgentUpgrade,
-    type FleetPairing, type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate,
+    type FleetPairing, type FleetNode, type FleetNodeQuery, type FleetNodeSummary, type FleetInvitation, type FleetCertificate, type FleetSSHEnrollRequest,
     type FleetHealth, type FleetContainer, type FleetOperation, type FleetAction, type FleetBatchAction, type FleetBatchResult,
     type FleetMetricSample, type FleetContainerInventory, type FleetResourceNode, type FleetInventoryContainer, type FleetNativeAction, type FleetBatchOperationResult,
 } from '@/api/modules/fleet';
@@ -895,7 +937,9 @@ const operations = ref<FleetOperation[]>([]);
 const busy = ref(false);
 const error = ref('');
 const notice = ref('');
+const activeMainTab = ref<'nodes' | 'resources' | 'containers'>('nodes');
 const showEnrollment = ref(false);
+const sshEnrollError = ref('');
 const showInvitations = ref(false);
 const showEdit = ref(false);
 const detailVisible = ref(false);
@@ -1113,6 +1157,7 @@ function saveNodeMetadata() {
 }
 function openEnrollment() {
     enrollment.value = { name: '', endpoint: '', token: '', csr: '' };
+    sshEnrollError.value = '';
     showEnrollment.value = true;
 }
 function createInvitation() {
@@ -1136,6 +1181,47 @@ function submitEnrollment() {
         await openDetailAfterMutation(node.id);
         notice.value = '注册申请已提交，等待管理员核验 CSR 指纹。';
     });
+}
+function formatSSHEnrollError(err: unknown): string {
+    const data = isAxiosError(err) ? (err.response?.data as { message?: string; detail?: string } | undefined) : (err as { message?: string; detail?: string } | undefined);
+    const code = data?.message || '';
+    const detail = data?.detail ? `（${data.detail}）` : '';
+    const labels: Record<string, string> = {
+        FLEET_INVALID_INPUT: '参数无效：请检查节点名称、监听地址（须为内网/组网 IP:端口）及 SSH 信息。',
+        FLEET_CA_UNAVAILABLE: '主控端 Fleet CA 未就绪，请检查 PANEL_FLEET_CA_DIR 与 PANEL_FLEET_CONTROL_PLANE_ID 配置。',
+        FLEET_STATE_CONFLICT: '节点名称或地址已存在冲突，请更换节点名称或先清理旧节点。',
+        SSH_CONNECT_FAILED: 'SSH 连接失败，请检查被控端 IP、端口、root 密码/私钥及网络连通性。',
+        SSH_TARGET_UNSUPPORTED: '目标服务器不支持（需要 Linux + systemd）。',
+        SSH_ARCH_UNSUPPORTED: '目标服务器 CPU 架构不支持（仅支持 amd64 / arm64）。',
+        SSH_NATIVE_AGENT_SOCKET_MISSING: '目标服务器缺少 /etc/1panel/agent.sock 且主控端未找到对应架构的 1panel-agent 二进制。',
+        SSH_NATIVE_AGENT_START_FAILED: '自动下发并启动被控端 1panel-agent.service 失败，请在目标机查看 journalctl -u 1panel-agent.service。',
+        SSH_AGENT_BINARY_MISSING: '目标服务器缺少 fleet-agent 且主控端未找到对应架构二进制。',
+        SSH_UPLOAD_FAILED: '通过 SSH 上传 fleet-agent 失败。',
+        SSH_BOOTSTRAP_FAILED: '在目标服务器生成私钥/CSR 失败。',
+        SSH_PAIRING_INSTALL_FAILED: '导入配对证书失败。',
+        SSH_SERVICE_START_FAILED: '启动 fleet-agent.service 失败，请在目标机查看 journalctl -u fleet-agent.service。',
+    };
+    return (labels[code] || code || '一键接入失败，请检查 SSH 连接与主控日志。') + detail;
+}
+async function quickEnrollSSH(payload: FleetSSHEnrollRequest) {
+    if (busy.value) return;
+    busy.value = true;
+    sshEnrollError.value = '';
+    error.value = '';
+    notice.value = '';
+    try {
+        const res = (await fleetQuickEnrollSSH(payload)).data;
+        showEnrollment.value = false;
+        await Promise.all([loadNodes(), loadSummary(), loadGroups(), loadResources()]);
+        await openDetailAfterMutation(res.node.id);
+        notice.value = res.probed
+            ? `节点 ${res.node.name} 已自动完成证书签发、配对与启动，探测在线（${res.latencyMs} ms）。`
+            : `节点 ${res.node.name} 已自动完成证书签发与服务启动，但初次探测未通，请检查被控端防火墙是否放行该监听端口后点击「探测」。`;
+    } catch (err) {
+        sshEnrollError.value = formatSSHEnrollError(err);
+    } finally {
+        busy.value = false;
+    }
 }
 async function openDetailAfterMutation(id: string) {
     const node = (await fleetNodeDetail(id)).data;
@@ -1530,6 +1616,20 @@ async function refreshAutomatically() {
         busy.value = false;
     }
 }
+function handleCenterCommand(command: string) {
+    if (command === 'app') showAppCenter.value = true;
+    else if (command === 'backup') openBackupCenter();
+    else if (command === 'metric') showMetricCenter.value = true;
+    else if (command === 'operation') showOperationCenter.value = true;
+    else if (command === 'cert') showCertificateInventory.value = true;
+    else if (command === 'audit') showAudit.value = true;
+}
+function handleOpsCommand(command: string) {
+    if (command === 'native') openNativeBatch();
+    else if (command === 'upgrade') openAgentUpgrade();
+    else if (command === 'image') showImagePlatform.value = true;
+    else if (command === 'transfer') openFileTransfer();
+}
 onMounted(() => {
     void refreshAllAction();
     refreshTimer = window.setInterval(() => { void refreshAutomatically(); }, 30000);
@@ -1542,28 +1642,64 @@ onUnmounted(() => { if (refreshTimer !== undefined) window.clearInterval(refresh
 .native-group h4 { margin: 0 0 8px; color: var(--el-text-color-secondary); }
 .native-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
 .native-grid :deep(.el-button) { margin:0; width:100%; }
-.fleet-page { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
+.fleet-page { display: flex; flex-direction: column; gap: 20px; padding: 20px; }
 .page-header, .section-heading, .header-actions, .table-footer, .subsection-heading, .detail-status {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
-.page-header h2 { margin: 0 0 6px; }
-.page-header p, .helper-text { margin: 0; color: var(--el-text-color-secondary); }
-.header-actions { flex-wrap: wrap; }
+.page-title { min-width: 200px; }
+.page-header h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; line-height: 1.3; }
+.page-header p, .helper-text { margin: 0; color: var(--el-text-color-secondary); font-size: 13px; }
+.header-actions { flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.header-actions :deep(.el-button + .el-button),
+.filter-bar :deep(.el-button + .el-button),
+.batch-actions :deep(.el-button + .el-button),
+.detail-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.section-card :deep(.el-card__header) { padding: 14px 20px; }
+.section-card :deep(.el-card__body) { padding: 18px 20px; }
+.tabs-card :deep(.el-card__body) { padding: 10px 20px 20px; }
+.fleet-main-tabs :deep(.el-tabs__header) { margin-bottom: 16px; }
+.fleet-main-tabs :deep(.el-tabs__item) { font-size: 14px; font-weight: 500; height: 42px; line-height: 42px; }
+.tab-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 14px;
+}
+.compact-bar { margin-bottom: 0; }
+.sub-table { margin-bottom: 14px; }
+.section-heading > span { font-size: 15px; font-weight: 600; }
 .summary-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 .summary-card { min-width: 0; }
+.summary-card :deep(.el-card__body) { padding: 12px 16px; }
 .summary-hint { display: block; margin-top: 8px; color: var(--el-text-color-secondary); font-size: 12px; }
 .success-text { color: var(--el-color-success); }
 .warning-text { color: var(--el-color-warning); }
 .danger-text { color: var(--el-color-danger); }
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
-.search-input { width: 250px; }
-.filter-select { width: 165px; }
-.node-title { font-weight: 600; }
+.batch-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px; margin-bottom: 14px; border-radius: 6px;
+    background: var(--el-fill-color-light); border: 1px solid var(--el-border-color-lighter);
+}
+.batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.search-input { width: 240px; }
+.filter-select { width: 155px; }
+.node-cell { display: flex; flex-direction: column; gap: 2px; }
+.node-cell-main { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.node-title { font-weight: 600; padding: 0; height: auto; }
+.table-actions { display: inline-flex; align-items: center; gap: 12px; }
+.table-actions :deep(.el-button) { margin-left: 0; padding: 0; height: 24px; line-height: 24px; }
+.table-actions :deep(.el-dropdown) { display: inline-flex; align-items: center; line-height: 24px; }
+.resource-summary-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px;
+}
+.resource-stat-box {
+    padding: 14px 16px; border-radius: 8px;
+    background: var(--el-fill-color-light); border: 1px solid var(--el-border-color-lighter);
+}
 .muted { color: var(--el-text-color-secondary); font-size: 12px; }
 .break-text { overflow-wrap: anywhere; }
-.table-footer { margin-top: 14px; }
+.table-footer { margin-top: 16px; }
 .copy-button { margin-top: 6px; }
-.helper-text { margin-top: 12px; line-height: 1.6; font-size: 12px; }
+.helper-text { margin-top: 14px; line-height: 1.6; font-size: 12px; }
 .detail-content { display: flex; flex-direction: column; gap: 16px; }
 .detail-status { justify-content: flex-start; flex-wrap: wrap; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1577,10 +1713,13 @@ onUnmounted(() => { if (refreshTimer !== undefined) window.clearInterval(refresh
 .subsection-heading { margin: 8px 0; }
 @media (max-width: 1200px) {
     .summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .resource-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 768px) {
     .page-header { align-items: flex-start; flex-direction: column; }
+    .header-actions { justify-content: flex-start; }
     .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .resource-summary-grid { grid-template-columns: 1fr; }
     .search-input, .filter-select { width: 100%; }
     .resource-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .table-footer { align-items: flex-start; flex-direction: column; }

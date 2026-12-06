@@ -5,7 +5,6 @@ package router
 import (
 	"errors"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/app/auth"
@@ -26,15 +25,15 @@ func (FleetRouter) InitRouter(group *gin.RouterGroup){
 	if global.DB==nil{return}
 	r:=group.Group("fleet")
 	r.Use(middleware.SessionAuth(),middleware.PasswordExpired())
-	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,OnHealthEvent:helper.ReportFleetHealth,FileJobsEnabled:os.Getenv("1PANEL_FLEET_MONITOR")=="true",
+	adminapi.API{Store:registry.NewManagement(global.DB),Authorize:fleetAdmin,LoadCA:loadFleetCA,OnHealthEvent:helper.ReportFleetHealth,FileJobsEnabled:fleet.Env("MONITOR")=="true",
 		PrepareClient:func(cp,node string,ca *fleet.CertificateAuthority)([]byte,error){
-			return fleet.PrepareCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second))
+			return fleet.PrepareCoreClient(fleet.Env("CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second))
 		},
 		LoadClient:func(cp,node string,roots []byte)([]byte,[]byte,error){
 			_,ca,err:=loadFleetCA()
 			if err!=nil{return nil,nil,err}
-			if _,err=fleet.PrepareCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second));err!=nil{return nil,nil,err}
-			return fleet.LoadCoreClient(os.Getenv("1PANEL_FLEET_CA_DIR"),cp,node,roots,time.Now())
+			if _,err=fleet.PrepareCoreClient(fleet.Env("CA_DIR"),cp,node,ca,time.Now().UTC().Truncate(time.Second));err!=nil{return nil,nil,err}
+			return fleet.LoadCoreClient(fleet.Env("CA_DIR"),cp,node,roots,time.Now())
 		},
 	}.Register(r)
 	nodeRoutes:=group.Group("nodes").Use(middleware.SessionAuth(),middleware.PasswordExpired())
@@ -51,8 +50,8 @@ func fleetAdmin(c *gin.Context)(string,error){
 }
 
 func loadFleetCA()(string,*fleet.CertificateAuthority,error){
-	id:=os.Getenv("1PANEL_FLEET_CONTROL_PLANE_ID")
-	dir:=os.Getenv("1PANEL_FLEET_CA_DIR")
+	id:=fleet.Env("CONTROL_PLANE_ID")
+	dir:=fleet.Env("CA_DIR")
 	ca,err:=fleet.LoadStoredCA(dir,id,time.Now())
 	return id,ca,err
 }

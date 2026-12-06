@@ -128,7 +128,7 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 
 - [x] Agent-local 90-second network rollback lease using native undo actions; only Core typed network changes may apply/confirm through Fleet. New TCP/mTLS connection required to commit. Direct unsafe network and firewall writes denied; firewall provider rollback and reboot-durable network watchdog remain pending. Local native UI unaffected.
 
-- [x] Fleet-wide and node-scoped backup policy inventory and 7/30/90-day native execution history; sanitized fields, native pagination, explicit node identity and policy-name/type checks. Editing and deletion enter the node's original cronjob UI. Unified mutations and resource/account preflight remain pending.
+- [x] Fleet-wide and node-scoped backup policy inventory, 7/30/90-day native execution history, and unified guarded mutations (enable/disable, schedule/retention edits with native cron & target-node backup-account preflight, and confirmed deletion) preserving untouched native secrets server-side.
 - [x] Responsive node workbench drawer, searchable grouped native shortcuts and node-scoped backup center.
 
 - [x] Mixed amd64/arm64 platform metadata, distro detection without shell evaluation, pre-install ELF architecture validation and explicit Fleet cross-build target. Native ARM64 and distro smoke CI added; real VM/systemd acceptance remains pending.
@@ -147,10 +147,10 @@ Status applies to the `feat/fleet-multi-node` development branch as of 2026-12-0
 - [x] Live signed Fleet upgrade preflight, process-wide rolling batch exclusion, native version and capability verification after restart, already-current no-op. Native Core/Agent upgrade transaction and migration rollback still pending.
 - [x] Mixed real-host acceptance runner with required architectures/distros, optional environment and cached-image probes, sanitized JSON evidence; local SELinux label diagnostics without disabling enforcement. Actual lab run and provider-specific firewall/SELinux policy work pending.
 
-- [x] Read-only native firewall rollback-plan preview on existing rule edits, reuses stale-instance, whitelist and provider rule validation plus native inverse compiler for UFW/firewalld/iptables/nftables. No commands executed or exposed; mutation remains disabled pending guarded apply/confirm, conflict detection, watchdog and real fault-injection tests.
+- [x] Read-only native firewall rollback-plan preview and guarded remote rule update with Agent-local 90-second rollback lease, durable write-ahead rollback journal, fresh TCP/mTLS confirmation, and startup recovery across UFW/firewalld/iptables/nftables. Direct unguarded firewall writes remain denied; independent external watchdog and real-host fault-injection evidence remain pending.
 
 - [x] Durable write-ahead route rollback for Netplan, networkd and ifupdown static route changes; secure journal, exclusive create, configuration and interface identity checks, startup recovery and fail-closed network mutations. NetworkManager and address changes retain process-local leases; independent watchdog and actual reboot/disconnect tests remain pending.
 
 - [x] Independent-hash offline archive verification and private staging, exact component manifest, flat regular files only, bounded extraction, architecture validation for all native/Fleet executables and malicious-archive regression tests. No native installation or database mutation yet.
 
-- [x] Cold maintenance snapshot tool for standard systemd deployments: explicit quiescent-writer confirmation, service checks, SQLite backup/quick_check, native/Fleet binary backups and manifest, exclusive private destination and snapshot regression tests. Does not perform native upgrade, stop/start services or automatically restore databases.
+- [x] Cold maintenance snapshot tool and paired `native-upgrade-transaction.py` (`apply` / `rollback`) for standard systemd deployments: explicit quiescent-writer confirmation, service checks, SQLite backup/`quick_check`, live-binary drift verification, automatic mid-install binary compensation, WAL/SHM/journal sidecar cleanup on rollback, and regression tests. Services are still started/stopped explicitly by the operator.

@@ -4,8 +4,12 @@ import(
 	"path/filepath"
 	"testing"
 )
-func TestDurableRouteFileConflict(t *testing.T){
-	path:=filepath.Join(t.TempDir(),"config")
+func TestDurableRouteFileConflict(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config")
 	f:=routeGuardFile{Path:path,Before:[]byte("old"),After:[]byte("new"),Mode:0600}
 	for _,content:=range []string{"old","new","external"}{
 		if err:=os.WriteFile(path,[]byte(content),0600);err!=nil{t.Fatal(err)}

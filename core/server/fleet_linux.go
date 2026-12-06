@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"os"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/global"
@@ -16,8 +15,8 @@ import (
 )
 
 func startFleetMonitor(ctx context.Context){
-	if global.CONF.Base.IsDemo||global.DB==nil||os.Getenv("1PANEL_FLEET_MONITOR")!="true"{return}
-	dir,cp:=os.Getenv("1PANEL_FLEET_CA_DIR"),os.Getenv("1PANEL_FLEET_CONTROL_PLANE_ID")
+	if global.CONF.Base.IsDemo||global.DB==nil||fleet.Env("MONITOR")!="true"{return}
+	dir,cp:=fleet.Env("CA_DIR"),fleet.Env("CONTROL_PLANE_ID")
 	if _,err:=fleet.LoadStoredCA(dir,cp,time.Now());err!=nil{
 		global.LOG.Warnf("Fleet monitor not started: CA unavailable")
 		return
@@ -34,5 +33,5 @@ func startFleetMonitor(ctx context.Context){
 	go m.Run(ctx,30*time.Second,func(error){global.LOG.Warnf("Fleet monitoring sweep failed")})
 	a:=adminapi.API{Store:m.Store,LoadCA:m.LoadCA,LoadClient:m.LoadClient}
 	go a.RunNativeReconciler(ctx,func(error){global.LOG.Warnf("Fleet native task reconciliation failed")})
-	go a.RunFileWorker(ctx,func(error){global.LOG.Warnf("Fleet file job worker failed")})
+	go a.RunFileWorker(ctx, func(err error) { global.LOG.Warnf("Fleet file job worker failed: %v", err) })
 }

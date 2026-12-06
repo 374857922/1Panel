@@ -9,7 +9,7 @@ func InterceptClusterDatabasePassword(_ *gin.Context, _ string) bool {
 }
 
 func RouterGroups() []CommonRouter {
-	return append(commonGroups(), fleetGroups()...)
+	return commonGroups()
 }
 
 var RouterGroupApp = RouterGroups()

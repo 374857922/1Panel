@@ -8,11 +8,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"sync"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/global"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 )
 
 type fleetCircuitAlert struct {
@@ -55,7 +55,7 @@ func reportFleetEvent(nodeID,event string,occurredAt time.Time,warning bool){
 			global.LOG.Infof("%s node=%s", event, nodeID)
 		}
 	}
-	endpoint := os.Getenv("1PANEL_FLEET_ALERT_WEBHOOK_URL")
+	endpoint := fleet.Env("ALERT_WEBHOOK_URL")
 	if endpoint == "" {
 		return
 	}

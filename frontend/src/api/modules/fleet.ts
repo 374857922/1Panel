@@ -198,6 +198,27 @@ export const fleetInvite = (name: string, endpoint: string) =>
 export const fleetConsume = (token: string, csr: string) =>
     http.postWithConfig<FleetNode>(prefix + '/enrollments/consume', { token, csr }, cfg);
 
+export interface FleetSSHEnrollRequest {
+    name: string;
+    endpoint: string;
+    sshHost?: string;
+    sshPort?: number;
+    sshUser?: string;
+    authMode: 'password' | 'key';
+    sshPassword?: string;
+    sshPrivateKey?: string;
+    sshPassphrase?: string;
+    group?: string;
+    remark?: string;
+}
+export interface FleetSSHEnrollResult {
+    node: FleetNode;
+    probed: boolean;
+    latencyMs: number;
+}
+export const fleetQuickEnrollSSH = (payload: FleetSSHEnrollRequest) =>
+    http.postWithConfig<FleetSSHEnrollResult>(prefix + '/enrollments/ssh', payload, { ...cfg, timeout: 300000 });
+
 export type FleetBatchAction = 'enable' | 'disable' | 'revoke' | 'group';
 export interface FleetBatchResult {
     id: string;
@@ -350,6 +371,36 @@ export const fleetBackupInventory = (params: { nodeId?: string; group?: string; 
 export const fleetBackupRuns = (nodeId: string, policy: FleetBackupPolicy, page: number, days: number) =>
     http.get<{ items: FleetBackupRun[]; total: number }>(nodePath(nodeId) + '/backups/policies/' + encodeURIComponent(String(policy.id)) + '/runs',
         { name: policy.name, type: policy.type, page, days }, { ...cfg, timeout: 30000 });
+export const fleetBackupPolicyStatus = (
+    nodeId: string,
+    policy: FleetBackupPolicy,
+    status: 'Enable' | 'Disable',
+) =>
+    http.postWithConfig<{ operationId: string; state: string }>(
+        nodePath(nodeId) + '/backups/policies/' + encodeURIComponent(String(policy.id)) + '/status',
+        { name: policy.name, type: policy.type, status },
+        { ...cfg, timeout: 45000 },
+    );
+export const fleetBackupPolicyUpdate = (
+    nodeId: string,
+    policy: FleetBackupPolicy,
+    patch: { spec: string; retainCopies: number; retryTimes: number; timeout: number },
+) =>
+    http.postWithConfig<{ operationId: string; state: string }>(
+        nodePath(nodeId) + '/backups/policies/' + encodeURIComponent(String(policy.id)) + '/update',
+        { name: policy.name, type: policy.type, ...patch },
+        { ...cfg, timeout: 45000 },
+    );
+export const fleetBackupPolicyDelete = (
+    nodeId: string,
+    policy: FleetBackupPolicy,
+    options: { cleanData: boolean; cleanRemoteData: boolean; confirm: boolean },
+) =>
+    http.postWithConfig<{ operationId: string; state: string }>(
+        nodePath(nodeId) + '/backups/policies/' + encodeURIComponent(String(policy.id)) + '/delete',
+        { name: policy.name, type: policy.type, ...options },
+        { ...cfg, timeout: 45000 },
+    );
 
 export interface FleetImagePlatformReport {
     nodeId: string; state: string; code?: string;
@@ -357,3 +408,13 @@ export interface FleetImagePlatformReport {
 }
 export const fleetImagePlatformCheck = (targets: string[], images: string[]) =>
     http.postWithConfig<FleetImagePlatformReport[]>(prefix + '/batch/docker/platform', {targets,images}, {...cfg,timeout:190000});
+
+export const fleetGuardedFirewallUpdate = (
+    nodeId: string,
+    payload: { instanceKey: string; scope: object; rule: object; confirm: boolean },
+) =>
+    http.postWithConfig<{ operationId: string; state: string }>(
+        nodePath(nodeId) + '/firewall/rule',
+        payload,
+        { ...cfg, timeout: 190000 },
+    );

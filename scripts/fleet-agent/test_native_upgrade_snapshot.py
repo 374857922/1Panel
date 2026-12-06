@@ -12,7 +12,7 @@ spec.loader.exec_module(snap)
 class ColdSnapshotTest(unittest.TestCase):
     def test_committed_wal_is_included(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             source, target = root / "wal.db", root / "snapshot.db"
             conn = sqlite3.connect(source)
             try:
@@ -30,7 +30,7 @@ class ColdSnapshotTest(unittest.TestCase):
 
     def test_snapshot_and_refusal(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             base = root / "base"
             dbdir = base / "1panel" / "db"
             dbdir.mkdir(parents=True)
@@ -57,6 +57,17 @@ class ColdSnapshotTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 snap.snapshot(base, root / "bad", check=lambda: None, binaries=bins)
             self.assertFalse((root / "bad").exists())
+
+    def test_symlink_source_is_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            real = root / "real.db"
+            with sqlite3.connect(real) as conn:
+                conn.execute("CREATE TABLE example(value TEXT)")
+            link = root / "link.db"
+            link.symlink_to(real)
+            with self.assertRaises(ValueError):
+                snap.regular(link)
 
 
 if __name__ == "__main__":

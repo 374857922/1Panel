@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -99,7 +100,12 @@ func Start() {
 	dir.Init()
 	log.Init()
 	if global.IsMaster {
-		if err:=service.RecoverPendingHostNetworkChange();err!=nil{global.LOG.Errorf("pending Fleet route rollback requires local review: %v",err)}
+		if err := service.RecoverPendingHostNetworkChange(); err != nil {
+			global.LOG.Errorf("pending Fleet route rollback requires local review: %v", err)
+		}
+		if err := service.RecoverPendingFirewallChange(context.Background()); err != nil {
+			global.LOG.Errorf("pending Fleet firewall rollback requires local review: %v", err)
+		}
 	}
 	if err := files.CleanupInterruptedDownloads(); err != nil {
 		global.LOG.Warnf("clean interrupted remote downloads: %s", err)

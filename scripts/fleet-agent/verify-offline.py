@@ -15,6 +15,12 @@ from pathlib import Path
 LIMIT = 1024 * 1024 * 1024
 MAX_FILES = 64
 BINARIES = {"1panel-core", "1panel-agent", "fleet-agent", "fleet-ca"}
+CROSS_AGENT_BINARIES = {
+    "fleet-agent-linux-amd64": "amd64",
+    "fleet-agent-linux-arm64": "arm64",
+    "1panel-agent-linux-amd64": "amd64",
+    "1panel-agent-linux-arm64": "arm64",
+}
 REQUIRED = BINARIES | {"BUILD-INFO", "README.md", "SHA256SUMS", "bootstrap.sh",
                       "install.sh", "activate.sh", "platform.sh", "fleet-agent.service"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}")
@@ -34,7 +40,7 @@ def safe_name(raw):
         raw = raw[2:]
     if not NAME.fullmatch(raw):
         raise ValueError("archive contains non-flat or unsafe entry")
-    if raw not in REQUIRED and not raw.endswith((".sh", ".service", ".conf")):
+    if raw not in REQUIRED and raw not in CROSS_AGENT_BINARIES and not raw.endswith((".sh", ".service", ".conf")):
         raise ValueError("unexpected component archive entry")
     return raw
 
@@ -95,7 +101,7 @@ def verify_and_stage(archive, expected, dest, arch):
                 size += entry.size
                 if entry.size < 0 or size > LIMIT:
                     raise ValueError("expanded archive too large")
-                if name not in BINARIES and entry.size > 4 * 1024 * 1024:
+                if name not in BINARIES and name not in CROSS_AGENT_BINARIES and entry.size > 4 * 1024 * 1024:
                     raise ValueError("metadata or script too large")
                 stream = tar.extractfile(entry)
                 if stream is None:
@@ -132,6 +138,9 @@ def verify_and_stage(archive, expected, dest, arch):
             raise ValueError("invalid build metadata identity")
         for name in BINARIES:
             verify_elf(payload / name, arch)
+        for name, expected_arch in CROSS_AGENT_BINARIES.items():
+            if name in seen:
+                verify_elf(payload / name, expected_arch)
         # Never overwrite an existing path, even after successful verification.
         # Destination is created exclusively; no archive-supplied file mode is used.
         destination = parent / dest.name
@@ -139,7 +148,7 @@ def verify_and_stage(archive, expected, dest, arch):
         try:
             for name in seen:
                 shutil.copyfile(payload / name, destination / name)
-                os.chmod(destination / name, 0o700 if name in BINARIES else 0o600)
+                os.chmod(destination / name, 0o700 if (name in BINARIES or name in CROSS_AGENT_BINARIES) else 0o600)
         except Exception:
             shutil.rmtree(destination)
             raise
