@@ -32,7 +32,7 @@ func(a API) acknowledgeScheduledTask(c *gin.Context){
 }
 
 // All worker lifetimes are tied to Core, not the HTTP request that enqueued
-// the job. Fixed per-attempt budgets fit strictly inside the durable lease.
+// the job. Dispatch polling renews the durable lease while the worker owns it.
 func(a API) RunTaskScheduler(ctx context.Context,report func(error)){
  if a.Store==nil{return}
  var wg sync.WaitGroup
@@ -56,7 +56,7 @@ func(a API) executeScheduledTask(parent context.Context,t registry.ScheduledTask
   ctx,cancel:=context.WithTimeout(context.WithoutCancel(parent),5*time.Second);defer cancel()
   err=errors.Join(err,a.Store.FinishScheduledTask(ctx,t,state,code))
  }()
- ctx,cancel:=context.WithTimeout(parent,55*time.Second);defer cancel()
+ ctx,cancel:=context.WithTimeout(parent,2*time.Minute);defer cancel()
  preflight,done:=context.WithTimeout(ctx,15*time.Second);defer done()
  n,e:=a.Store.Get(preflight,t.NodeID)
  if errors.Is(e,registry.ErrNotFound)||(e==nil&&(n.State!=registry.Approved||n.ProbeGeneration!=t.Generation)){state,code="rejected","NODE_IDENTITY_CHANGED";return nil}
@@ -76,10 +76,42 @@ func(a API) executeScheduledTask(parent context.Context,t registry.ScheduledTask
  cp,_,e:=a.LoadCA();if e!=nil{return e}
  if e=a.Store.DispatchScheduledTask(watch,t);e!=nil{return e}
  t.State="dispatching";state,code="unknown","DISPATCH_UNCONFIRMED"
- call,end:=context.WithTimeout(watch,35*time.Second);defer end()
- receipt,e:=fleet.SubmitDockerTask(call,client.Client,ep,cp,t.NodeID,fleet.DockerTaskIntent{ID:t.ID,Action:fleet.ContainerAction{ID:t.ContainerID,Action:t.Action}})
- if e==nil&&receipt.State=="confirmed"{state,code="confirmed",""}else if e==nil{code="AGENT_RECEIPT_UNCONFIRMED"}
- return nil
+ // Renew only the dispatching lease, never retry the mutation.
+ poll,stopPoll:=context.WithCancel(watch)
+ defer stopPoll()
+ heartbeatDone:=make(chan struct{})
+ owned:=t
+ go func(){
+  defer close(heartbeatDone)
+  ticker:=time.NewTicker(20*time.Second);defer ticker.Stop()
+  for{
+   select{
+   case <-poll.Done():return
+   case <-ticker.C:
+    beat,end:=context.WithTimeout(poll,5*time.Second)
+    e:=a.Store.RenewScheduledClaim(beat,owned);end()
+    if e!=nil{stopPoll();return}
+   }
+  }
+ }()
+ defer func(){stopPoll();<-heartbeatDone}()
+ intent:=fleet.DockerTaskIntent{ID:t.ID,Action:fleet.ContainerAction{ID:t.ContainerID,Action:t.Action}}
+ call,end:=context.WithTimeout(poll,35*time.Second)
+ receipt,e:=fleet.SubmitDockerTask(call,client.Client,ep,cp,t.NodeID,intent);end()
+ if e!=nil{return nil}
+ for{
+  switch receipt.State{
+  case "confirmed":state,code="confirmed","";return nil
+  case "unknown":code="AGENT_RECEIPT_UNCONFIRMED";return nil
+  case "started":
+   timer:=time.NewTimer(3*time.Second)
+   select{case <-poll.Done():timer.Stop();return nil;case <-timer.C:}
+   query,done:=context.WithTimeout(poll,8*time.Second)
+   receipt,e=fleet.QueryDockerTask(query,client.Client,ep,cp,t.NodeID,intent);done()
+   if e!=nil{return nil}
+  default:return nil
+  }
+ }
 }
 
 func(a API) createTaskPolicy(c *gin.Context){

@@ -132,16 +132,16 @@ func run()error{
 				upgrade=fleet.NewAgentUpgradeHandler(*updateBinary,pub,func(){_ = syscall.Kill(os.Getpid(),syscall.SIGTERM)})
 			}else if !os.IsNotExist(e){return e}
 		}
+		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
+		defer stop()
 		handler:=fleet.WrapAgentLeafRenewal(p,check,fleet.AgentHandlerWithPanelProxy(p,check,docker,panel,upgrade),reloader)
-		handler=fleet.WrapDockerTaskJournal(p,check,handler,journal)
 		if *requireLease{
 			gate,e:=fleet.NewAuthorizationLeaseGate(p)
 			if e!=nil{return e}
+			handler=fleet.WrapAsyncDockerTaskJournal(ctx,p,check,handler,journal,gate)
 			handler=fleet.WrapAuthorizationLeases(p,check,handler,gate)
-		}
+		}else{handler=fleet.WrapDockerTaskJournal(p,check,handler,journal)}
 		server:=&http.Server{TLSConfig:cfg,Handler:handler,ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Minute,WriteTimeout:30*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16<<10}
-		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
-		defer stop()
 		done:=make(chan struct{})
 		go func(){
 			select{case <-ctx.Done():
