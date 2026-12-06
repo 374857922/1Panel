@@ -26,7 +26,7 @@ func TestAdminRegistration(t *testing.T){
 	db,err:=gorm.Open(sqlite.Open(filepath.Join(t.TempDir(),"test.db")),&gorm.Config{Logger:logger.Default.LogMode(logger.Silent)})
 	if err!=nil{t.Fatal(err)}
 	raw,err:=db.DB();if err!=nil{t.Fatal(err)};raw.SetMaxOpenConns(1);defer raw.Close()
-	for _,migrate:=range []func(*gorm.DB)error{registry.Migrate,registry.MigrateCredentials,registry.MigrateManagement,registry.MigrateOperations}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
+	for _,migrate:=range []func(*gorm.DB)error{registry.Migrate,registry.MigrateCredentials,registry.MigrateManagement,registry.MigrateOperations,registry.MigrateSSHHostPins,registry.MigrateSSHEnrollmentTransactions,registry.MigrateCertificateRotations}{if err:=migrate(db);err!=nil{t.Fatal(err)}}
 	r:=gin.New()
 	cp:="a1b2c3d4-e5f6-4789-8abc-0123456789ab"
 	ca,err:=fleet.NewCertificateAuthority(cp,time.Now().UTC().Truncate(time.Second).Add(-7*24*time.Hour),5*365*24*time.Hour)
@@ -151,7 +151,13 @@ func TestAdminRegistration(t *testing.T){
 	if _, err := replacement.Data.Validate(fp, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	call("POST", "/nodes/"+id+"/certificate/rotate", rotation, true, true, 409)
+	retry := call("POST", "/nodes/"+id+"/certificate/rotate", rotation, true, true, 200)
+	var same struct{ Data fleet.Pairing }
+	if err:=json.Unmarshal(retry,&same);err!=nil||same.Data.AgentCertificate!=replacement.Data.AgentCertificate{t.Fatal("candidate not idempotent",err)}
+	metadata=call("GET","/nodes/"+id+"/certificate","",true,true,200)
+	if !bytes.Contains(metadata,[]byte(expiredFingerprint)){t.Fatal("active pin replaced before proof")}
+	call("POST","/nodes/"+id+"/certificate/rotate/commit",rotation,false,true,403)
+	call("POST","/nodes/"+id+"/certificate/rotate/commit",rotation,true,true,503)
 
 	call("POST","/nodes/"+id+"/probe","",true,true,503)
 	call("POST","/nodes/"+id+"/disable","",true,true,200)

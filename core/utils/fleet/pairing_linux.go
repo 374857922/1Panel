@@ -187,6 +187,8 @@ func LoadAgentPairing(dir string,now time.Time)(Pairing,[]byte,error){
 	id,err:=loadIdentity(dir)
 	if err!=nil{return Pairing{},nil,err}
 	if _,err=tls.X509KeyPair([]byte(saved.Pairing.AgentCertificate),[]byte(id.Key));err!=nil{return Pairing{},nil,ErrInvalidCertificate}
+	// Legacy public pairing JSON may omit caFingerprint; the protected outer pin remains authoritative.
+	saved.Pairing.CAFingerprint=saved.CAFingerprint
 	return saved.Pairing,[]byte(id.Key),nil
 }
 

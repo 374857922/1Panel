@@ -19,7 +19,7 @@
                 </el-descriptions-item>
             </el-descriptions>
             <template v-if="pairing">
-                <el-alert :title="committed ? '新证书已通过独立 mTLS 探测并生效' : '候选证书已准备，旧证书仍有效。下载配对文件，在目标机执行 rotate 并重启 Fleet Agent 后，再点击验证并提交。'" :type="committed ? 'success' : 'warning'" :closable="false" />
+                <el-alert :title="committed ? '新证书已通过独立 mTLS 探测并生效' : '候选证书已准备，旧证书仍有效。下载配对文件，在目标机执行 rotate 后，再点击验证并提交。支持热加载的新 Agent 无需重启，旧 Agent 仍需重启。'" :type="committed ? 'success' : 'warning'" :closable="false" />
                 <el-alert v-if="proofFailed" title="尚未验证新证书，请确认目标机已激活候选证书后重试。旧证书未被主控主动替换。" type="error" :closable="false" />
                 <p class="fingerprint">{{ t('fleetDialogs.caFingerprint') }} {{ pairing.caFingerprint }}</p>
             </template>

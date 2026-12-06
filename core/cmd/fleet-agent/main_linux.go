@@ -53,7 +53,7 @@ func run()error{
 			if err := fleet.RotateAgentPairing(*dir, p, *caFP, time.Now()); err != nil {
 				return err
 			}
-			fmt.Println("Fleet pairing replaced; restart Fleet Agent to activate it")
+			fmt.Println("Fleet pairing replaced; a hot-reload capable Fleet Agent activates a newer same-CA leaf on the next TLS handshake. Older agents or root changes require a restart.")
 			return nil
 		}
 		if err=fleet.InstallAgentPairing(*dir,p,*caFP,time.Now());err!=nil{return err}
@@ -86,6 +86,11 @@ func run()error{
 		}
 		cfg,err:=fleet.NewAgentTLSConfig([]byte(p.CA),[]byte(p.AgentCertificate),key,p.ControlPlaneID,p.NodeID,endpoint,check)
 		if err!=nil{return err}
+		reloader,err:=fleet.NewAgentCertificateReloader(*dir,p,key)
+		if err!=nil{return err}
+		cfg.GetCertificate=reloader.GetCertificate
+		// Clear static fallback so every new handshake uses the validated source.
+		cfg.Certificates=nil
 		addr:=net.JoinHostPort(endpoint.Address().String(),fmt.Sprint(endpoint.Port()))
 		listener,err:=net.Listen("tcp",addr)
 		if err!=nil{return err}
