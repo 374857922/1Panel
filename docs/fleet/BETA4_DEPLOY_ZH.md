@@ -494,4 +494,6 @@ python3 /root/trusted-source/scripts/fleet-agent/migrate-legacy.py \
   --public-key /root/fleet-fix1/fleet-release.pub --sha256 "$SHA"
 ```
 
-按实际安装目录及 Core 端口填写，纯子节点不传 `--core-port`。在克隆上使用相同参数、新空工作目录及 `--apply --review /root/fleet-legacy-plan/plan.json --confirm-clone-tested --confirm-full-backup --confirm-writers-isolated`（首次克隆演练的确认表示隔离演练环境已准备，不能表示真实兼容性已验证）。生产执行前必须完整可恢复整机备份，隔离外部写入、管理入口和任务调度，确认克隆同源二进制与 schema、数据和配对验收通过。桥检查签名、运行哈希、schema 指纹、快照和本地健康；替换失败自动尝试冷回滚。进入 Updater 初始化后失败不会自动降级，保留 `migration.json` 与 `snapshot`，需要人工恢复。中断不自动重放。`local_verified` 仅表示本地检查通过，仍须验证远程 mTLS、业务数据和 CA；未覆盖非标准布局、配置/CA 自动恢复、Fleet CA CLI/远程部署资产升级和真实混合集群迁移验收。
+按实际安装目录及 Core 端口填写，纯子节点不传 `--core-port`。在隔离克隆上使用相同参数、新空工作目录及 `--apply --review /root/fleet-legacy-plan/plan.json --clone-rehearsal --confirm-full-backup --confirm-writers-isolated`。生产环境将 `--clone-rehearsal` 换为 `--confirm-clone-tested`，且使用克隆验证通过的原始 plan。生产执行前必须完整可恢复整机备份，隔离外部写入、管理入口和任务调度，确认克隆同源二进制与 schema、数据和配对验收通过。桥检查签名、运行哈希、schema 指纹、快照和本地健康；替换失败自动尝试冷回滚。进入 Updater 初始化后失败不会自动降级，保留 `migration.json` 与 `snapshot`，需要人工恢复。中断不自动重放。`local_verified` 仅表示本地检查通过，仍须验证远程 mTLS、业务数据和 CA；未覆盖非标准布局、配置/CA 自动恢复、Fleet CA CLI/远程部署资产升级和真实混合集群迁移验收。
+
+主机级保留标记 `/var/lib/1panel-fleet-legacy-migration/work.json` 记录工作目录，避免不同工作目录并发执行或中断后重新执行。保留标记不得自动删除；仅在完整核实事务、必要时恢复整机后，由管理员决定后续操作。

@@ -17,6 +17,7 @@ TARGET = "v0.1.1-fleet-beta.4"
 TRUST = "e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391"
 HEX = re.compile(r"[0-9a-f]{64}")
 PY = "/usr/bin/python3"
+HOST_MARKER = Path("/var/lib/1panel-fleet-legacy-migration")
 
 def load(directory, name):
     spec = importlib.util.spec_from_file_location(name, directory / (name + ".py"))
@@ -73,6 +74,15 @@ def layout(runner, base, port):
     if role == "agent" and os.path.lexists("/etc/1panel/fleet-agent/core-revoked"):
         raise ValueError("locally revoked pairing")
     return role, services, bins, mandatory
+
+def reserve_host(marker, work, durable_json):
+    protected(marker.parent)
+    try:
+        marker.mkdir(mode=0o700)
+    except FileExistsError:
+        raise ValueError("legacy migration already reserved; inspect host marker")
+    durable_json(marker / "work.json", {"work": str(work)})
+
 
 def absent_updater(runner):
     for path in (runner.CONFIG, Path(runner.UPDATER),
@@ -134,6 +144,8 @@ def migrate(a):
         if any(p.name != lock.name for p in work.iterdir()):
             raise ValueError("work directory is not empty; inspect previous migration")
         absent_updater(runner)
+        if os.path.lexists(HOST_MARKER):
+            raise ValueError("previous legacy migration reserved this host; inspect its journal")
         role, services, bins, mandatory = layout(runner, base, a.core_port)
         cfg = {"role": role, "baseDir": base, "corePort": a.core_port}
         source = inventory(tx, runner, base, bins)
@@ -156,15 +168,19 @@ def migrate(a):
         run(*provision)
         runner.core_scheduler_idle(cfg)
         report = {"role": role, "baseDir": str(base), "corePort": a.core_port,
-                  "target": TARGET, "revision": staged["revision"], "source": source}
+                  "target": TARGET, "revision": staged["revision"], "digest": a.sha256, "source": source}
         runner.durable_json(work / "plan.json", report)
         if not a.apply:
             print(json.dumps(report, indent=2))
             return
-        if not (a.confirm_clone_tested and a.confirm_full_backup and a.confirm_writers_isolated and a.review):
+        if not ((a.confirm_clone_tested or a.clone_rehearsal) and a.confirm_full_backup and a.confirm_writers_isolated and a.review):
             raise ValueError("apply requires reviewed clone, full restore point and writer isolation")
         review = json.loads(protected(a.review, file=True).read_text(encoding="utf-8"))
         require_review(review, report)
+        # Atomically reserve the entire host, not merely this work directory.
+        # Retain the marker even after interruption or rollback until reviewed.
+        reserve_host(HOST_MARKER, work, runner.durable_json)
+        absent_updater(runner)
         state = work / "migration.json"
         def record(phase):
             runner.durable_json(state, dict(report, state=phase))
@@ -232,7 +248,9 @@ def main():
     p.add_argument("--core-port", type=int, default=0)
     p.add_argument("--apply", action="store_true")
     p.add_argument("--review", type=Path)
-    p.add_argument("--confirm-clone-tested", action="store_true")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--confirm-clone-tested", action="store_true")
+    mode.add_argument("--clone-rehearsal", action="store_true", help="only for an isolated disposable clone")
     p.add_argument("--confirm-full-backup", action="store_true")
     p.add_argument("--confirm-writers-isolated", action="store_true")
     a = p.parse_args()

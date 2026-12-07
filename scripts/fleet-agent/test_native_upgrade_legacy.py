@@ -1,5 +1,6 @@
 import importlib.util
 import unittest
+import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -23,6 +24,16 @@ class LegacyBridgeTest(unittest.TestCase):
         with patch.object(bridge.os.path, "lexists", return_value=True):
             with self.assertRaisesRegex(ValueError, "existing updater"):
                 bridge.absent_updater(runner)
+
+    def test_host_reservation_refuses_second_workspace(self):
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / "marker"
+            write = Mock()
+            with patch.object(bridge, "protected"):
+                bridge.reserve_host(marker, Path("/root/first"), write)
+                with self.assertRaisesRegex(ValueError, "already reserved"):
+                    bridge.reserve_host(marker, Path("/root/second"), write)
+            write.assert_called_once_with(marker / "work.json", {"work": "/root/first"})
 
     def test_role_specific_provisioning(self):
         for role, port in (("core", 18080), ("agent", 0)):
