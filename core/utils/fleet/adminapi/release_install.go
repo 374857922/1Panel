@@ -64,6 +64,9 @@ func(a API)executeReleaseInstall(parent context.Context,t registry.ScheduledTask
  m,_,f,e:=cache.OpenVerifiedBundle(pre,ref.Digest);if e!=nil{return nil};f.Close()
  client,ep,e:=a.clientForNode(pre,n);if e!=nil{return nil};defer client.CloseIdleConnections()
  watch,stop:=client.watch(ctx);defer stop()
+ h,e:=fleet.ProbeHealth(pre,client.Client,ep,n.ID);if e!=nil{return nil}
+ current:=fleet.HealthReleaseVersion(h)
+ if fleet.CheckReleasePeer(fleet.FleetReleaseVersion,current)!=nil||fleet.CheckReleasePeer(fleet.FleetReleaseVersion,m.Version)!=nil||fleet.CheckReleaseUpgrade(current,m.Version)!=nil{state,code="rejected","RELEASE_COMPATIBILITY_BLOCKED";return nil}
  if e=fleet.RemoteUpgradeReady(pre,client.Client,ep);e!=nil{return nil}
  got,e:=fleet.RemoteReleaseProof(pre,client.Client,ep,m.SHA256)
  if e!=nil||got.Revision!=m.Revision||got.Version!=m.Version{code="DISTRIBUTE_VERIFIED_PACKAGE_FIRST";return nil}

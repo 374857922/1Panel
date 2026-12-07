@@ -51,7 +51,7 @@ type upgradeConfig struct{
  InitialVersion string `json:"initialVersion"`
  CorePort int `json:"corePort"`
 }
-type UpgradeQueue struct{Dir string;Cache ReleaseCache}
+type UpgradeQueue struct{Dir string;Cache ReleaseCache;WorkDir string;InitialVersion string}
 func LoadUpgradeQueue(role string,cache ReleaseCache)(UpgradeQueue,error){
  var q UpgradeQueue
  if os.Geteuid()!=0||cache.check()!=nil{return q,ErrReleaseInvalid}
@@ -63,7 +63,7 @@ func LoadUpgradeQueue(role string,cache ReleaseCache)(UpgradeQueue,error){
  if checkCADirectory(cfg.JobDir)!=nil||checkCADirectory(cfg.WorkDir)!=nil{return q,ErrReleaseInvalid}
  pub,e:=LoadUpdatePublicKey(cfg.PublicKeyFile)
  if e!=nil||!bytes.Equal(pub,cache.PublicKey){return q,ErrReleaseInvalid}
- return UpgradeQueue{Dir:cfg.JobDir,Cache:cache},nil
+ return UpgradeQueue{Dir:cfg.JobDir,Cache:cache,WorkDir:cfg.WorkDir,InitialVersion:cfg.InitialVersion},nil
 }
 func(q UpgradeQueue) Get(id string)(UpgradeJob,error){
  var j UpgradeJob
@@ -99,6 +99,7 @@ func(q UpgradeQueue) Enqueue(ctx context.Context,req UpgradeJobRequest)(UpgradeJ
  rows,e:=q.List();if e!=nil||len(rows)>=maxUpgradeJobs{return zero,ErrReleaseInvalid}
  for _,j:=range rows{if !j.terminal(){return zero,ErrReleaseInvalid}}
  m,_,f,e:=q.Cache.OpenVerifiedBundle(ctx,req.Digest);if e!=nil{return zero,e};f.Close()
+ current,e:=q.InstalledVersion();if e!=nil||CheckReleaseUpgrade(current,m.Version)!=nil{return zero,ErrReleaseInvalid}
  if ctx.Err()!=nil{return zero,ctx.Err()}
  now:=time.Now().Unix()
  j:=UpgradeJob{ID:req.ID,Digest:req.Digest,Version:m.Version,Revision:m.Revision,State:"queued",CreatedAt:now,UpdatedAt:now}
@@ -172,4 +173,21 @@ func(q UpgradeQueue) AcquireManagementRead()(func(),error){
  active,e:=q.MaintenancePending()
  if active||e!=nil{f.Close();return nil,ErrReleaseInvalid}
  return func(){f.Close()},nil
+}
+
+
+// The local ledger is authoritative after the runner commits an install.
+// No ledger means the administrator-provisioned baseline is used.
+func(q UpgradeQueue) InstalledVersion()(string,error){
+ if !ValidReleaseTag(q.InitialVersion)||checkCADirectory(q.WorkDir)!=nil{return "",ErrReleaseInvalid}
+ var ledger struct{
+  Version string `json:"version"`
+  Revision string `json:"revision"`
+  Digest string `json:"digest"`
+ }
+ e:=readFleetJSON(q.WorkDir,"installed.json",&ledger)
+ if os.IsNotExist(e){return q.InitialVersion,nil}
+ if e!=nil||!ValidReleaseTag(ledger.Version)||!revisionPattern.MatchString(ledger.Revision)||!validLeaseHex(ledger.Digest){return "",ErrReleaseInvalid}
+ n,e:=CompareReleaseTags(ledger.Version,q.InitialVersion);if e!=nil||n<0{return "",ErrReleaseInvalid}
+ return ledger.Version,nil
 }

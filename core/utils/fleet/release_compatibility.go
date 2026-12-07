@@ -1,0 +1,26 @@
+package fleet
+
+// Compatibility is explicit and deliberately independent of numerical
+// version ordering. Unknown future migrations require a reviewed policy.
+const ReleaseBeta2="v0.1.0-fleet-beta.2"
+const ReleaseBeta3="v0.1.0-fleet-beta.3"
+const ReleaseBeta4="v0.1.0-fleet-beta.4"
+const legacyBeta3Revision="65ae4b4384535def13a9a8bd9274a3f43739cc54"
+
+func CheckReleaseUpgrade(current,target string)error{
+ if (current==ReleaseBeta2&&target==ReleaseBeta3)||(current==ReleaseBeta3&&target==ReleaseBeta4){return nil}
+ return ErrReleaseInvalid
+}
+// During rolling upgrade, adjacent reviewed versions use Fleet protocol v1.
+// This is a declared protocol policy, not proof of real migration tests.
+func CheckReleasePeer(core,agent string)error{
+ if (core==ReleaseBeta3||core==ReleaseBeta4)&&(agent==ReleaseBeta3||agent==ReleaseBeta4){return nil}
+ return ErrReleaseInvalid
+}
+func HealthReleaseVersion(h Health)string{
+ if h.ReleaseVersion!=""{return h.ReleaseVersion}
+ // The historical beta.3 health protocol exposed only a build revision.
+ // Never guess from arbitrary Git SHAs or upstream native version values.
+ if h.BuildRevision==legacyBeta3Revision{return ReleaseBeta3}
+ return ""
+}

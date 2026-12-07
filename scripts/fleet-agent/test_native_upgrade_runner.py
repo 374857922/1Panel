@@ -64,3 +64,12 @@ class RecoveryTest(unittest.TestCase):
                 runner.recover_local(cfg,job_id,"rollback",True,tx)
                 self.assertEqual(json.loads(path.read_text())["state"],"rolled_back")
                 tx.rollback_upgrade.assert_called_once()
+
+
+class CompatibilityTest(unittest.TestCase):
+    def test_explicit_migration_edges(self):
+        runner.check_upgrade_path("v0.1.0-fleet-beta.2","v0.1.0-fleet-beta.3")
+        runner.check_upgrade_path("v0.1.0-fleet-beta.3","v0.1.0-fleet-beta.4")
+        for a,b in [("2","4"),("4","3"),("4","4"),("4","5")]:
+            with self.assertRaises(ValueError):
+                runner.check_upgrade_path("v0.1.0-fleet-beta."+a,"v0.1.0-fleet-beta."+b)

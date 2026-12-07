@@ -33,6 +33,7 @@ type Health struct{
 	Capabilities []string `json:"capabilities,omitempty"`
 	Version string `json:"version,omitempty"`
 	BuildRevision string `json:"buildRevision,omitempty"`
+	ReleaseVersion string `json:"releaseVersion,omitempty"`
 }
 
 // PinnedCoreAuthorizer retains its public name for compatibility, but the
@@ -69,7 +70,7 @@ func HealthHandlerWithCapabilities(p Pairing,check PeerAuthorizer,capabilities [
 		host,_:=os.Hostname()
 		platform:=CurrentPlatform()
 		w.Header().Set("Content-Type","application/json")
-		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:platform.OS,Arch:platform.Arch,Distribution:platform.Distribution,DistributionVersion:platform.DistributionVersion,DistributionName:platform.DistributionName,Environment:CurrentEnvironment(),CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second),Resources:collectResources(r.Context()),Capabilities:append([]string(nil),capabilities...),Version:buildVersion(),BuildRevision:buildRevision()})
+		_ = json.NewEncoder(w).Encode(Health{Protocol:ProtocolVersion,NodeID:p.NodeID,Hostname:host,OS:platform.OS,Arch:platform.Arch,Distribution:platform.Distribution,DistributionVersion:platform.DistributionVersion,DistributionName:platform.DistributionName,Environment:CurrentEnvironment(),CPUs:runtime.NumCPU(),UptimeSeconds:int64(time.Since(start)/time.Second),Resources:collectResources(r.Context()),Capabilities:append([]string(nil),capabilities...),Version:buildVersion(),BuildRevision:buildRevision(),ReleaseVersion:FleetReleaseVersion})
 	}),[]byte(p.CA),p.ControlPlaneID,p.NodeID,check)
 }
 
@@ -85,7 +86,7 @@ func ProbeHealth(ctx context.Context,client *http.Client,endpoint AgentEndpoint,
 	if resp.StatusCode!=200{return result,bad}
 	data,err:=io.ReadAll(io.LimitReader(resp.Body,16385))
 	if err!=nil||len(data)>16384{return result,bad}
-	if json.Unmarshal(data,&result)!=nil||result.NodeID!=nodeID||result.Protocol!=ProtocolVersion||result.CPUs<1||result.CPUs>65536||result.UptimeSeconds<0||len(result.Hostname)>255||len(result.OS)>32||len(result.Arch)>32||len(result.Version)>128||len(result.BuildRevision)>64{return Health{},bad}
+	if json.Unmarshal(data,&result)!=nil||result.NodeID!=nodeID||result.Protocol!=ProtocolVersion||result.CPUs<1||result.CPUs>65536||result.UptimeSeconds<0||len(result.Hostname)>255||len(result.OS)>32||len(result.Arch)>32||len(result.Version)>128||len(result.BuildRevision)>64||(result.ReleaseVersion!=""&&!ValidReleaseTag(result.ReleaseVersion)){return Health{},bad}
 	if !(Platform{Distribution:result.Distribution,DistributionVersion:result.DistributionVersion,DistributionName:result.DistributionName}).validDistribution(){return Health{},bad}
 	if result.Environment!=nil&&!result.Environment.valid(){return Health{},bad}
 	if result.Resources!=nil&&!result.Resources.Valid(){return Health{},bad}

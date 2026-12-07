@@ -82,6 +82,11 @@ def version_key(version):
     a,b,c,channel,n = match.groups()
     return int(a),int(b),int(c),{"dev":0,"beta":1,None:2}[channel],int(n or 0)
 
+def check_upgrade_path(current,target):
+    allowed={("v0.1.0-fleet-beta.2","v0.1.0-fleet-beta.3"),("v0.1.0-fleet-beta.3","v0.1.0-fleet-beta.4")}
+    if (current,target) not in allowed:
+        raise ValueError("unreviewed migration path")
+
 def settings():
     cfg = read_json(CONFIG)
     if set(cfg) != {"role","baseDir","cacheDir","jobDir","workDir","publicKeyFile","initialVersion","corePort"}:
@@ -239,8 +244,7 @@ def run_one(cfg,path,job,snap,tx):
         # Independent verification before stopping any services.
         out = subprocess.run([UPDATER,"-cache",str(cfg["cacheDir"]),"-pubkey-file",str(cfg["publicKeyFile"]),"-digest",job["digest"],"-stage",str(stage),"stage"],check=True,capture_output=True,text=True,timeout=300)
         target=json.loads(out.stdout)
-        if version_key(target["version"]) <= version_key(installed):
-            raise ValueError("non-increasing release version")
+        check_upgrade_path(installed,target["version"])
         arch={"x86_64":"amd64","aarch64":"arm64"}[platform.machine()]
         _,_,staged=tx.verify_staged_bundle(stage,arch,[b.name for b in bins])
         job["version"]=target["version"]
@@ -313,8 +317,7 @@ def submit_local(cfg,digest):
     m=matches[0]
     ledger=cfg["workDir"]/"installed.json"
     current=read_json(ledger)["version"] if ledger.exists() else cfg["initialVersion"]
-    if version_key(m["version"])<=version_key(current):
-        raise ValueError("non-increasing release version")
+    check_upgrade_path(current,m["version"])
     now=int(time.time())
     job={"id":str(uuid.uuid4()),"digest":digest,"version":m["version"],"revision":m["revision"],"state":"queued","createdAt":now,"updatedAt":now}
     durable_json(cfg["jobDir"]/(job["id"]+".json"),job)

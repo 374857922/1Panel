@@ -15,7 +15,7 @@ func TestUpgradeQueueDurableAdmission(t *testing.T){
  cache:=ReleaseCache{Dir:releaseTestDirectory(t),PublicKey:pub}
  ctx:=context.Background()
  if _,e:=cache.Import(ctx,raw,bytes.NewReader(archive));e!=nil{t.Fatal(e)}
- q:=UpgradeQueue{Dir:releaseTestDirectory(t),Cache:cache}
+ q:=UpgradeQueue{Dir:releaseTestDirectory(t),Cache:cache,WorkDir:releaseTestDirectory(t),InitialVersion:ReleaseBeta2}
  req:=UpgradeJobRequest{ID:uuid.NewString(),Digest:m.SHA256,Confirm:true}
  j,e:=q.Enqueue(ctx,req);if e!=nil||j.State!="queued"{t.Fatal("queue",e)}
  if prior,e:=q.Enqueue(ctx,req);e!=nil||prior!=j{t.Fatal("idempotency",e)}
