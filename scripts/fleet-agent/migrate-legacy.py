@@ -156,7 +156,10 @@ def save_config_backup(work, base, services, runner):
         env = Path("/proc/%d/environ" % pid).read_bytes().split(b"\0")
         for item in env:
             if item.startswith(b"PANEL_FLEET_CA_DIR="):
-                roots.append(Path(os.fsdecode(item.split(b"=", 1)[1])))
+                ca = Path(os.fsdecode(item.split(b"=", 1)[1]))
+                if not ca.is_absolute() or len(ca.parts) < 4:
+                    raise ValueError("unsafe or overly broad Core CA backup path")
+                roots.append(ca)
     roots = sorted(set(roots))
     roots = [p for p in roots if not any(q in p.parents for q in roots)]
     out = work / "configuration.tar"
@@ -322,10 +325,10 @@ def require_review(review, actual):
         raise ValueError("legacy binary/schema fingerprint differs from reviewed clone")
 
 def provision_args(universal, cfg, key):
-    args = [PY, universal / "install-updater.py", "--stage", universal,
+    args = [PY, HERE / "install-updater.py", "--stage", universal,
             "--role", cfg["role"], "--base-dir", cfg["baseDir"],
             "--current-version", TARGET, "--public-key", key,
-            "--confirm-trusted-stage"]
+            "--confirm-trusted-stage", "--defer-timer"]
     if cfg["role"] == "core":
         args += ["--core-port", str(cfg["corePort"]), "--offline"]
     return args
@@ -356,6 +359,10 @@ def finish_provision(runner, cfg, services, bins, hashes, baseline, provision, k
            else Path("/etc/1panel/fleet-agent/update.pub"))
     run(runner.UPDATER, "-cache", "/var/lib/1panel-fleet-releases",
         "-pubkey-file", pub, "-manifest", manifest, "-archive", archive, "import")
+    for name in ("1panel-fleet-upgrade-jobs", "1panel-fleet-upgrade-work"):
+        if any(protected(Path("/var/lib") / name, private=True).iterdir()):
+            raise ValueError("unexpected queued upgrade during migration")
+    runner.systemctl("enable", "--now", "fleet-updater.timer")
 
 
 def migrate(a):
@@ -371,13 +378,16 @@ def migrate(a):
     tx = load(HERE, "native-upgrade-transaction")
     installer = load(HERE, "install-updater")
     work = protected(a.work, private=True)
-    key = protected(a.public_key, file=True)
-    archive = protected(a.archive, file=True)
-    manifest = protected(a.manifest, file=True)
-    if hashlib.sha256(installer.public_key(key)).hexdigest() != TRUST:
-        raise ValueError("release trust anchor mismatch")
-    if not HEX.fullmatch(a.sha256):
-        raise ValueError("expected independently obtained archive SHA256")
+    if not a.status:
+        if not all((a.public_key, a.archive, a.manifest, a.sha256)):
+            raise ValueError("archive, manifest, public key and SHA256 are required")
+        key = protected(a.public_key, file=True)
+        archive = protected(a.archive, file=True)
+        manifest = protected(a.manifest, file=True)
+        if hashlib.sha256(installer.public_key(key)).hexdigest() != TRUST:
+            raise ValueError("release trust anchor mismatch")
+        if not HEX.fullmatch(a.sha256):
+            raise ValueError("expected independently obtained archive SHA256")
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
     if not arch:
         raise ValueError("unsupported architecture")
@@ -479,9 +489,10 @@ def migrate(a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ("work", "archive", "manifest", "public-key"):
-        p.add_argument("--" + name, type=Path, required=True)
-    p.add_argument("--sha256", required=True)
+    p.add_argument("--work", type=Path, required=True)
+    for name in ("archive", "manifest", "public-key"):
+        p.add_argument("--" + name, type=Path)
+    p.add_argument("--sha256")
     p.add_argument("--base-dir", type=Path)
     p.add_argument("--core-port", type=int)
     action = p.add_mutually_exclusive_group()

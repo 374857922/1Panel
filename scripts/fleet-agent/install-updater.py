@@ -98,6 +98,7 @@ def main():
     p.add_argument("--core-port",type=int,default=0)
     p.add_argument("--offline",action="store_true")
     p.add_argument("--apply",action="store_true")
+    p.add_argument("--defer-timer",action="store_true",help="publish files without enabling the timer; legacy bridge activates it after validation")
     p.add_argument("--confirm-trusted-stage",action="store_true")
     a=p.parse_args()
     if os.geteuid()!=0 or not a.confirm_trusted_stage:
@@ -170,7 +171,8 @@ def main():
         for path,mode in dirs: ensure_dir(path,mode,True)
         for path,(data,mode) in files.items(): put(path,data,mode,True)
         subprocess.run(["/usr/bin/systemctl","daemon-reload"],check=True,timeout=60)
-        subprocess.run(["/usr/bin/systemctl","enable","--now","fleet-updater.timer"],check=True,timeout=60)
+        if not a.defer_timer:
+            subprocess.run(["/usr/bin/systemctl","enable","--now","fleet-updater.timer"],check=True,timeout=60)
     print(json.dumps({"role":a.role,"architecture":arch,"baseline":a.current_version,"configured":a.apply,"runningPanelRestarted":False,"cache":str(cache),"jobDirectory":str(jobs),"publicKeySHA256":hashlib.sha256(key).hexdigest()}))
 
 if __name__=="__main__":

@@ -506,3 +506,5 @@ python3 /root/trusted-source/scripts/fleet-agent/migrate-legacy.py \
 工作目录额外包含 root-only configuration.tar 和 SHA256 记录，备份 /etc/1panel、1pctl、conf/secret、当前 unit/drop-in 和通过 PANEL_FLEET_CA_DIR 指定的 Core CA（符号链接不跟随，特殊文件不归档）。完整整机备份仍必需；归档不代表任意配置布局均可自动恢复，不要将其上传或公开。
 
 使用原工作目录和同一份可信发布资产参数，可追加 --status 查看事务；若组件替换阶段中断，可追加 --recover rollback --confirm-full-backup --confirm-writers-isolated --confirm-rollback-data-loss 执行经确认的冷回滚。若 Updater 初始化阶段失败，可追加 --recover provision --confirm-full-backup --confirm-writers-isolated 在重新验签且新版二进制、数据库与事务一致时继续初始化。恢复不会跨过不同阶段，不删除主机标记，不中断正在执行的 Updater job，也不会在初始化开始后自动降级。冷回滚可能丢失快照后的数据，先备份故障现场。其他阶段仍需人工核查。真实远程 mTLS 与业务数据验收仍为必需。
+
+迁移桥使用可信 checkout 内的新版 install-updater.py（不运行下载包中的旧安装脚本），先部署 Updater 文件但不启用 timer，待原生服务重启、数据库实际路径、schema、正式缓存导入以及无排队任务全部核验后再启用。状态查询可独立运行：`python3 migrate-legacy.py --work /root/实际迁移目录 --status`，不再需要下载资产参数。

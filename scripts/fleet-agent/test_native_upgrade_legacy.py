@@ -71,6 +71,8 @@ class LegacyBridgeTest(unittest.TestCase):
             self.assertEqual("--core-port" in args, role == "core")
             self.assertEqual("--offline" in args, role == "core")
             self.assertNotIn("--apply", args)
+            self.assertIn("--defer-timer", args)
+            self.assertEqual(args[1], bridge.HERE / "install-updater.py")
             self.assertIn(bridge.TARGET, args)
 
     def test_incorrect_core_port_refused_before_touching_services(self):
