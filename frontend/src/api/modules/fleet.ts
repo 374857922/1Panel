@@ -543,3 +543,7 @@ export const fleetReleasePartials = () => http.get<FleetReleasePartial[]>(prefix
 export interface FleetReleaseRetention { manifest: FleetReleaseManifest; protected: boolean; reason: string }
 export const fleetReleaseRetention = () => http.get<FleetReleaseRetention[]>(prefix + '/releases/retention', {}, cfg);
 export const fleetRetireRelease = (digest: string) => http.postWithConfig(prefix + '/releases/' + encodeURIComponent(digest) + '/retire', { confirm: true }, cfg);
+
+export interface FleetReleaseEvent { id: number; actor: string; action: string; targetId: string; operationId: string; outcome?: string; createdAt: string }
+export const fleetReleaseTaskEvents = (id: string, before = 0) =>
+    http.get<FleetReleaseEvent[]>(prefix + '/tasks/' + encodeURIComponent(id) + '/release-events', { before, limit: 100 }, cfg);

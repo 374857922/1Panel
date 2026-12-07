@@ -87,12 +87,21 @@
             <el-table-column prop="code" label="结果代码" min-width="145" show-overflow-tooltip />
             <el-table-column label="管理" width="145">
                 <template #default="{ row }">
+                    <el-button v-if="row.action === 'release.install' || row.action === 'release.distribute'" link type="primary" :disabled="busy" @click="showEvents(row.id)">事件</el-button>
                     <el-button v-if="['queued','claimed'].includes(row.state)" link type="danger" :disabled="busy" @click="cancel(row)">取消</el-button>
                     <el-button v-if="row.state === 'unknown' && !row.acknowledged" link type="warning" :disabled="busy" @click="ack(row)">核查后解除阻塞</el-button>
                 </template>
             </el-table-column>
         </el-table>
         <el-button v-if="more" :disabled="busy" @click="loadMore">加载更早记录</el-button>
+        <el-dialog v-model="eventsVisible" append-to-body title="升级任务持久化事件" width="min(760px,95vw)">
+            <p>{{ eventTask }}</p>
+            <el-button :disabled="eventsBusy" @click="loadEvents(false)">刷新事件</el-button>
+            <el-alert v-if="eventsError" title="事件读取失败，请刷新" type="error" :closable="false" />
+            <el-table :data="events" v-loading="eventsBusy" max-height="420"><el-table-column prop="action" label="事件" min-width="150" /><el-table-column prop="outcome" label="状态" min-width="110" /><el-table-column prop="actor" label="操作者" /><el-table-column label="记录时间" min-width="165"><template #default="{row}">{{ new Date(row.createdAt).toLocaleString() }}</template></el-table-column></el-table>
+            <p>仅显示主控实际观察到的阶段，节点停机期间未观测到的阶段不会补造。</p>
+            <el-button v-if="eventsMore" :disabled="eventsBusy" @click="loadEvents(true)">更早事件</el-button>
+        </el-dialog>
     </el-dialog>
 </template>
 
@@ -100,7 +109,7 @@
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import {
-    fleetContainerInventory, fleetEnqueueTasks, fleetScheduledTasks, fleetCancelTask, fleetAcknowledgeTask,
+    fleetReleaseTaskEvents, type FleetReleaseEvent, fleetContainerInventory, fleetEnqueueTasks, fleetScheduledTasks, fleetCancelTask, fleetAcknowledgeTask,
     fleetCreateTaskPolicy, fleetTaskPolicies, fleetStopTaskPolicy, type FleetScheduledPolicy,
     type FleetInventoryContainer, type FleetAction, type FleetScheduledTask, type FleetScheduledRequest,
 } from '@/api/modules/fleet';
@@ -217,6 +226,30 @@ let timer: ReturnType<typeof setInterval> | undefined;
 function stop() { if (timer) clearInterval(timer); timer = undefined; }
 watch(visible, open => { stop(); if (open) timer = setInterval(() => { if (tasks.value.length <= 100 && policies.value.length <= 100 && !busy.value && !pending.value) void refresh(); }, 5000); });
 onBeforeUnmount(stop);
+
+const eventsVisible = ref(false);
+const eventsBusy = ref(false);
+const eventsError = ref(false);
+const eventTask = ref('');
+const events = ref<FleetReleaseEvent[]>([]);
+const eventsMore = ref(false);
+async function loadEvents(append: boolean) {
+    if (!eventTask.value || eventsBusy.value) return;
+    eventsBusy.value = true; eventsError.value = false;
+    const task = eventTask.value;
+    try {
+        const before = append && events.value.length ? events.value[events.value.length-1].id : 0;
+        const { data } = await fleetReleaseTaskEvents(task,before);
+        if (eventTask.value !== task) return;
+        events.value = append ? [...events.value,...data] : data;
+        eventsMore.value = data.length === 100;
+    } catch { eventsError.value = true; } finally { eventsBusy.value = false; }
+}
+async function showEvents(id: string) {
+    if (eventsBusy.value) return;
+    eventTask.value = id; events.value = []; eventsMore.value = false; eventsVisible.value = true;
+    await loadEvents(false);
+}
 </script>
 <style scoped>
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }

@@ -69,6 +69,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/task-policies",a.taskPolicies)
 	g.POST("/task-policies/:id/stop",a.stopTaskPolicy)
 	g.GET("/tasks",a.scheduledTasks)
+	g.GET("/tasks/:id/release-events",a.releaseTaskEvents)
 	g.POST("/tasks/:id/cancel",a.cancelScheduledTask)
 	g.POST("/tasks/:id/acknowledge",a.acknowledgeScheduledTask)
 	g.POST("/nodes/:id/pairing",a.pairing)
@@ -349,4 +350,10 @@ func(a API)healthAlerts(c *gin.Context){
  before,err:=strconv.ParseUint(c.DefaultQuery("before","0"),10,63)
  if err!=nil{fail(c,400,"FLEET_INVALID_INPUT");return}
  items,err:=a.Store.RecentHealthAlerts(c.Request.Context(),before,n);result(c,items,err)
+}
+
+func(a API)releaseTaskEvents(c *gin.Context){
+ n,yes:=limit(c);if !yes{return}
+ before,e:=strconv.ParseUint(c.DefaultQuery("before","0"),10,63);if e!=nil{fail(c,400,"FLEET_INVALID_INPUT");return}
+ rows,e:=a.Store.ReleaseTaskEvents(c.Request.Context(),c.Param("id"),before,n);result(c,rows,e)
 }
