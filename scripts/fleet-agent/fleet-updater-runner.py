@@ -294,6 +294,8 @@ def run_one(cfg,path,job,snap,tx):
         out = subprocess.run([UPDATER,"-cache",str(cfg["cacheDir"]),"-pubkey-file",str(cfg["publicKeyFile"]),"-digest",job["digest"],"-stage",str(stage),"stage"],check=True,capture_output=True,text=True,timeout=300)
         target=json.loads(out.stdout)
         check_upgrade_path(installed,target["version"])
+        if job.get("version",target["version"])!=target["version"] or job.get("revision",target["revision"])!=target["revision"]:
+            raise ValueError("queued job differs from signed release")
         arch={"x86_64":"amd64","aarch64":"arm64"}[platform.machine()]
         _,_,staged=tx.verify_staged_bundle(stage,arch,[b.name for b in bins])
         job["version"]=target["version"]
@@ -422,6 +424,9 @@ def recover_local(cfg,job_id,mode,allow_data_loss,tx):
                 raise ValueError("cached release differs from committed job")
             _,_,expected=tx.verify_staged_bundle(stage,arch,[b.name for b in bins])
             health(cfg,services,bins,{name:item["sha256"] for name,item in expected.items()})
+            backup=secure(work/"snapshot",private=True)
+            _,_,dbs,_=tx.verify_snapshot_manifest(backup,mandatory)
+            verify_live_catalog(cfg,snapshot_catalog(dbs))
         record(path,job,"confirmed","RECOVERED_COMMITTED_RELEASE")
         return
     if mode!="rollback" or not allow_data_loss:

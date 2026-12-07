@@ -23,10 +23,10 @@ func(m *Management) RecordReleaseProgress(ctx context.Context,t ScheduledTask,ph
  now:=m.store.now().UTC()
  return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
   if e:=transition(tx.Model(&Node{}).Where("id = ? AND state = ? AND probe_generation = ?",t.NodeID,Approved,t.Generation).UpdateColumn("probe_generation",gorm.Expr("probe_generation")));e!=nil{return e}
-  q:=tx.Model(&ScheduledTask{}).Where("id = ? AND node_id = ? AND action = ? AND generation = ? AND state = ? AND lease_token = ? AND lease_until > ?",t.ID,t.NodeID,t.Action,t.Generation,"dispatching",t.LeaseToken,now)
+  query:=func()*gorm.DB{return tx.Model(&ScheduledTask{}).Where("id = ? AND node_id = ? AND action = ? AND generation = ? AND state = ? AND lease_token = ? AND lease_until > ?",t.ID,t.NodeID,t.Action,t.Generation,"dispatching",t.LeaseToken,now)}
   var previous ScheduledTask
-  if e:=q.Take(&previous).Error;e!=nil{if e==gorm.ErrRecordNotFound{return ErrStateConflict};return e}
-  if e:=transition(q.Updates(map[string]any{"phase":phase,"total_bytes":total,"acknowledged_bytes":ack}));e!=nil{return e}
+  if e:=query().Take(&previous).Error;e!=nil{if e==gorm.ErrRecordNotFound{return ErrStateConflict};return e}
+  if e:=transition(query().Updates(map[string]any{"phase":phase,"total_bytes":total,"acknowledged_bytes":ack}));e!=nil{return e}
   // Only persist observed phase changes, not every chunk or repeated poll.
   // Audit and checkpoint are committed in the same SQLite transaction.
   if previous.Phase!=phase{
