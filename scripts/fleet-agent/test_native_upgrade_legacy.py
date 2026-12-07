@@ -3,6 +3,8 @@ import unittest
 import tempfile
 import tarfile
 import io
+import hashlib
+import os
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -84,6 +86,50 @@ class LegacyBridgeTest(unittest.TestCase):
         for phase in ("applying", "provisioning", "local_verified"):
             with self.assertRaisesRegex(ValueError, "not permitted"):
                 bridge.recovery_state(phase, "restart")
+
+    def test_compensation_only_removes_unchanged_created_file(self):
+        installer = bridge.load(Path(__file__).parent, "install-updater")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "new.conf"
+            path.write_bytes(b"original")
+            path.chmod(0o600)
+            digest = hashlib.sha256(b"original").hexdigest()
+            with patch.object(installer, "checked", side_effect=lambda p: p.stat()):
+                path.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "operator review"):
+                    installer.compensate_created([(path, digest, 0o600)])
+                self.assertEqual(path.read_bytes(), b"changed")
+                path.write_bytes(b"original")
+                installer.compensate_created([(path, digest, 0o600)])
+                self.assertFalse(path.exists())
+
+    def test_configuration_restore_real_file_and_digest_failure(self):
+        tx = bridge.load(Path(__file__).parent, "native-upgrade-transaction")
+        runner = Mock()
+        check = Mock()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            work = root / "work"
+            work.mkdir()
+            cfg = root / "config"
+            cfg.mkdir()
+            key = cfg / "key"
+            key.write_bytes(b"old-private-key")
+            key.chmod(0o600)
+            archive = work / "configuration.tar"
+            with tarfile.open(archive, "w") as tar:
+                tar.add(cfg, arcname=str(cfg).lstrip("/"))
+            runner.read_json.return_value = {"sha256": tx.file_hash(archive), "roots": [str(cfg)]}
+            key.write_bytes(b"new-key")
+            with patch.object(bridge, "protected", side_effect=lambda p, **kwargs: Path(p)):
+                bridge.restore_configuration(work, runner, tx, check)
+                self.assertEqual(key.read_bytes(), b"old-private-key")
+                self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+                key.write_bytes(b"new-key")
+                runner.read_json.return_value["sha256"] = "0" * 64
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    bridge.restore_configuration(work, runner, tx, check)
+                self.assertEqual(key.read_bytes(), b"new-key")
 
     def test_role_specific_provisioning(self):
         for role, port in (("core", 18080), ("agent", 0)):

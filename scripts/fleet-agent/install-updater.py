@@ -67,7 +67,7 @@ def ensure_dir(path, mode, apply):
         path.mkdir(mode=mode)
         os.chmod(path,mode)
 
-def put(path,data,mode,apply):
+def put(path,data,mode,apply,created=None):
     if path.exists() or path.is_symlink():
         st=checked(path)
         if stat.S_IMODE(st.st_mode)!=mode or path.read_bytes()!=data:
@@ -83,10 +83,26 @@ def put(path,data,mode,apply):
             out.flush()
             os.fsync(out.fileno())
         os.link(tmp,path)  # no replacement, including a raced destination
+        if created is not None: created.append((path, hashlib.sha256(data).hexdigest(), mode))
         d=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
         try: os.fsync(d)
         finally: os.close(d)
     finally: os.unlink(tmp)
+
+def compensate_created(created):
+    """Remove only files published by this invocation, still byte/mode identical.
+    Keep directories and release cache; never recursively remove state.
+    """
+    for path, digest, mode in reversed(created):
+        if not os.path.lexists(path):
+            continue
+        st = checked(path)
+        if stat.S_IMODE(st.st_mode) != mode or file_hash(path) != digest:
+            raise ValueError("provisioned file changed; operator review required: " + str(path))
+        path.unlink()
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try: os.fsync(fd)
+        finally: os.close(fd)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -169,8 +185,15 @@ def main():
     if a.apply:
         os.umask(0o077)
         for path,mode in dirs: ensure_dir(path,mode,True)
-        for path,(data,mode) in files.items(): put(path,data,mode,True)
-        subprocess.run(["/usr/bin/systemctl","daemon-reload"],check=True,timeout=60)
+        created=[]
+        try:
+            for path,(data,mode) in files.items(): put(path,data,mode,True,created)
+            subprocess.run(["/usr/bin/systemctl","daemon-reload"],check=True,timeout=60)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if a.defer_timer:
+                compensate_created(created)
+                subprocess.run(["/usr/bin/systemctl","daemon-reload"],check=True,timeout=60)
+            raise
         if not a.defer_timer:
             subprocess.run(["/usr/bin/systemctl","enable","--now","fleet-updater.timer"],check=True,timeout=60)
     print(json.dumps({"role":a.role,"architecture":arch,"baseline":a.current_version,"configured":a.apply,"runningPanelRestarted":False,"cache":str(cache),"jobDirectory":str(jobs),"publicKeySHA256":hashlib.sha256(key).hexdigest()}))
