@@ -48,7 +48,7 @@ trap 'rm -rf "$stage"' EXIT HUP INT TERM
     done
 )
 cp scripts/fleet-agent/*.sh scripts/fleet-agent/*.service scripts/fleet-agent/*.conf scripts/fleet-agent/*.timer "$stage/"
-cp scripts/fleet-agent/verify-offline.py scripts/fleet-agent/native-upgrade-snapshot.py scripts/fleet-agent/native-upgrade-transaction.py scripts/fleet-agent/fleet-updater-runner.py scripts/fleet-agent/install-updater.py scripts/fleet-agent/upgrade-updater.py "$stage/"
+cp scripts/fleet-agent/verify-offline.py scripts/fleet-agent/native-upgrade-snapshot.py scripts/fleet-agent/native-upgrade-transaction.py scripts/fleet-agent/fleet-updater-runner.py scripts/fleet-agent/install-updater.py scripts/fleet-agent/upgrade-updater.py scripts/fleet-agent/migrate-legacy.py "$stage/"
 cp docs/fleet/OFFLINE.md "$stage/README.md"
 cp docs/fleet/BETA3_INSTALL.md "$stage/BETA3_INSTALL.md"
 printf 'revision=%s\nplatform=linux/all (amd64+arm64)\nkvm_amd64_sha256=%s\nkvm_arm64_sha256=%s\n' "$rev" "$expected_amd64" "$expected_arm64" > "$stage/BUILD-INFO"

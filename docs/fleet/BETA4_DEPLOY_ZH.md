@@ -479,3 +479,19 @@ python3 /usr/local/lib/1panel-fleet/fleet-updater-runner.py --prune-history
 Updater 自身升级仍是受控本地 root 维护，参见 [BETA4_RELEASE.md](BETA4_RELEASE.md)。beta.4 尚无全自动远程 Updater 自替换、完整原生异步任务隔离、多 Core HA、外部通知保证和真实早期版本跨迁移认证。安装及迁移命令不能承诺零停机。全新部署的 agent Core unit 遗留问题需要后续修复安装器，当前手册只提供条件严格的人工处理方法。
 
 相关文档：[部署基础](DEPLOY_ZH.md) · [离线包](OFFLINE.md) · [升级中心](RELEASE_CENTER.md) · [beta.4 发布说明](BETA4_RELEASE.md)。
+
+
+## 10. 旧 dev 安装的自动冷迁移桥（目标修复版）
+
+新增 `scripts/fleet-agent/migrate-legacy.py`，从可信的新源码 checkout 获取本脚本及同目录依赖（不要执行未经验证的下载文件）。目标固定为已经签名的 v0.1.1-fleet-beta.4，复用其独立 verifier。仅支持标准的 systemd 原生布局、已运行的服务、无旧 Updater 的安装。不能把 `v2.5.1 dev` 冒充 beta.4，也不能用于任意未知布局。请将可信源码和下载资产复制到 root 所有、父目录不可被其他用户写入的目录；每次使用独立空白 0700 work 目录。先在隔离克隆集群上执行默认只读预检（会写入工作目录），然后用实际克隆验证过的 `plan.json` 作为 `--review`，不得在生产首次试错。
+
+```bash
+install -d -m 700 /root/fleet-legacy-plan
+python3 /root/trusted-source/scripts/fleet-agent/migrate-legacy.py \
+  --base-dir /opt --core-port 18080 --work /root/fleet-legacy-plan \
+  --archive /root/fleet-fix1/PACKAGE.tar.gz \
+  --manifest /root/fleet-fix1/fleet-release.json \
+  --public-key /root/fleet-fix1/fleet-release.pub --sha256 "$SHA"
+```
+
+按实际安装目录及 Core 端口填写，纯子节点不传 `--core-port`。在克隆上使用相同参数、新空工作目录及 `--apply --review /root/fleet-legacy-plan/plan.json --confirm-clone-tested --confirm-full-backup --confirm-writers-isolated`（首次克隆演练的确认表示隔离演练环境已准备，不能表示真实兼容性已验证）。生产执行前必须完整可恢复整机备份，隔离外部写入、管理入口和任务调度，确认克隆同源二进制与 schema、数据和配对验收通过。桥检查签名、运行哈希、schema 指纹、快照和本地健康；替换失败自动尝试冷回滚。进入 Updater 初始化后失败不会自动降级，保留 `migration.json` 与 `snapshot`，需要人工恢复。中断不自动重放。`local_verified` 仅表示本地检查通过，仍须验证远程 mTLS、业务数据和 CA；未覆盖非标准布局、配置/CA 自动恢复、Fleet CA CLI/远程部署资产升级和真实混合集群迁移验收。

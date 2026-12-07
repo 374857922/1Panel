@@ -1,0 +1,42 @@
+import importlib.util
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+spec = importlib.util.spec_from_file_location("bridge", Path(__file__).with_name("migrate-legacy.py"))
+bridge = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bridge)
+
+class LegacyBridgeTest(unittest.TestCase):
+    def test_review_rejects_changed_binary_or_schema(self):
+        original = {"binaries": {"agent": "old"}, "schemas": {"agent.db": {"tables": ["a"]}}}
+        bridge.require_review(original, original.copy())
+        for changed in ({"binaries": {"agent": "new"}, "schemas": original["schemas"]},
+                        {"binaries": original["binaries"], "schemas": {}}):
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                bridge.require_review(original, changed)
+
+    def test_existing_updater_rejected(self):
+        runner = Mock()
+        runner.CONFIG = Path("/etc/1panel/fleet-updater.json")
+        runner.UPDATER = "/usr/local/sbin/fleet-updater"
+        with patch.object(bridge.os.path, "lexists", return_value=True):
+            with self.assertRaisesRegex(ValueError, "existing updater"):
+                bridge.absent_updater(runner)
+
+    def test_role_specific_provisioning(self):
+        for role, port in (("core", 18080), ("agent", 0)):
+            args = bridge.provision_args(Path("/root/stage"), {"role": role, "baseDir": Path("/opt"), "corePort": port}, Path("/root/key"))
+            self.assertEqual("--core-port" in args, role == "core")
+            self.assertEqual("--offline" in args, role == "core")
+            self.assertNotIn("--apply", args)
+            self.assertIn(bridge.TARGET, args)
+
+    def test_incorrect_core_port_refused_before_touching_services(self):
+        runner = Mock()
+        runner.service_state.return_value = {"LoadState": "loaded"}
+        with self.assertRaisesRegex(ValueError, "loopback port"):
+            bridge.layout(runner, Path("/opt"), 0)
+
+if __name__ == "__main__":
+    unittest.main()
