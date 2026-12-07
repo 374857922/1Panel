@@ -114,6 +114,28 @@ def check_data_tree(cfg):
     if data_identity(cfg) != identity:
         raise ValueError("native data directory changed during validation")
 
+def persist_data_identity(cfg, work):
+    if cfg.get("trustedBaseOwner"):
+        check_data_tree(cfg)
+        durable_json(work/"data-identity.json", {"baseDir":str(cfg["baseDir"]),
+                     "owner":cfg["trustedBaseOwner"],"identity":cfg["_dataIdentity"]})
+
+def recover_data_identity(cfg, work):
+    if cfg.get("trustedBaseOwner"):
+        saved=read_json(work/"data-identity.json")
+        if (saved.get("baseDir")!=str(cfg["baseDir"]) or saved.get("owner")!=cfg["trustedBaseOwner"]
+                or saved.get("identity")!=data_identity(cfg)):
+            raise ValueError("maintenance data directory identity changed since snapshot")
+        cfg["_dataIdentity"]=saved["identity"]
+        check_data_tree(cfg)
+
+def require_updater_generation_idle(cfg):
+    receipt=cfg["workDir"]/"updater-self-update.json"
+    if os.path.lexists(receipt):
+        state=read_json(receipt).get("state")
+        if state not in {"confirmed","rolled_back"}:
+            raise ValueError("interrupted updater self-update requires local recovery")
+
 def maintenance_check(cfg, services):
     require_stopped(services)
     check_data_tree(cfg)
@@ -380,6 +402,7 @@ def run_one(cfg,path,job,snap,tx):
         # All writes are explicitly maintenance-mode operations; never run
         # the uploaded archive's own scripts.
         check_data_tree(cfg)
+        persist_data_identity(cfg,work)
         record(path,job,"stopping")
         stopped=True
         stop_services(services)
@@ -478,6 +501,7 @@ def recover_local(cfg,job_id,mode,allow_data_loss,tx):
         if other["createdAt"]>=job["createdAt"]:
             raise ValueError("refusing recovery over a newer or simultaneous job")
     work=secure(cfg["workDir"]/job_id,private=True)
+    recover_data_identity(cfg,work)
     ledger=cfg["workDir"]/"installed.json"
     installed=read_json(ledger) if ledger.exists() else {"version":cfg["initialVersion"]}
     target=job.get("version","")
@@ -541,7 +565,7 @@ def history_tree_bytes(path):
     # No links, special files, filesystem crossings or unexpected top-level
     # content. Only the exact UUID directory created by this runner qualifies.
     secure(path,private=True)
-    if path.is_mount() or not {p.name for p in path.iterdir()} <= {"stage","snapshot"}:
+    if path.is_mount() or not {p.name for p in path.iterdir()} <= {"stage","snapshot","data-identity.json"}:
         raise ValueError("unexpected maintenance work directory")
     device=path.stat().st_dev
     total=0
@@ -650,6 +674,7 @@ def main():
             if args.submit or args.recover or args.prune_history:
                 raise ValueError("updater busy")
             return
+        require_updater_generation_idle(cfg)
         if args.submit:
             submit_local(cfg,args.submit)
             return

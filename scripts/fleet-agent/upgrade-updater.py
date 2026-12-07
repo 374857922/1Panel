@@ -196,7 +196,8 @@ def main():
             j=load(receipt)
             if j["state"] not in {"prepared","applying","unknown","rolling_back","confirmed"}: raise ValueError("no recoverable updater generation")
             ledger=work/"installed.json"
-            if j["state"]=="confirmed" and ledger.exists() and version(load(ledger)["version"])>version(j["previous"]):
+            installed=load(ledger)["version"] if ledger.exists() else cfg["initialVersion"]
+            if version(installed)>version(j["previous"]):
                 raise ValueError("installed panel may require newer updater; refusing rollback")
             restore(receipt,j,work)
         else:

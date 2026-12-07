@@ -44,6 +44,27 @@ class DataPathPolicyTest(unittest.TestCase):
             os.chmod(base,0o755)
             os.chown(base,0,0)
 
+class UpdaterRecoveryFenceTest(unittest.TestCase):
+    def test_self_update_incomplete_blocks_runner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work=Path(folder)
+            cfg={"workDir":work}
+            runner.require_updater_generation_idle(cfg)
+            receipt=work/"updater-self-update.json"
+            with patch.object(runner,"read_json",side_effect=lambda p:json.loads(p.read_text())):
+                for phase in ("prepared","applying","unknown","rolling_back"):
+                    receipt.write_text(json.dumps({"state":phase}))
+                    with self.assertRaisesRegex(ValueError,"interrupted updater"):
+                        runner.require_updater_generation_idle(cfg)
+                receipt.write_text(json.dumps({"state":"confirmed"}))
+                runner.require_updater_generation_idle(cfg)
+
+    def test_recovery_cannot_accept_new_directory_identity(self):
+        cfg={"baseDir":Path("/mydata"),"trustedBaseOwner":1001}
+        with patch.object(runner,"read_json",return_value={"baseDir":"/mydata","owner":1001,"identity":[[1,2]]}),patch.object(runner,"data_identity",return_value=[[1,3]]):
+            with self.assertRaisesRegex(ValueError,"identity changed"):
+                runner.recover_data_identity(cfg,Path("/root/work"))
+
 class RunnerTest(unittest.TestCase):
     def exercise(self,fail=False,rollback_fail=False,migration_fail=False,commit_uncertain=False):
         with tempfile.TemporaryDirectory() as folder:

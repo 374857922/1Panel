@@ -276,10 +276,12 @@ def rollback_upgrade(snapshot_dir, base_dir, check=quiescent, binaries=BINARIES,
 
     # Restore databases atomically and clear stale WAL/SHM/journal sidecars first.
     for name, meta in sorted(snap_dbs.items()):
+        check()
         live_db = dbdir / name
         for suffix in ("-wal", "-shm", "-journal"):
             sidecar = dbdir / (name + suffix)
-            if sidecar.exists():
+            if os.path.lexists(sidecar):
+                ensure_regular(sidecar)
                 sidecar.unlink()
         atomic_replace_file(meta["path"], live_db, meta["mode"], meta["uid"], meta["gid"])
         if file_hash(live_db) != meta["sha256"]:
@@ -288,6 +290,7 @@ def rollback_upgrade(snapshot_dir, base_dir, check=quiescent, binaries=BINARIES,
 
     # Restore binaries atomically from the cold snapshot.
     for live in binary_paths:
+        check()
         meta = snap_bins[live.name]
         atomic_replace_file(meta["path"], live, meta["mode"], meta["uid"], meta["gid"])
         if file_hash(live) != meta["sha256"]:
