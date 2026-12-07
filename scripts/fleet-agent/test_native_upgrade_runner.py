@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -9,6 +10,39 @@ from unittest.mock import patch, MagicMock
 spec=importlib.util.spec_from_file_location("runner",Path(__file__).with_name("fleet-updater-runner.py"))
 runner=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
+
+class DataPathPolicyTest(unittest.TestCase):
+    @unittest.skipUnless(os.geteuid()==0, "root ownership fixture")
+    def test_explicit_owner_and_inode_guard(self):
+        with tempfile.TemporaryDirectory(dir="/root") as folder:
+            base=Path(folder)/"data"
+            db=base/"1panel"/"db"
+            db.mkdir(parents=True)
+            item=db/"agent.db"
+            item.write_bytes(b"fixture")
+            os.chown(base, 12345, 12345)
+            with self.assertRaisesRegex(ValueError,"ownership"):
+                runner.validate_data_path(base,item,file=True)
+            self.assertEqual(runner.validate_data_path(base,item,12345,file=True).st_uid,0)
+            with self.assertRaisesRegex(ValueError,"ownership"):
+                runner.validate_data_path(base,item,12346,file=True)
+            cfg={"baseDir":base,"trustedBaseOwner":12345}
+            runner.check_data_tree(cfg)
+            db.rename(db.with_name("db-old"))
+            db.mkdir()
+            with self.assertRaisesRegex(ValueError,"identity changed"):
+                runner.check_data_tree(cfg)
+            db.rmdir()
+            db.with_name("db-old").rename(db)
+            (db/"link.db").symlink_to(item)
+            with self.assertRaises(ValueError):
+                runner.check_data_tree(cfg)
+            (db/"link.db").unlink()
+            os.chmod(base,0o777)
+            with self.assertRaisesRegex(ValueError,"writable"):
+                runner.check_data_tree(cfg)
+            os.chmod(base,0o755)
+            os.chown(base,0,0)
 
 class RunnerTest(unittest.TestCase):
     def exercise(self,fail=False,rollback_fail=False,migration_fail=False,commit_uncertain=False):

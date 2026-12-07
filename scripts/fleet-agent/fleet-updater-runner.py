@@ -52,6 +52,72 @@ def secure(path, file=False, private=False):
         raise ValueError("invalid private permissions")
     return p
 
+def validate_data_path(base, path, owner=0, file=False):
+    """Only the exact InstallDir may belong to an explicitly trusted admin UID.
+    Other components must be root-owned and not group/world writable.
+    This is not a sandbox against the trusted owner of InstallDir.
+    """
+    base, path = Path(base), Path(path)
+    if type(owner) is not int or not 0 <= owner < 2**32-1:
+        raise ValueError("invalid trusted base owner UID")
+    if (not base.is_absolute() or base == Path("/") or ".." in base.parts
+            or not path.is_absolute() or ".." in path.parts
+            or (path != base and not path.is_relative_to(base / "1panel"))):
+        raise ValueError("path outside permitted native data subtree")
+    fd = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        current = Path("/")
+        for idx, name in enumerate(path.parts[1:], 1):
+            current /= name
+            final = idx == len(path.parts)-1
+            flags = os.O_PATH | os.O_NOFOLLOW
+            if not (file and final):
+                flags |= os.O_DIRECTORY
+            child = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            st = os.fstat(fd)
+            expected = owner if current == base else 0
+            if st.st_uid != expected or st.st_mode & 0o022:
+                raise ValueError("unsafe data ownership or writable path: " + str(current)
+                                 + " (actual UID " + str(st.st_uid) + ", expected " + str(expected) + ")")
+            if file and final:
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                    raise ValueError("unsafe native data file: " + str(current))
+            elif not stat.S_ISDIR(st.st_mode):
+                raise ValueError("unsafe native data directory: " + str(current))
+        st = os.fstat(fd)
+        live = path.lstat()
+        if (st.st_dev, st.st_ino) != (live.st_dev, live.st_ino) or path.resolve(strict=True) != path:
+            raise ValueError("native data path changed: " + str(path))
+        return st
+    finally:
+        os.close(fd)
+
+def data_identity(cfg):
+    base = cfg["baseDir"]
+    owner = cfg.get("trustedBaseOwner", 0)
+    return [[st.st_dev, st.st_ino] for st in
+            (validate_data_path(base, path, owner) for path in
+             (base, base / "1panel", base / "1panel" / "db"))]
+
+def check_data_tree(cfg):
+    if not cfg.get("trustedBaseOwner"):
+        return
+    identity = data_identity(cfg)
+    previous = cfg.setdefault("_dataIdentity", identity)
+    if previous != identity:
+        raise ValueError("native data directory identity changed")
+    base = cfg["baseDir"]
+    for path in (base / "1panel" / "db").iterdir():
+        validate_data_path(base, path, cfg["trustedBaseOwner"], file=True)
+    if data_identity(cfg) != identity:
+        raise ValueError("native data directory changed during validation")
+
+def maintenance_check(cfg, services):
+    require_stopped(services)
+    check_data_tree(cfg)
+
 def read_json(path):
     p = secure(path, file=True, private=True)
     if p.stat().st_size > 65536:
@@ -90,7 +156,8 @@ def check_upgrade_path(current,target):
 
 def settings():
     cfg = read_json(CONFIG)
-    if set(cfg) != {"role","baseDir","cacheDir","jobDir","workDir","publicKeyFile","initialVersion","corePort"}:
+    required = {"role","baseDir","cacheDir","jobDir","workDir","publicKeyFile","initialVersion","corePort"}
+    if not required <= set(cfg) or set(cfg)-required-{"trustedBaseOwner"}:
         raise ValueError("unexpected updater settings")
     if cfg["role"] not in ("core","agent") or type(cfg["corePort"]) is not int or not 0 <= cfg["corePort"] <= 65535:
         raise ValueError("invalid updater role/port")
@@ -101,7 +168,14 @@ def settings():
         cfg[name] = secure(cfg[name], private=True)
     if len({cfg[n] for n in ("cacheDir","jobDir","workDir")}) != 3:
         raise ValueError("separate directories required")
-    cfg["baseDir"] = secure(cfg["baseDir"])
+    owner = cfg.get("trustedBaseOwner", 0)
+    if type(owner) is not int or not 0 <= owner < 2**32-1:
+        raise ValueError("invalid trusted base owner")
+    if owner:
+        cfg["baseDir"] = Path(cfg["baseDir"])
+        check_data_tree(cfg)
+    else:
+        cfg["baseDir"] = secure(cfg["baseDir"])
     cfg["publicKeyFile"] = secure(cfg["publicKeyFile"], file=True)
     return cfg
 
@@ -229,6 +303,7 @@ def snapshot_catalog(dbs):
     return {name:sqlite_catalog(item["path"]) for name,item in dbs.items()}
 
 def verify_live_catalog(cfg,baseline,exact=False):
+    check_data_tree(cfg)
     dbdir=secure(cfg["baseDir"]/"1panel"/"db")
     actual={}
     for name,old in baseline.items():
@@ -245,9 +320,11 @@ def verify_live_catalog(cfg,baseline,exact=False):
         if path.name not in actual:
             if exact: raise ValueError("unexpected database after rollback")
             actual[path.name]=sqlite_catalog(path)
+    check_data_tree(cfg)
     return actual
 
 def core_scheduler_idle(cfg):
+    check_data_tree(cfg)
     if cfg["role"]!="core":
         return
     db=cfg["baseDir"]/"1panel"/"db"/"core.db"
@@ -302,12 +379,13 @@ def run_one(cfg,path,job,snap,tx):
         job["revision"]=target["revision"]
         # All writes are explicitly maintenance-mode operations; never run
         # the uploaded archive's own scripts.
+        check_data_tree(cfg)
         record(path,job,"stopping")
         stopped=True
         stop_services(services)
         core_scheduler_idle(cfg)
         record(path,job,"snapshotting")
-        check=lambda: require_stopped(services)
+        check=lambda: maintenance_check(cfg, services)
         snap.snapshot(cfg["baseDir"],backup,check=check,binaries=bins,mandatory=mandatory)
         _,_,snapshot_dbs,_=tx.verify_snapshot_manifest(backup,mandatory)
         baseline=snapshot_catalog(snapshot_dbs)
@@ -316,6 +394,7 @@ def run_one(cfg,path,job,snap,tx):
         touched=True
         tx.apply_upgrade(stage,backup,arch,check=check,binaries=bins,mandatory=mandatory)
         record(path,job,"starting")
+        check_data_tree(cfg)
         start_services(services)
         record(path,job,"verifying")
         health(cfg,services,bins,{name:item["sha256"] for name,item in staged.items()})
@@ -335,8 +414,9 @@ def run_one(cfg,path,job,snap,tx):
             try:
                 record(path,job,"rolling_back")
                 stop_services(services)
-                tx.rollback_upgrade(backup,cfg["baseDir"],check=lambda:require_stopped(services),binaries=bins,mandatory=mandatory)
+                tx.rollback_upgrade(backup,cfg["baseDir"],check=lambda:maintenance_check(cfg, services),binaries=bins,mandatory=mandatory)
                 _,_,_,old=tx.verify_snapshot_manifest(backup,mandatory)
+                check_data_tree(cfg)
                 start_services(services)
                 health(cfg,services,bins,{name:item["sha256"] for name,item in old.items()})
                 verify_live_catalog(cfg,baseline,exact=True)
@@ -345,6 +425,7 @@ def run_one(cfg,path,job,snap,tx):
                 record(path,job,"unknown","ROLLBACK_REQUIRES_OPERATOR")
         elif stopped:
             try:
+                check_data_tree(cfg)
                 start_services(services)
                 record(path,job,"rejected","PRE_APPLY_FAILED_SERVICES_RESTARTED")
             except Exception:
@@ -444,8 +525,10 @@ def recover_local(cfg,job_id,mode,allow_data_loss,tx):
     # explicitly retried with the same snapshot after operator inspection.
     record(path,job,"rolling_back","OPERATOR_RECOVERY")
     try:
+        check_data_tree(cfg)
         stop_services(services)
-        tx.rollback_upgrade(backup,cfg["baseDir"],check=lambda:require_stopped(services),binaries=bins,mandatory=mandatory)
+        tx.rollback_upgrade(backup,cfg["baseDir"],check=lambda:maintenance_check(cfg, services),binaries=bins,mandatory=mandatory)
+        check_data_tree(cfg)
         start_services(services)
         health(cfg,services,bins,{name:item["sha256"] for name,item in old.items()})
         verify_live_catalog(cfg,baseline,exact=True)

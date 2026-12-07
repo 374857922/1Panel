@@ -50,6 +50,7 @@ type upgradeConfig struct{
  PublicKeyFile string `json:"publicKeyFile"`
  InitialVersion string `json:"initialVersion"`
  CorePort int `json:"corePort"`
+ TrustedBaseOwner uint32 `json:"trustedBaseOwner,omitempty"`
 }
 type UpgradeQueue struct{Dir string;Cache ReleaseCache;WorkDir string;InitialVersion string}
 func LoadUpgradeQueue(role string,cache ReleaseCache)(UpgradeQueue,error){

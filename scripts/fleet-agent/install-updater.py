@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -112,6 +113,7 @@ def main():
     p.add_argument("--current-version",required=True,help="actual installed Fleet baseline tag")
     p.add_argument("--public-key",type=Path,required=True,help="independently trusted raw/base64 Ed25519 public key")
     p.add_argument("--core-port",type=int,default=0)
+    p.add_argument("--trusted-base-owner",type=int,default=0,help="explicit root-equivalent administrator UID for InstallDir only")
     p.add_argument("--offline",action="store_true")
     p.add_argument("--apply",action="store_true")
     p.add_argument("--defer-timer",action="store_true",help="publish files without enabling the timer; legacy bridge activates it after validation")
@@ -125,9 +127,19 @@ def main():
     if not arch: p.error("unsupported machine")
     checked(a.stage,True)
     checked(a.stage/"SHA256SUMS")
-    checked(a.base_dir,True)
+    if not 0 <= a.trusted_base_owner < 2**32-1:
+        raise ValueError("invalid trusted base owner UID")
     db=a.base_dir/"1panel"/"db"
-    checked(db,True)
+    if a.trusted_base_owner:
+        helper=Path(__file__).resolve().with_name("fleet-updater-runner.py")
+        checked(helper)
+        spec=importlib.util.spec_from_file_location("data_policy",helper)
+        policy=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(policy)
+        policy.check_data_tree({"baseDir":a.base_dir,"trustedBaseOwner":a.trusted_base_owner})
+    else:
+        checked(a.base_dir,True)
+        checked(db,True)
     mandatory={"agent.db","task.db","alert.db"}
     if a.role=="core": mandatory.add("core.db")
     for name in mandatory: checked(db/name)
@@ -146,6 +158,7 @@ def main():
     work=STATE/"1panel-fleet-upgrade-work"
     keyfile=Path("/etc/1panel/fleet-release.pub") if a.role=="core" else Path("/etc/1panel/fleet-agent/update.pub")
     config={"role":a.role,"baseDir":str(a.base_dir),"cacheDir":str(cache),"jobDir":str(jobs),"workDir":str(work),"publicKeyFile":str(keyfile),"initialVersion":a.current_version,"corePort":a.core_port}
+    if a.trusted_base_owner: config["trustedBaseOwner"]=a.trusted_base_owner
     configbytes=(json.dumps(config,separators=(",",":"))+"\n").encode()
     files={}
     sums={}
