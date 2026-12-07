@@ -113,7 +113,7 @@ def verify_stage(stage):
     return sums
 
 def restore(receipt,j,work):
-    if not re.fullmatch("[0-9a-f-]{36}",j["id"]): raise ValueError("invalid receipt ID")
+    if not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",j["id"]): raise ValueError("invalid receipt ID")
     backup=work/("self-update-"+j["id"])
     protected(backup,directory=True,private=True)
     if set(j["old"])!=set(FILES) or set(j["new"])!=set(FILES): raise ValueError("incomplete receipt")
@@ -195,6 +195,9 @@ def main():
         if a.rollback:
             j=load(receipt)
             if j["state"] not in {"prepared","applying","unknown","rolling_back","confirmed"}: raise ValueError("no recoverable updater generation")
+            ledger=work/"installed.json"
+            if j["state"]=="confirmed" and ledger.exists() and version(load(ledger)["version"])>version(j["previous"]):
+                raise ValueError("installed panel may require newer updater; refusing rollback")
             restore(receipt,j,work)
         else:
             apply(cfg,work,receipt,a.verifier,a.digest,a.current_updater_version)

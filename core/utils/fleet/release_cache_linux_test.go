@@ -26,6 +26,10 @@ import (
 
 func fixtureUniversalRelease(t *testing.T,extra string)([]byte,[]byte,ReleaseManifest,ed25519.PublicKey){
  t.Helper()
+ return fixturePaddedRelease(t,extra,0)
+}
+func fixturePaddedRelease(t *testing.T,extra string,padding int)([]byte,[]byte,ReleaseManifest,ed25519.PublicKey){
+ t.Helper()
  pub,key,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
  revision:=strings.Repeat("a",40)
  var buf bytes.Buffer
@@ -61,6 +65,7 @@ func fixtureUniversalRelease(t *testing.T,extra string)([]byte,[]byte,ReleaseMan
  write("SHA256SUMS",[]byte("test fixture; archive digest is independently signed"))
  write("README.md",[]byte("test-only"))
  if extra!=""{write(extra,[]byte("unsafe fixture"))}
+ if padding>0{p:=make([]byte,padding);if _,e=rand.Read(p);e!=nil{t.Fatal(e)};write("padding.py",p)}
  if e=tw.Close();e!=nil{t.Fatal(e)};if e=z.Close();e!=nil{t.Fatal(e)}
  archive:=buf.Bytes();sum:=sha256.Sum256(archive);m.SHA256=hex.EncodeToString(sum[:]);m.Size=int64(len(archive))
  signed,e:=SignReleaseManifest(m,key);if e!=nil{t.Fatal(e)}

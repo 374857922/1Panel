@@ -40,13 +40,16 @@ func releaseLock(dir string)(*os.File,error){
 func(c ReleaseCache) BeginResume(ctx context.Context,raw []byte)(ReleaseTransferStatus,error){
  m,e:=VerifyReleaseManifest(raw,c.PublicKey);if e!=nil{return ReleaseTransferStatus{},e}
  if e=c.check();e!=nil{return ReleaseTransferStatus{},e}
- if _,_,f,e:=c.OpenVerifiedBundle(ctx,m.SHA256);e==nil{f.Close();return ReleaseTransferStatus{m.SHA256,m.Size,m.Size,true},nil}
+ if old,_,f,e:=c.OpenVerifiedBundle(ctx,m.SHA256);e==nil{f.Close();if old.Version!=m.Version||old.Revision!=m.Revision||old.Size!=m.Size{return ReleaseTransferStatus{},ErrReleaseInvalid};return ReleaseTransferStatus{m.SHA256,m.Size,m.Size,true},nil}
  root,e:=releaseLock(c.Dir);if e!=nil{return ReleaseTransferStatus{},e};defer root.Close()
  dir:=c.partialDir(m.SHA256)
  if _,e=os.Lstat(dir);os.IsNotExist(e){
   entries,e:=os.ReadDir(c.Dir);if e!=nil{return ReleaseTransferStatus{},e}
   count:=0;for _,f:=range entries{if strings.HasPrefix(f.Name(),".resume-"){count++}}
   if count>=maxPartialReleases{return ReleaseTransferStatus{},ErrReleaseInvalid}
+  // A new session may temporarily occupy both partial and verified copies.
+  // This is advisory admission, not a reservation against other disk writers.
+  if e=releaseFreeSpace(c.Dir,2*m.Size);e!=nil{return ReleaseTransferStatus{},e}
   stage,e:=os.MkdirTemp(c.Dir,".partial-init-");if e!=nil{return ReleaseTransferStatus{},e};defer os.RemoveAll(stage)
   if e=writeFleetJSON(stage,"manifest.json",releasePartial{raw});e!=nil{return ReleaseTransferStatus{},e}
   if e=os.Rename(stage,dir);e!=nil{return ReleaseTransferStatus{},e}
@@ -126,6 +129,7 @@ func(c ReleaseCache) FinishResume(ctx context.Context,id string)(ReleaseTransfer
  dir:=c.partialDir(id);lock,e:=releaseLock(dir);if e!=nil{return zero,e};defer lock.Close()
  m,raw,e:=c.resumeManifest(id);if e!=nil{return zero,e}
  s,e:=c.resumeStatus(m);if e!=nil||s.Offset!=m.Size{return zero,ErrReleaseInvalid}
+ if e=releaseFreeSpace(c.Dir,m.Size);e!=nil{return zero,e}
  reader:=&releaseChunkReader{dir:dir,size:m.Size};defer reader.Close()
  if _,e=c.Import(ctx,raw,reader);e!=nil{return zero,e}
  s.Complete=true
@@ -207,4 +211,43 @@ func(c ReleaseCache) DiscardResume(id string)error{
  if _,_,e=c.resumeManifest(id);e!=nil{return e}
  if e=os.RemoveAll(dir);e!=nil{return e}
  return syncReleaseDir(c.Dir)
+}
+
+
+func releaseFreeSpace(dir string,needed int64)error{
+ var fs syscall.Statfs_t
+ if e:=syscall.Statfs(dir,&fs);e!=nil{return e}
+ if fs.Bsize<=0||needed<0{return ErrReleaseInvalid}
+ // Leave 64 MiB headroom; division avoids overflowing available-byte math.
+ minBytes:=uint64(needed+(64<<20));block:=uint64(fs.Bsize)
+ if uint64(fs.Bavail)<(minBytes+block-1)/block{return ErrReleaseInvalid}
+ return nil
+}
+type ReleasePartialInfo struct{
+ Digest string `json:"digest"`
+ Version string `json:"version"`
+ Size int64 `json:"size"`
+ Offset int64 `json:"offset"`
+ Busy bool `json:"busy"`
+}
+// Only report independently authenticated sessions. A busy session has
+// no asserted checkpoint; the caller can refresh after the writer releases.
+func(c ReleaseCache) ListResume()([]ReleasePartialInfo,error){
+ if e:=c.check();e!=nil{return nil,e}
+ entries,e:=os.ReadDir(c.Dir);if e!=nil{return nil,e}
+ out:=make([]ReleasePartialInfo,0)
+ for _,entry:=range entries{
+  if !strings.HasPrefix(entry.Name(),".resume-"){continue}
+  id:=strings.TrimPrefix(entry.Name(),".resume-")
+  if !validLeaseHex(id)||len(out)>=maxPartialReleases{return nil,ErrReleaseInvalid}
+  m,_,e:=c.resumeManifest(id);if os.IsNotExist(e){continue};if e!=nil{return nil,e}
+  row:=ReleasePartialInfo{Digest:id,Version:m.Version,Size:m.Size}
+  lock,e:=releaseLock(c.partialDir(id))
+  if os.IsNotExist(e){continue}
+  if e==syscall.EWOULDBLOCK{row.Busy=true;out=append(out,row);continue}
+  if e!=nil{return nil,e}
+  status,e:=c.resumeStatus(m);lock.Close();if e!=nil{return nil,e}
+  row.Offset=status.Offset;out=append(out,row)
+ }
+ return out,nil
 }

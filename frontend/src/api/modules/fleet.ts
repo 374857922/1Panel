@@ -536,3 +536,6 @@ export const fleetFinishReleaseUpload = (digest: string) =>
     http.postWithConfig<FleetReleaseTransfer>(prefix + '/releases/resume/' + encodeURIComponent(digest) + '/finish', { confirm: true }, { ...cfg, timeout: 120000 });
 export const fleetDiscardReleaseUpload = (digest: string) =>
     http.postWithConfig(prefix + '/releases/resume/' + encodeURIComponent(digest) + '/discard', { confirm: true }, cfg);
+
+export interface FleetReleasePartial { digest: string; version: string; size: number; offset: number; busy: boolean }
+export const fleetReleasePartials = () => http.get<FleetReleasePartial[]>(prefix + '/releases/partials', {}, cfg);

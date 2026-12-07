@@ -26,6 +26,13 @@
         <div v-if="uploadState"><el-progress :percentage="Math.floor(uploadState.offset * 100 / uploadState.size)" :status="uploadState.complete ? 'success' : undefined" /><p>{{ uploadState.complete ? '整包验证完成' : '已持久化分片；未完成整包验证，不可安装' }} · {{ (uploadState.offset / 1048576).toFixed(1) }} / {{ (uploadState.size / 1048576).toFixed(1) }} MiB</p></div>
         <p>中断后重新选择同一个签名清单及升级包，即可继续。清除分片不会删除已验证升级包。</p>
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
+        <h4 v-if="partials.length">未完成下载 / 上传</h4>
+        <el-table v-if="partials.length" :data="partials" max-height="160">
+            <el-table-column prop="version" label="签名版本" min-width="170" />
+            <el-table-column prop="digest" label="SHA256" show-overflow-tooltip />
+            <el-table-column label="持久化进度" min-width="170"><template #default="{row}">{{ row.busy ? '正在写入' : (row.offset / 1048576).toFixed(1) + ' / ' + (row.size / 1048576).toFixed(1) + ' MiB' }}</template></el-table-column>
+            <el-table-column label="清理" width="100"><template #default="{row}"><el-button link type="danger" :disabled="busy || row.busy" @click="discardPartial(row.digest)">清除</el-button></template></el-table-column>
+        </el-table>
         <h4>已验证升级包</h4>
         <el-table :data="status?.releases || []" highlight-current-row row-key="sha256" max-height="200" @current-change="selectRelease">
             <el-table-column prop="version" label="版本" min-width="180" />
@@ -76,7 +83,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetDownloadRelease, type FleetReleaseTransfer, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetReleasePartials, fleetDownloadRelease, type FleetReleaseTransfer, type FleetReleasePartial, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{version:[string]}>();
 const busy = ref(false);
@@ -89,6 +96,7 @@ const selected = ref<FleetReleaseManifest>();
 const manifest = ref<File>();
 const archive = ref<File>();
 const uploadState = ref<FleetReleaseTransfer>();
+const partials = ref<FleetReleasePartial[]>([]);
 const nodes = ref<FleetResourceNode[]>([]);
 const targets = ref<string[]>([]);
 const distributionTargets = ref<string[]>([]);
@@ -111,6 +119,7 @@ async function readStatus() {
     status.value = (await fleetReleaseStatus()).data;
     emit('version', status.value.currentVersion || status.value.revision);
     if (status.value.offline) remote.value = [];
+    if (status.value.cacheReady) partials.value = (await fleetReleasePartials()).data; else partials.value = [];
 }
 const refresh = () => perform(async () => { await readStatus(); if (status.value?.updaterReady) localJobs.value = (await fleetLocalUpgradeJobs()).data; });
 const refreshJobs = () => perform(async () => { localJobs.value = (await fleetLocalUpgradeJobs()).data; });
@@ -138,13 +147,17 @@ const upload = () => perform(async () => {
 });
 async function discardUpload() {
     if (!uploadState.value || uploadState.value.complete) return;
+    await discardPartial(uploadState.value.digest);
+}
+async function discardPartial(digest: string) {
     try { await ElMessageBox.confirm('只清除这个签名包的未完成分片？之后需重新上传。', '清除分片', { type: 'warning' }); } catch { return; }
     await perform(async () => {
-        await fleetDiscardReleaseUpload(uploadState.value!.digest);
-        uploadState.value = undefined;
+        await fleetDiscardReleaseUpload(digest);
+        if (uploadState.value?.digest === digest) uploadState.value = undefined;
+        await readStatus();
     });
 }
-const download = (version: string) => perform(async () => { await fleetDownloadRelease(version); await readStatus(); });
+const download = (version: string) => perform(async () => { try { await fleetDownloadRelease(version); } finally { await readStatus(); } });
 const loadNodes = () => perform(async () => {
     nodes.value = []; targets.value = []; distributionTargets.value = []; checked.value = false;
     let cursor = '';

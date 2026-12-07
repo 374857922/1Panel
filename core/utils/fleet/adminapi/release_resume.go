@@ -37,3 +37,8 @@ func(a API)discardReleaseUpload(c *gin.Context){
  cache,e:=releaseCache();if e!=nil{fail(c,503,"FLEET_RELEASE_KEY_OR_CACHE_UNAVAILABLE");return}
  if e=cache.DiscardResume(c.Param("digest"));e!=nil{fail(c,409,"FLEET_RELEASE_DISCARD_REFUSED");return};ok(c,nil)
 }
+
+func(a API)releasePartials(c *gin.Context){
+ cache,e:=releaseCache();if e!=nil{fail(c,503,"FLEET_RELEASE_KEY_OR_CACHE_UNAVAILABLE");return}
+ rows,e:=cache.ListResume();if e!=nil{fail(c,409,"FLEET_RELEASE_PARTIAL_STATE_INVALID");return};ok(c,rows)
+}

@@ -105,6 +105,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/releases",a.releaseStatus)
 	g.GET("/releases/online",a.onlineReleases)
 	g.POST("/releases/upload",a.uploadRelease)
+	g.GET("/releases/partials",a.releasePartials)
 	g.POST("/releases/resume",a.beginReleaseUpload)
 	g.POST("/releases/resume/:digest/chunk/:offset",a.releaseUploadChunk)
 	g.POST("/releases/resume/:digest/finish",a.finishReleaseUpload)
