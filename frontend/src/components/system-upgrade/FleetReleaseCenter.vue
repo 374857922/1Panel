@@ -54,6 +54,30 @@
         </div>
         <p v-if="distributionBatch">后台分发批次：{{ distributionBatch }}，请在持久化任务中心查看。</p>
         <p v-if="distributionRequest">上次提交未确认；再次点击分发将重试原请求 {{ distributionRequest.id }}，不会创建重复任务。</p>
+        <h4>后台升级 / 分发进度</h4>
+        <div class="toolbar">
+            <el-button :disabled="polling" @click="pollProgress">刷新任务进度</el-button>
+            <el-switch v-model="autoRefresh" active-text="自动刷新" />
+            <span>{{ progressError || (lastProgress ? '最近读取：' + lastProgress : '等待首次读取') }}</span>
+        </div>
+        <p>显示最近 100 条调度记录中的升级任务；只读轮询，不会重试或重复提交。主控暂时离线时保留上次读取结果。</p>
+        <el-table :data="releaseTasks" row-key="id" max-height="300">
+            <el-table-column prop="batchId" label="批次" min-width="130" show-overflow-tooltip />
+            <el-table-column label="节点" min-width="130" show-overflow-tooltip><template #default="{row}">{{ nodes.find(n => n.nodeId === row.nodeId)?.name || row.nodeId }}</template></el-table-column>
+            <el-table-column label="操作" min-width="100"><template #default="{row}">{{ row.action === 'release.install' ? '滚动安装' : '分发' }}</template></el-table-column>
+            <el-table-column prop="state" label="状态" min-width="95" />
+            <el-table-column prop="phase" label="阶段" min-width="110" />
+            <el-table-column label="传输进度" min-width="150"><template #default="{row}">
+                <el-progress v-if="row.totalBytes > 0" :percentage="Math.max(0, Math.min(100, Math.floor((row.acknowledgedBytes || 0) * 100 / row.totalBytes)))" />
+                <span v-else>—</span>
+            </template></el-table-column>
+            <el-table-column prop="code" label="结果" min-width="120" show-overflow-tooltip />
+            <el-table-column label="事件" width="80"><template #default="{row}"><el-button link type="primary" :disabled="busy" @click="readTaskEvents(row.id)">查看</el-button></template></el-table-column>
+        </el-table>
+        <el-dialog v-model="taskEventsVisible" append-to-body title="节点升级审计事件" width="min(720px,95vw)">
+            <el-table :data="taskEvents" max-height="350"><el-table-column prop="action" label="动作" /><el-table-column prop="outcome" label="结果" show-overflow-tooltip /><el-table-column prop="createdAt" label="时间" min-width="170" /></el-table>
+            <p v-if="!taskEvents.length">暂无已记录事件。</p>
+        </el-dialog>
         <h4>升级异常与待核查任务</h4>
         <el-button :disabled="busy" @click="refreshAlerts">读取持久化异常记录（最近 50 条）</el-button>
         <el-table v-if="releaseAlerts.length" :data="releaseAlerts" max-height="200">
@@ -98,9 +122,9 @@
     </el-dialog>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetReleasePartials, fleetDownloadRelease, type FleetReleaseTransfer, type FleetReleasePartial, fleetReleaseRetention, fleetRetireRelease, type FleetReleaseRetention, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetReleaseAlerts, type FleetScheduledTask, fleetLocalUpgradeEvents, type FleetLocalUpgradeEvent, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+import { fleetScheduledTasks, fleetReleaseTaskEvents, type FleetReleaseEvent, fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetReleasePartials, fleetDownloadRelease, type FleetReleaseTransfer, type FleetReleasePartial, fleetReleaseRetention, fleetRetireRelease, type FleetReleaseRetention, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetReleaseAlerts, type FleetScheduledTask, fleetLocalUpgradeEvents, type FleetLocalUpgradeEvent, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{version:[string]}>();
 const busy = ref(false);
@@ -135,6 +159,72 @@ const refreshAlerts = () => perform(async () => { releaseAlerts.value = (await f
 const localEvents = ref<FleetLocalUpgradeEvent[]>([]);
 const localEventsVisible = ref(false);
 const readLocalEvents = (id: string) => perform(async () => { localEvents.value = (await fleetLocalUpgradeEvents(id)).data; localEventsVisible.value = true; });
+const releaseTasks = ref<FleetScheduledTask[]>([]);
+const taskEvents = ref<FleetReleaseEvent[]>([]);
+const taskEventsVisible = ref(false);
+const readTaskEvents = (id: string) => perform(async () => {
+    taskEvents.value = (await fleetReleaseTaskEvents(id)).data;
+    taskEventsVisible.value = true;
+});
+const autoRefresh = ref(true);
+const polling = ref(false);
+const lastProgress = ref('');
+const progressError = ref('');
+let progressTimer: ReturnType<typeof setTimeout> | undefined;
+let progressGeneration = 0;
+let failures = 0;
+function stopProgress() {
+    progressGeneration++;
+    if (progressTimer !== undefined) clearTimeout(progressTimer);
+    progressTimer = undefined;
+}
+async function pollProgress() {
+    if (!visible.value || polling.value) return;
+    polling.value = true;
+    const generation = progressGeneration;
+    try {
+        const current = (await fleetScheduledTasks()).data;
+        if (generation !== progressGeneration || !visible.value) return;
+        releaseTasks.value = current.filter(t => t.action === 'release.distribute' || t.action === 'release.install');
+        if (status.value?.cacheReady) {
+            const rows = (await fleetReleasePartials()).data;
+            if (generation !== progressGeneration || !visible.value) return;
+            partials.value = rows;
+        }
+        if (status.value?.updaterReady) {
+            const rows = (await fleetLocalUpgradeJobs()).data;
+            if (generation !== progressGeneration || !visible.value) return;
+            localJobs.value = rows;
+        }
+        lastProgress.value = new Date().toLocaleTimeString();
+        progressError.value = '';
+        failures = 0;
+    } catch {
+        if (generation === progressGeneration && visible.value) {
+            failures++;
+            progressError.value = '暂时无法读取；保留上一份记录，请勿据此重复提交升级。';
+        }
+    } finally {
+        polling.value = false;
+    }
+}
+function scheduleProgress() {
+    if (!visible.value || !autoRefresh.value || progressTimer !== undefined) return;
+    const delay = Math.min(60000, 5000 * Math.pow(2, Math.min(failures, 4)));
+    progressTimer = setTimeout(async () => {
+        progressTimer = undefined;
+        await pollProgress();
+        scheduleProgress();
+    }, delay);
+}
+watch([visible, autoRefresh], ([open, enabled]) => {
+    stopProgress();
+    if (open && enabled) {
+        failures = 0;
+        scheduleProgress();
+    }
+});
+onBeforeUnmount(stopProgress);
 const arch = ref('amd64');
 const checked = ref(false);
 const results = ref<FleetBatchOperationResult[]>([]);
@@ -205,6 +295,7 @@ async function distribute() {
         const request = distributionRequest.value!;
         const { data } = await fleetQueueReleaseDistribution(request.digest, request.id, request.targets);
         distributionBatch.value = data.batchId;
+        releaseTasks.value = [...data.tasks, ...releaseTasks.value.filter(t => t.batchId !== data.batchId)];
         distributionRequest.value = undefined;
     });
 }
@@ -218,6 +309,7 @@ async function installNodes() {
         const request = installRequest.value!;
         const { data } = await fleetQueueReleaseInstall(request.digest, request.id, request.targets);
         installBatch.value = data.batchId;
+        releaseTasks.value = [...data.tasks, ...releaseTasks.value.filter(t => t.batchId !== data.batchId)];
         installRequest.value = undefined;
     });
 }
