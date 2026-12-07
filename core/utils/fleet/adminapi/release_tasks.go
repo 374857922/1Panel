@@ -70,7 +70,12 @@ func(a API)executeReleaseDistribution(parent context.Context,t registry.Schedule
  if e==nil&&got.Revision==m.Revision&&got.Version==m.Version{state,code="confirmed","VERIFIED_PACKAGE_CACHED";return nil}
  if poll.Err()!=nil{return nil}
  call,end:=context.WithTimeout(poll,15*time.Minute);defer end()
- if e=fleet.RemoteImportRelease(call,client.Client,ep,m,raw,f);e==nil{state,code="confirmed","VERIFIED_PACKAGE_CACHED"}
+ supported,e:=fleet.RemoteResumeSupported(call,client.Client,ep)
+ if e!=nil{return nil}
+ if supported{
+  e=fleet.RemoteResumeRelease(call,client.Client,ep,m,raw,f,nil)
+ }else{e=fleet.RemoteImportRelease(call,client.Client,ep,m,raw,f)}
+ if e==nil{state,code="confirmed","VERIFIED_PACKAGE_CACHED"}else{state,code="queued","RELEASE_TRANSFER_RETRY"}
  return nil
 }
 

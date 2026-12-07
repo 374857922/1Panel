@@ -174,6 +174,10 @@ func settleScheduled(tx *gorm.DB,t ScheduledTask,actor,state,code string,now tim
   fields["run_at"]=now.Add(delay)
  }else{fields["finished_at"]=now}
  if e:=transition(q.Updates(fields));e!=nil{return e}
+ if state=="queued"&&t.State=="dispatching"{
+  if t.Action!="release.distribute"{return ErrInvalidInput}
+  if e:=transition(tx.Model(&Operation{}).Where("id = ? AND state = ?",t.ID,"started").Updates(map[string]any{"state":"queued","finished_at":nil}));e!=nil{return e}
+ }
  if state!="queued"{
   from:="queued";if t.State=="dispatching"{from="started"}
   to:=state;if state=="cancelled"{to="rejected"}
@@ -188,7 +192,9 @@ func(m *Management) FinishScheduledTask(ctx context.Context,t ScheduledTask,stat
   if state!="queued"&&state!="rejected"{return ErrInvalidInput}
   if state=="queued"&&(t.Attempts>=taskMaxAttempts||!now.Before(t.Deadline)){state="rejected";code="PREFLIGHT_RETRIES_EXHAUSTED"}
  }else if t.State=="dispatching"{
-  if state!="confirmed"&&state!="unknown"&&(state!="rejected"||NativeScheduledResource(t.Action)==""){return ErrInvalidInput}
+  if state=="queued"&&t.Action=="release.distribute"{
+   if t.Attempts>=taskMaxAttempts||!now.Before(t.Deadline){state,code="unknown","RELEASE_TRANSFER_RETRIES_EXHAUSTED"}
+  }else if state!="confirmed"&&state!="unknown"&&(state!="rejected"||NativeScheduledResource(t.Action)==""){return ErrInvalidInput}
  }else{return ErrInvalidInput}
  if len(code)>64{return ErrInvalidInput}
  return m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
@@ -206,7 +212,7 @@ func(m *Management) ExpireScheduledTasks(ctx context.Context)error{
  if e:=m.store.db.WithContext(ctx).Where("(state = ? AND deadline <= ?) OR (state IN ? AND lease_until <= ?)","queued",now,[]string{"claimed","dispatching"},now).Limit(100).Find(&tasks).Error;e!=nil{return e}
  for _,t:=range tasks{
   state,code:="rejected","QUEUE_EXPIRED"
-  if t.State=="dispatching"{state,code="unknown","DISPATCH_LEASE_EXPIRED"}else if t.State=="claimed"&&t.Attempts<taskMaxAttempts&&now.Before(t.Deadline){state,code="queued","PREFLIGHT_LEASE_EXPIRED"}
+  if t.State=="dispatching"{state,code="unknown","DISPATCH_LEASE_EXPIRED";if t.Action=="release.distribute"&&t.Attempts<taskMaxAttempts&&now.Before(t.Deadline){state,code="queued","RELEASE_TRANSFER_LEASE_EXPIRED"}}else if t.State=="claimed"&&t.Attempts<taskMaxAttempts&&now.Before(t.Deadline){state,code="queued","PREFLIGHT_LEASE_EXPIRED"}
   e:=m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{return settleScheduled(tx,t,t.Actor,state,code,now,true)})
   if e!=nil&&!errors.Is(e,ErrStateConflict){return e}
  }

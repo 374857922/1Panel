@@ -142,6 +142,7 @@ func run()error{
 			cache:=fleet.ReleaseCache{Dir:*releaseDir,PublicKey:pub}
 			if _,e=cache.List();e!=nil{fmt.Fprintln(os.Stderr,"Fleet release cache unavailable; package import will fail closed:",e)}
 			handler=fleet.WrapReleaseImport(p,check,handler,cache)
+			handler=fleet.WrapReleaseResume(p,check,handler,cache)
 			if fleet.Env("UPDATER_ENABLED")=="true"{handler=fleet.WrapUpgradeQueue(p,check,handler,cache)}
 		}
 		if *requireLease{
