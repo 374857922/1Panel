@@ -19,7 +19,7 @@ from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TARGET = "v0.1.2-fleet-beta.4"
+TARGET = "v0.1.3-fleet-beta.4"
 TRUST = "e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391"
 HEX = re.compile(r"[0-9a-f]{64}")
 PY = "/usr/bin/python3"
@@ -145,6 +145,8 @@ def discover(runner, requested_base, requested_port):
     if requested_base is not None and requested_base != base:
         raise ValueError("requested base differs from actual running database")
     db = base / "1panel" / "db" / ("core.db" if core else "agent.db")
+    if DATA_OWNER:
+        runner.check_data_tree({"baseDir": base, "trustedBaseOwner": DATA_OWNER})
     settings = read_settings(db, ("ServerPort", "SystemVersion"))
     port = 0
     if core:
@@ -368,6 +370,7 @@ def recover(a, runner, tx, work, archive, manifest, key, arch):
         tx.rollback_upgrade(backup, base, check=lambda: runner.maintenance_check(cfg, services),
                             binaries=bins, mandatory=mandatory)
         restore_configuration(work, runner, tx, lambda: runner.maintenance_check(cfg, services))
+        runner.check_data_tree(cfg)
         runner.start_services(services)
         runner.health(cfg, services, bins, old_hashes)
         verify_live_paths(runner, cfg)
@@ -480,8 +483,10 @@ def verified_stage(a, work, archive, manifest, key, arch):
     return universal, stage, staged
 
 def finish_provision(runner, cfg, services, bins, hashes, baseline, provision, key, archive, manifest):
+    runner.check_data_tree(cfg)
     run(*provision, "--apply")
     runner.stop_services(services)
+    runner.check_data_tree(cfg)
     runner.start_services(services)
     runner.health(cfg, services, bins, hashes)
     verify_live_paths(runner, cfg)

@@ -150,7 +150,7 @@ def version_key(version):
     return int(a),int(b),int(c),{"dev":0,"beta":1,None:2}[channel],int(n or 0)
 
 def check_upgrade_path(current,target):
-    allowed={("v0.1.0-fleet-beta.2","v0.1.0-fleet-beta.3"),("v0.1.0-fleet-beta.3","v0.1.0-fleet-beta.4"),("v0.1.0-fleet-beta.4","v0.1.1-fleet-beta.4"),("v0.1.1-fleet-beta.4","v0.1.2-fleet-beta.4")}
+    allowed={("v0.1.0-fleet-beta.2","v0.1.0-fleet-beta.3"),("v0.1.0-fleet-beta.3","v0.1.0-fleet-beta.4"),("v0.1.0-fleet-beta.4","v0.1.1-fleet-beta.4"),("v0.1.1-fleet-beta.4","v0.1.2-fleet-beta.4"),("v0.1.2-fleet-beta.4","v0.1.3-fleet-beta.4")}
     if (current,target) not in allowed:
         raise ValueError("unreviewed migration path")
 
