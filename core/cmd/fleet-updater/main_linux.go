@@ -27,7 +27,8 @@ func run()error{
  manifest:=flag.String("manifest","","signed fleet-release.json for import")
  archive:=flag.String("archive","","universal archive for import")
  flag.Parse()
- if flag.NArg()!=1{return errors.New("usage: fleet-updater -cache DIR -pubkey-file KEY [flags] import|list|stage|stage-updater")}
+ if flag.NArg()!=1{return errors.New("usage: fleet-updater -cache DIR -pubkey-file KEY [flags] import|list|stage|stage-updater|version")}
+ if flag.Arg(0)=="version"{return json.NewEncoder(os.Stdout).Encode(map[string]string{"version":fleet.FleetReleaseVersion,"revision":fleet.ReleaseBuildRevision(),"arch":runtime.GOARCH})}
  pub,e:=fleet.LoadUpdatePublicKey(*keyPath);if e!=nil{return e}
  cache:=fleet.ReleaseCache{Dir:*cacheDir,PublicKey:pub}
  ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM);defer cancel()

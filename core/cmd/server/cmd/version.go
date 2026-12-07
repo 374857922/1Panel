@@ -6,6 +6,7 @@ import (
 	"github.com/1Panel-dev/1Panel/core/cmd/server/conf"
 	"github.com/1Panel-dev/1Panel/core/global"
 	"github.com/1Panel-dev/1Panel/core/i18n"
+	"github.com/1Panel-dev/1Panel/core/utils/fleet"
 	"gopkg.in/yaml.v3"
 
 	"github.com/spf13/cobra"
@@ -30,6 +31,10 @@ var versionCmd = &cobra.Command{
 		version := getSettingByKey(db, "SystemVersion")
 
 		fmt.Println(i18n.GetMsgByKeyForCmd("SystemVersion") + version)
+		if fleet.ValidReleaseTag(fleet.FleetReleaseVersion) {
+			fmt.Println("Fleet Release: " + fleet.FleetReleaseVersion)
+			fmt.Println("Fleet Revision: " + fleet.ReleaseBuildRevision())
+		}
 		config := global.ServerConfig{}
 		if err := yaml.Unmarshal(conf.AppYaml, &config); err != nil {
 			return fmt.Errorf("unmarshal conf.App.Yaml failed, err: %v", err)

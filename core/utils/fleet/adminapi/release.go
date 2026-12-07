@@ -21,8 +21,13 @@ func(a API)releaseStatus(c *gin.Context){
  ready:=false
  if configured{rows,e=cache.List();ready=e==nil}
  if rows==nil{rows=[]fleet.ReleaseManifest{}}
- _,updaterErr:=localUpgradeQueue()
- ok(c,gin.H{"updaterReady":updaterErr==nil,"offline":a.ReleaseOffline,"configured":configured,"cacheReady":ready,"currentVersion":fleet.FleetReleaseVersion,"revision":fleet.ReleaseBuildRevision(),"arch":runtime.GOARCH,"releases":rows})
+ q,updaterErr:=localUpgradeQueue()
+ installed,genState,genVersion:="","",""
+ if updaterErr==nil{
+  installed,_=q.InstalledVersion()
+  genState,genVersion,_=q.UpdaterGenerationState()
+ }
+ ok(c,gin.H{"installedVersion":installed,"updaterGenerationState":genState,"updaterGenerationVersion":genVersion,"updaterReady":updaterErr==nil,"offline":a.ReleaseOffline,"configured":configured,"cacheReady":ready,"currentVersion":fleet.FleetReleaseVersion,"revision":fleet.ReleaseBuildRevision(),"arch":runtime.GOARCH,"releases":rows})
 }
 func(a API)onlineReleases(c *gin.Context){
  if a.ReleaseOffline{fail(c,403,"FLEET_RELEASE_OFFLINE");return}

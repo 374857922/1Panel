@@ -85,6 +85,33 @@ func(q UpgradeQueue) List()([]UpgradeJob,error){
  }
  return out,nil
 }
+// UpdaterGenerationState reports only the local root-owned self-update receipt.
+// Missing receipt means an independently provisioned legacy generation.
+func(q UpgradeQueue) UpdaterGenerationState()(string,string,error){
+ var j struct{
+  ID string `json:"id"`
+  Previous string `json:"previous"`
+  Target string `json:"target"`
+  Digest string `json:"digest"`
+  State string `json:"state"`
+  Old map[string]struct{SHA256 string `json:"sha256"`; Mode uint32 `json:"mode"`} `json:"old"`
+  New map[string]string `json:"new"`
+ }
+ e:=readFleetJSON(q.WorkDir,"updater-self-update.json",&j)
+ if os.IsNotExist(e){return "provisioned","",nil}
+ if e!=nil||!isFleetUUID(j.ID)||!ValidReleaseTag(j.Previous)||!ValidReleaseTag(j.Target)||!validLeaseHex(j.Digest){return "unknown","",ErrReleaseInvalid}
+ n,e:=CompareReleaseTags(j.Target,j.Previous);if e!=nil||n<=0{return "unknown","",ErrReleaseInvalid}
+ switch j.State{
+ case "confirmed":return j.State,j.Target,nil
+ case "rolled_back":return j.State,j.Previous,nil
+ case "prepared","applying","unknown","rolling_back":return j.State,"",nil
+ default:return "unknown","",ErrReleaseInvalid
+ }
+}
+func(q UpgradeQueue) generationIdle()error{
+ state,_,e:=q.UpdaterGenerationState()
+ if e!=nil||(state!="provisioned"&&state!="confirmed"&&state!="rolled_back"){return ErrReleaseInvalid};return nil
+}
 func(q UpgradeQueue) Enqueue(ctx context.Context,req UpgradeJobRequest)(UpgradeJob,error){
  var zero UpgradeJob
  if !req.Confirm||!isFleetUUID(req.ID)||!validLeaseHex(req.Digest){return zero,ErrReleaseInvalid}
@@ -97,6 +124,7 @@ func(q UpgradeQueue) Enqueue(ctx context.Context,req UpgradeJobRequest)(UpgradeJ
  if existing,e:=q.Get(req.ID);e==nil{
   if existing.Digest!=req.Digest{return zero,ErrReleaseInvalid};return existing,nil
  }else if !os.IsNotExist(e){return zero,e}
+ if e=q.generationIdle();e!=nil{return zero,e}
  rows,e:=q.List();if e!=nil||len(rows)>=maxUpgradeJobs{return zero,ErrReleaseInvalid}
  for _,j:=range rows{if !j.terminal(){return zero,ErrReleaseInvalid}}
  m,_,f,e:=q.Cache.OpenVerifiedBundle(ctx,req.Digest);if e!=nil{return zero,e};f.Close()

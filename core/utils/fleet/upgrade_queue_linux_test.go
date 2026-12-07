@@ -30,3 +30,19 @@ func TestUpgradeQueueDurableAdmission(t *testing.T){
  if e=replaceFleetJSON(q.Dir,j.ID+".json",j);e!=nil{t.Fatal(e)}
  if _,e=q.Enqueue(ctx,next);e!=nil{t.Fatal("terminal state did not release lane",e)}
 }
+
+func TestUpgradeAdmissionFencesSelfUpdateReceipt(t *testing.T){
+ raw,archive,m,pub:=fixtureUniversalRelease(t,"")
+ cache:=ReleaseCache{Dir:releaseTestDirectory(t),PublicKey:pub}
+ ctx:=context.Background()
+ if _,e:=cache.Import(ctx,raw,bytes.NewReader(archive));e!=nil{t.Fatal(e)}
+ q:=UpgradeQueue{Dir:releaseTestDirectory(t),Cache:cache,WorkDir:releaseTestDirectory(t),InitialVersion:ReleaseBeta2}
+ receipt:=map[string]any{"id":uuid.NewString(),"previous":ReleaseBeta2,"target":ReleaseBeta3,"digest":m.SHA256,"state":"applying","old":map[string]any{},"new":map[string]string{}}
+ if e:=writeFleetJSON(q.WorkDir,"updater-self-update.json",receipt);e!=nil{t.Fatal(e)}
+ req:=UpgradeJobRequest{ID:uuid.NewString(),Digest:m.SHA256,Confirm:true}
+ if _,e:=q.Enqueue(ctx,req);e==nil{t.Fatal("interrupted generation admitted job")}
+ receipt["state"]="confirmed"
+ if e:=replaceFleetJSON(q.WorkDir,"updater-self-update.json",receipt);e!=nil{t.Fatal(e)}
+ if state,v,e:=q.UpdaterGenerationState();e!=nil||state!="confirmed"||v!=ReleaseBeta3{t.Fatal(state,v,e)}
+ if _,e:=q.Enqueue(ctx,req);e!=nil{t.Fatal(e)}
+}

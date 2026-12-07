@@ -2,6 +2,8 @@
     <el-dialog v-model="visible" title="1Panel Fleet 集群升级中心" append-to-body width="min(1100px,96vw)" @open="refresh">
         <el-alert title="独立 Updater 维护模式：先分发升级包，再逐节点安装，最后单独升级主控。升级期间服务短暂停机；请停止业务写入并备份。" type="warning" :closable="false" />
         <p v-if="status">当前：{{ status.currentVersion || '未注入发行版本' }} · {{ status.arch }} · {{ status.revision }} · {{ status.offline ? '纯内网模式' : '在线 / 离线导入' }}</p>
+        <p v-if="status?.installedVersion">本地已提交发行版本：{{ status.installedVersion }} · Updater：{{ status.updaterGenerationVersion || '初始部署版本（无自升级回执）' }} · {{ status.updaterGenerationState || '未知' }}</p>
+        <el-alert v-if="status?.updaterGenerationState && !['provisioned','confirmed','rolled_back'].includes(status.updaterGenerationState)" title="独立 Updater 上次自升级未完成，必须在服务器本地恢复后才能提交新升级。" type="error" :closable="false" />
         <el-alert v-if="status && !status.cacheReady" title="请在主控配置签名公钥和独立 0700 升级包缓存目录（UPDATE_PUBKEY、RELEASE_DIR）。" type="error" :closable="false" />
         <div class="toolbar">
             <el-button :disabled="busy" @click="refresh">刷新本地缓存</el-button>

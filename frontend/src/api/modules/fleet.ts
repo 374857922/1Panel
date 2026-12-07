@@ -494,6 +494,7 @@ export interface FleetReleaseManifest {
 }
 export interface FleetReleaseStatus {
     offline: boolean; configured: boolean; cacheReady: boolean; updaterReady?: boolean; currentVersion: string; revision: string;
+    installedVersion?: string; updaterGenerationState?: string; updaterGenerationVersion?: string;
     arch: string; releases: FleetReleaseManifest[];
 }
 export interface FleetOnlineRelease { version: string; channel: string; publishedAt: string; notes: string; signedManifestAvailable: boolean; newer?: boolean }
