@@ -172,6 +172,7 @@ const lastProgress = ref('');
 const progressError = ref('');
 let progressTimer: ReturnType<typeof setTimeout> | undefined;
 let progressGeneration = 0;
+let disposed = false;
 let failures = 0;
 function stopProgress() {
     progressGeneration++;
@@ -179,7 +180,7 @@ function stopProgress() {
     progressTimer = undefined;
 }
 async function pollProgress() {
-    if (!visible.value || polling.value) return;
+    if (disposed || !visible.value || polling.value) return;
     polling.value = true;
     const generation = progressGeneration;
     try {
@@ -209,7 +210,7 @@ async function pollProgress() {
     }
 }
 function scheduleProgress() {
-    if (!visible.value || !autoRefresh.value || progressTimer !== undefined) return;
+    if (disposed || !visible.value || !autoRefresh.value || progressTimer !== undefined) return;
     const delay = Math.min(60000, 5000 * Math.pow(2, Math.min(failures, 4)));
     progressTimer = setTimeout(async () => {
         progressTimer = undefined;
@@ -224,7 +225,7 @@ watch([visible, autoRefresh], ([open, enabled]) => {
         scheduleProgress();
     }
 });
-onBeforeUnmount(stopProgress);
+onBeforeUnmount(() => { disposed = true; stopProgress(); });
 const arch = ref('amd64');
 const checked = ref(false);
 const results = ref<FleetBatchOperationResult[]>([]);

@@ -94,7 +94,10 @@ func TestReleaseCacheAndNativeStage(t *testing.T){
   for _,name:=range []string{"1panel-core","1panel-agent","fleet-agent","fleet-ca"}{
    actual,e:=AgentArtifactArchitecture(filepath.Join(stage,name));if e!=nil||actual!=arch{t.Fatal("wrong staged native architecture",name,actual,e)}
   }
-  if _,e=cache.StageNativeRelease(ctx,m.SHA256,arch,stage);e==nil{t.Fatal("overwrote existing stage")}
+  if _,e=cache.StageNativeRelease(ctx,m.SHA256,arch,stage);e==nil||!strings.Contains(e.Error(),"destination must not exist"){t.Fatal("existing stage must be rejected with diagnostic",e)}
+  unsafeParent:=filepath.Join(releaseTestDirectory(t),"public")
+  if e=os.Mkdir(unsafeParent,0755);e!=nil{t.Fatal(e)}
+  if _,e=cache.StageNativeRelease(ctx,m.SHA256,arch,filepath.Join(unsafeParent,"stage"));e==nil||!strings.Contains(e.Error(),"mode 0700"){t.Fatal("insecure stage parent must be rejected with diagnostic",e)}
   if _,e=os.Stat(filepath.Join(stage,"README.md"));!os.IsNotExist(e){t.Fatal("unneeded archive file extracted",e)}
  }
  file:=filepath.Join(cache.Dir,m.SHA256,m.Archive)
