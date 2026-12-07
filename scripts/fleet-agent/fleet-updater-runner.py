@@ -320,12 +320,86 @@ def submit_local(cfg,digest):
     durable_json(cfg["jobDir"]/(job["id"]+".json"),job)
     print(json.dumps(job))
 
+def recover_local(cfg,job_id,mode,allow_data_loss,tx):
+    if not ID.fullmatch(job_id):
+        raise ValueError("invalid maintenance ID")
+    path=cfg["jobDir"]/(job_id+".json")
+    job=read_json(path)
+    if not valid_job(job,path) or job["state"] in (TERMINAL-{"unknown"})|{"queued"}:
+        raise ValueError("only interrupted maintenance may be recovered")
+    # Never recover an older transaction over another live transaction.
+    for other_path in cfg["jobDir"].glob("*.json"):
+        if other_path==path:
+            continue
+        other=read_json(other_path)
+        if not valid_job(other,other_path) or other["state"] not in TERMINAL-{"unknown"}:
+            raise ValueError("another unresolved maintenance job exists")
+        if other["createdAt"]>=job["createdAt"]:
+            raise ValueError("refusing recovery over a newer or simultaneous job")
+    work=secure(cfg["workDir"]/job_id,private=True)
+    ledger=cfg["workDir"]/"installed.json"
+    installed=read_json(ledger) if ledger.exists() else {"version":cfg["initialVersion"]}
+    target=job.get("version","")
+    if not TAG.fullmatch(target):
+        raise ValueError("missing target version")
+    services,bins,mandatory=components(cfg["role"])
+    if cfg["role"]=="agent":
+        if service_state("1panel-core.service").get("LoadState")!="not-found":
+            raise ValueError("agent role refuses Core service")
+    elif service_state("fleet-agent.service").get("LoadState")=="not-found":
+        services.remove("fleet-agent.service")
+        bins.remove(Path("/usr/local/sbin/fleet-agent"))
+    if mode=="verify":
+        # A crash after ledger commit but before final status publication
+        # must not restore an older database. Re-derive expected hashes
+        # independently from the signed cache, never from a mutable stage.
+        if installed.get("version")!=target or installed.get("digest")!=job["digest"] or installed.get("revision")!=job.get("revision"):
+            raise ValueError("no matching committed release ledger")
+        arch={"x86_64":"amd64","aarch64":"arm64"}[platform.machine()]
+        with tempfile.TemporaryDirectory(prefix=".recover-",dir=work) as folder:
+            stage=Path(folder)/"stage"
+            out=subprocess.run([UPDATER,"-cache",str(cfg["cacheDir"]),"-pubkey-file",str(cfg["publicKeyFile"]),"-digest",job["digest"],"-stage",str(stage),"stage"],check=True,capture_output=True,text=True,timeout=300)
+            verified=json.loads(out.stdout)
+            if verified["version"]!=target or verified["revision"]!=job["revision"]:
+                raise ValueError("cached release differs from committed job")
+            _,_,expected=tx.verify_staged_bundle(stage,arch,[b.name for b in bins])
+            health(cfg,services,bins,{name:item["sha256"] for name,item in expected.items()})
+        record(path,job,"confirmed","RECOVERED_COMMITTED_RELEASE")
+        return
+    if mode!="rollback" or not allow_data_loss:
+        raise ValueError("explicit cold rollback data-loss confirmation required")
+    if version_key(installed["version"])>=version_key(target):
+        raise ValueError("committed or newer release cannot use interrupted rollback")
+    backup=secure(work/"snapshot",private=True)
+    _,_,_,old=tx.verify_snapshot_manifest(backup,mandatory)
+    if set(old)!={b.name for b in bins}:
+        raise ValueError("snapshot role or binary set changed")
+    # The operator must first preserve current data independently. Only a
+    # verified snapshot from this UUID may be restored; no arbitrary path.
+    # Repeated interruption during recovery remains unknown and can be
+    # explicitly retried with the same snapshot after operator inspection.
+    record(path,job,"rolling_back","OPERATOR_RECOVERY")
+    try:
+        stop_services(services)
+        tx.rollback_upgrade(backup,cfg["baseDir"],check=lambda:require_stopped(services),binaries=bins,mandatory=mandatory)
+        start_services(services)
+        health(cfg,services,bins,{name:item["sha256"] for name,item in old.items()})
+        record(path,job,"rolled_back","RECOVERED_COLD_SNAPSHOT")
+    except Exception:
+        record(path,job,"unknown","RECOVERY_FAILED")
+        raise
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--submit",help="root-only bootstrap: enqueue an already verified cached digest")
+    parser.add_argument("--recover",help="root-only interrupted maintenance UUID")
+    parser.add_argument("--recover-mode",choices=["verify","rollback"],default="verify")
+    parser.add_argument("--confirm-rollback-data-loss",action="store_true")
     parser.add_argument("--confirm-maintenance",action="store_true")
     args=parser.parse_args()
-    if args.submit and not args.confirm_maintenance:
+    if args.submit and args.recover:
+        parser.error("submit and recover are mutually exclusive")
+    if (args.submit or args.recover) and not args.confirm_maintenance:
         parser.error("explicit maintenance confirmation required")
     if os.geteuid()!=0:
         raise ValueError("root runner required")
@@ -339,11 +413,14 @@ def main():
         try:
             fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
-            if args.submit:
+            if args.submit or args.recover:
                 raise ValueError("updater busy")
             return
         if args.submit:
             submit_local(cfg,args.submit)
+            return
+        if args.recover:
+            recover_local(cfg,args.recover,args.recover_mode,args.confirm_rollback_data_loss,tx)
             return
         jobs=[]
         for path in sorted(cfg["jobDir"].glob("*.json")):

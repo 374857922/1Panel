@@ -37,3 +37,30 @@ class RunnerTest(unittest.TestCase):
     def test_versions(self):
         self.assertGreater(runner.version_key("v0.1.0-fleet-beta.10"),runner.version_key("v0.1.0-fleet-beta.2"))
         with self.assertRaises(ValueError): runner.version_key("v2.0.0")
+
+
+class RecoveryTest(unittest.TestCase):
+    def test_interrupted_rollback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            job_id="01234567-89ab-4def-8123-456789abcdef"
+            jobs=root/"jobs";jobs.mkdir()
+            work=root/"work";work.mkdir()
+            backup=work/job_id/"snapshot";backup.mkdir(parents=True)
+            path=jobs/(job_id+".json")
+            job={"id":job_id,"digest":"a"*64,"createdAt":int(time.time()),"state":"unknown","version":"v0.1.0-fleet-beta.4","revision":"b"*40}
+            path.write_text(json.dumps(job))
+            cfg={"role":"agent","jobDir":jobs,"workDir":work,"baseDir":root,"initialVersion":"v0.1.0-fleet-beta.3"}
+            tx=MagicMock()
+            tx.verify_snapshot_manifest.return_value=(None,None,None,{"1panel-agent":{"sha256":"oldx"},"fleet-agent":{"sha256":"oldy"}})
+            with patch.object(runner,"read_json",side_effect=lambda p:json.loads(p.read_text())),patch.object(runner,"secure",side_effect=lambda p,**kw:p),patch.object(runner,"service_state",return_value={"LoadState":"not-found"}),patch.object(runner,"stop_services"),patch.object(runner,"start_services"),patch.object(runner,"require_stopped"),patch.object(runner,"health"):
+                with self.assertRaises(ValueError): runner.recover_local(cfg,job_id,"rollback",False,tx)
+                tx.rollback_upgrade.assert_not_called()
+                ledger=work/"installed.json"
+                ledger.write_text(json.dumps({"version":job["version"],"digest":job["digest"],"revision":job["revision"]}))
+                with self.assertRaises(ValueError): runner.recover_local(cfg,job_id,"rollback",True,tx)
+                tx.rollback_upgrade.assert_not_called()
+                ledger.unlink()
+                runner.recover_local(cfg,job_id,"rollback",True,tx)
+                self.assertEqual(json.loads(path.read_text())["state"],"rolled_back")
+                tx.rollback_upgrade.assert_called_once()
