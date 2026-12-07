@@ -61,6 +61,25 @@ fi
 fleet_require_systemd
 fleet_require_tools install systemctl sha256sum tr head od
 
+# Do not convert a Core host into a child by stopping or replacing it.
+# systemctl can return nonzero for a genuinely absent unit; require the
+# explicit not-found result, not merely a failed command.
+if [ "$ROLE" = "agent" ]; then
+    core_load=$(systemctl show 1panel-core.service -p LoadState --value 2>/dev/null) || {
+        [ "$core_load" = not-found ] || { echo "Cannot verify Core unit state." >&2; exit 1; }
+    }
+    if [ "$core_load" != not-found ]; then
+        echo "Agent installation refused: a Core unit exists. Review the existing host role; no changes made." >&2
+        exit 1
+    fi
+    for path in /etc/systemd/system/1panel-core.service /etc/systemd/system/1panel-core.service.d /etc/1panel/fleet-ca "$BASE_DIR/1panel/db/core.db"; do
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            echo "Agent installation refused: existing Core state at $path; no changes made." >&2
+            exit 1
+        fi
+    done
+fi
+
 cd "$SCRIPT_DIR"
 if [ -f SHA256SUMS ]; then
     echo "[1/5] Verifying offline package checksums..."
@@ -85,14 +104,16 @@ resolve_bin() {
     fi
 }
 
-CORE_BIN=$(resolve_bin 1panel-core)
 AGENT_BIN=$(resolve_bin 1panel-agent)
 FLEET_AGENT_BIN=$(resolve_bin fleet-agent)
-FLEET_CA_BIN=$(resolve_bin fleet-ca)
-
-for bin_path in "$CORE_BIN" "$AGENT_BIN" "$FLEET_AGENT_BIN" "$FLEET_CA_BIN"; do
-    fleet_check_binary "$bin_path"
-done
+fleet_check_binary "$AGENT_BIN"
+fleet_check_binary "$FLEET_AGENT_BIN"
+if [ "$ROLE" = "core" ]; then
+    CORE_BIN=$(resolve_bin 1panel-core)
+    FLEET_CA_BIN=$(resolve_bin fleet-ca)
+    fleet_check_binary "$CORE_BIN"
+    fleet_check_binary "$FLEET_CA_BIN"
+fi
 
 rand_alnum() {
     len=$1
@@ -113,6 +134,17 @@ generate_1pctl() {
              "$BASE_DIR/1panel/tmp" "$BASE_DIR/1panel/backup" "$BASE_DIR/1panel/apps" \
              "$BASE_DIR/1panel/www" /etc/1panel
 
+    # Generate only role-appropriate control commands. The child Fleet
+    # service is enrolled separately; never try to start a nonexistent Core.
+    if [ "$ROLE" = core ]; then
+        PANEL_UNITS="1panel-agent.service 1panel-core.service"
+        STOP_UNITS="1panel-core.service 1panel-agent.service"
+        USER_INFO="/usr/local/bin/1panel-core user-info"
+    else
+        PANEL_UNITS="1panel-agent.service"
+        STOP_UNITS="$PANEL_UNITS"
+        USER_INFO='echo "No Core panel on this managed node." >&2; exit 1'
+    fi
     cat > /usr/local/bin/1pctl <<EOF
 #!/bin/sh
 # 1Panel standalone control script
@@ -127,19 +159,19 @@ PANEL_EDITION=cn
 
 case "\${1:-}" in
     status)
-        systemctl status 1panel-core.service 1panel-agent.service --no-pager
+        systemctl status $PANEL_UNITS --no-pager
         ;;
     start)
-        systemctl start 1panel-agent.service 1panel-core.service
+        systemctl start $PANEL_UNITS
         ;;
     stop)
-        systemctl stop 1panel-core.service 1panel-agent.service
+        systemctl stop $STOP_UNITS
         ;;
     restart)
-        systemctl restart 1panel-agent.service 1panel-core.service
+        systemctl restart $PANEL_UNITS
         ;;
     user-info)
-        /usr/local/bin/1panel-core user-info
+        $USER_INFO
         ;;
     version)
         echo "\$ORIGINAL_VERSION"
@@ -150,7 +182,7 @@ case "\${1:-}" in
         ;;
 esac
 EOF
-    chmod 0755 /usr/local/bin/1pctl
+    chmod 0700 /usr/local/bin/1pctl
 }
 
 FRESH_INSTALL=0
@@ -171,21 +203,21 @@ else
 fi
 
 echo "[3/5] Installing binaries and systemd units..."
-systemctl stop 1panel-core.service 2>/dev/null || true
+if [ "$ROLE" = "core" ]; then
+    systemctl stop 1panel-core.service 2>/dev/null || true
+    [ -f /usr/local/bin/1panel-core ] && cp -f /usr/local/bin/1panel-core /usr/local/bin/1panel-core.bak || true
+    install -o root -g root -m 0755 "$CORE_BIN" /usr/local/bin/1panel-core
+    install -o root -g root -m 0755 "$FLEET_CA_BIN" /usr/local/sbin/fleet-ca
+fi
 systemctl stop 1panel-agent.service 2>/dev/null || true
-
-[ -f /usr/local/bin/1panel-core ] && cp -f /usr/local/bin/1panel-core /usr/local/bin/1panel-core.bak || true
 [ -f /usr/local/bin/1panel-agent ] && cp -f /usr/local/bin/1panel-agent /usr/local/bin/1panel-agent.bak || true
-
-install -o root -g root -m 0755 "$CORE_BIN" /usr/local/bin/1panel-core
 install -o root -g root -m 0755 "$AGENT_BIN" /usr/local/bin/1panel-agent
-install -o root -g root -m 0755 "$FLEET_CA_BIN" /usr/local/sbin/fleet-ca
 install -o root -g root -m 0755 "$FLEET_AGENT_BIN" /usr/local/sbin/fleet-agent
 
 if [ ! -f /etc/systemd/system/1panel-agent.service ]; then
     install -o root -g root -m 0644 "$SCRIPT_DIR/1panel-agent.service" /etc/systemd/system/1panel-agent.service
 fi
-if [ ! -f /etc/systemd/system/1panel-core.service ]; then
+if [ "$ROLE" = "core" ] && [ ! -f /etc/systemd/system/1panel-core.service ]; then
     install -o root -g root -m 0644 "$SCRIPT_DIR/1panel-core.service" /etc/systemd/system/1panel-core.service
 fi
 systemctl daemon-reload

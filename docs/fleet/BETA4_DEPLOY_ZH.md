@@ -172,7 +172,9 @@ systemctl status fleet-agent.service --no-pager
 
 在防火墙仅允许 Core 私网地址访问实际配对端口，再由 Core 执行探测。若配对已经导入、启动失败，保留身份及配对，查明原因后使用受信任的 activate.sh；不要再次运行 install.sh 覆盖配对。
 
-### beta.4 已知兼容问题：全新子节点遗留 Core unit
+### beta.4 原始发布包兼容问题：全新子节点遗留 Core unit
+
+> 开发分支已修正 install-standalone.sh：agent 角色不再安装 Core unit、Core 二进制或 CA 工具，生成的 1pctl 也不再操作 Core。安装前发现已有 Core unit、CA 或数据库会拒绝，而不是自动删除。以下人工处理仅适用于原始 beta.4 签名包；该已发布包未被覆盖，修复需随新的签名发行版交付。
 
 发布版 install-standalone.sh 在 agent 角色也会安装 1panel-core.service 文件（但不启动）。install-updater.py 会拒绝任何已加载 Core unit 的子节点。必须先检查并处理。
 
