@@ -37,7 +37,7 @@ func releaseLock(dir string)(*os.File,error){
  if e=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{f.Close();return nil,e}
  return f,nil
 }
-func(c ReleaseCache) beginResume(ctx context.Context,raw []byte)(ReleaseTransferStatus,error){
+func(c ReleaseCache) BeginResume(ctx context.Context,raw []byte)(ReleaseTransferStatus,error){
  m,e:=VerifyReleaseManifest(raw,c.PublicKey);if e!=nil{return ReleaseTransferStatus{},e}
  if e=c.check();e!=nil{return ReleaseTransferStatus{},e}
  if _,_,f,e:=c.OpenVerifiedBundle(ctx,m.SHA256);e==nil{f.Close();return ReleaseTransferStatus{m.SHA256,m.Size,m.Size,true},nil}
@@ -77,7 +77,7 @@ func(c ReleaseCache) resumeStatus(m ReleaseManifest)(ReleaseTransferStatus,error
  }
  return s,nil
 }
-func(c ReleaseCache) putResumeChunk(ctx context.Context,id string,offset int64,digest string,body io.Reader)(ReleaseTransferStatus,error){
+func(c ReleaseCache) PutResumeChunk(ctx context.Context,id string,offset int64,digest string,body io.Reader)(ReleaseTransferStatus,error){
  var zero ReleaseTransferStatus
  if !validLeaseHex(id)||!validLeaseHex(digest)||offset<0||offset%ReleaseChunkSize!=0||c.check()!=nil{return zero,ErrReleaseInvalid}
  dir:=c.partialDir(id)
@@ -119,7 +119,7 @@ func(r *releaseChunkReader)Read(p []byte)(int,error){
   return n,e
  }
 }
-func(c ReleaseCache) finishResume(ctx context.Context,id string)(ReleaseTransferStatus,error){
+func(c ReleaseCache) FinishResume(ctx context.Context,id string)(ReleaseTransferStatus,error){
  var zero ReleaseTransferStatus
  if !validLeaseHex(id)||c.check()!=nil{return zero,ErrReleaseInvalid}
  if m,_,f,e:=c.OpenVerifiedBundle(ctx,id);e==nil{f.Close();return ReleaseTransferStatus{id,m.Size,m.Size,true},nil}
@@ -145,12 +145,12 @@ func WrapReleaseResume(p Pairing,check PeerAuthorizer,next http.Handler,cache Re
   switch{
   case r.URL.Path==ReleaseResumePath&&r.Method==http.MethodPost:
    raw,err:=io.ReadAll(http.MaxBytesReader(w,r.Body,MaxReleaseManifest));if err!=nil{http.Error(w,"invalid manifest",400);return}
-   s,e=cache.beginResume(r.Context(),raw)
+   s,e=cache.BeginResume(r.Context(),raw)
   case len(parts)==2&&parts[1]=="finish"&&r.Method==http.MethodPost&&r.ContentLength==0&&len(r.TransferEncoding)==0:
-   s,e=cache.finishResume(r.Context(),parts[0])
+   s,e=cache.FinishResume(r.Context(),parts[0])
   case len(parts)==2&&r.Method==http.MethodPut:
    offset,err:=strconv.ParseInt(parts[1],10,64);if err!=nil||strconv.FormatInt(offset,10)!=parts[1]{http.Error(w,"invalid offset",400);return}
-   s,e=cache.putResumeChunk(r.Context(),parts[0],offset,r.Header.Get("X-Fleet-Chunk-SHA256"),http.MaxBytesReader(w,r.Body,ReleaseChunkSize))
+   s,e=cache.PutResumeChunk(r.Context(),parts[0],offset,r.Header.Get("X-Fleet-Chunk-SHA256"),http.MaxBytesReader(w,r.Body,ReleaseChunkSize))
   default:http.NotFound(w,r);return
   }
   if e!=nil{http.Error(w,"release transfer refused",409);return}
@@ -194,4 +194,17 @@ func RemoteResumeRelease(ctx context.Context,c *http.Client,ep AgentEndpoint,m R
  }
  s,e=call(http.MethodPost,ReleaseResumePath+"/"+m.SHA256+"/finish",nil,"")
  if e!=nil||!s.Complete{return ErrReleaseInvalid};return nil
+}
+
+
+// DiscardResume only removes an authenticated partial session, never a
+// published archive or an upgrade snapshot. Both locks are nonblocking.
+func(c ReleaseCache) DiscardResume(id string)error{
+ if !validLeaseHex(id)||c.check()!=nil{return ErrReleaseInvalid}
+ root,e:=releaseLock(c.Dir);if e!=nil{return e};defer root.Close()
+ dir:=c.partialDir(id)
+ lock,e:=releaseLock(dir);if e!=nil{return e};defer lock.Close()
+ if _,_,e=c.resumeManifest(id);e!=nil{return e}
+ if e=os.RemoveAll(dir);e!=nil{return e}
+ return syncReleaseDir(c.Dir)
 }

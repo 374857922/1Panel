@@ -525,3 +525,14 @@ export const fleetQueueLocalUpgrade = (digest: string, id: string) =>
     http.postWithConfig<FleetUpgradeJob>(prefix + '/releases/' + encodeURIComponent(digest) + '/local-install',
         { digest, id, confirm: true }, { ...cfg, timeout: 60000 });
 export const fleetLocalUpgradeJobs = () => http.get<FleetUpgradeJob[]>(prefix + '/releases/local-jobs', {}, cfg);
+
+export interface FleetReleaseTransfer { digest: string; size: number; offset: number; complete: boolean }
+export const fleetBeginReleaseUpload = (manifest: string, size: number) =>
+    http.postWithConfig<FleetReleaseTransfer>(prefix + '/releases/resume', { manifest, size }, { ...cfg, timeout: 120000 });
+export const fleetUploadReleaseChunk = (digest: string, offset: number, data: Blob, hash: string) =>
+    http.postWithConfig<FleetReleaseTransfer>(prefix + '/releases/resume/' + encodeURIComponent(digest) + '/chunk/' + offset, data,
+        { ...cfg, timeout: 120000, headers: { ...cfg.headers, 'Content-Type': 'application/octet-stream', 'X-Fleet-Chunk-SHA256': hash } });
+export const fleetFinishReleaseUpload = (digest: string) =>
+    http.postWithConfig<FleetReleaseTransfer>(prefix + '/releases/resume/' + encodeURIComponent(digest) + '/finish', { confirm: true }, { ...cfg, timeout: 120000 });
+export const fleetDiscardReleaseUpload = (digest: string) =>
+    http.postWithConfig(prefix + '/releases/resume/' + encodeURIComponent(digest) + '/discard', { confirm: true }, cfg);

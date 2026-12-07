@@ -105,6 +105,10 @@ func (a API) Register(g *gin.RouterGroup){
 	g.GET("/releases",a.releaseStatus)
 	g.GET("/releases/online",a.onlineReleases)
 	g.POST("/releases/upload",a.uploadRelease)
+	g.POST("/releases/resume",a.beginReleaseUpload)
+	g.POST("/releases/resume/:digest/chunk/:offset",a.releaseUploadChunk)
+	g.POST("/releases/resume/:digest/finish",a.finishReleaseUpload)
+	g.POST("/releases/resume/:digest/discard",a.discardReleaseUpload)
 	g.POST("/releases/download",a.downloadRelease)
 	g.POST("/releases/:digest/agent-upgrade",a.cachedAgentUpgrade)
 	g.POST("/releases/:digest/distribute",a.distributeRelease)
@@ -150,6 +154,7 @@ func (a API) guard(c *gin.Context){
 	if strings.HasSuffix(c.FullPath(),"/docker/action")||strings.HasSuffix(c.FullPath(),"/batch/docker/action"){budget=90*time.Second}
 	if strings.HasSuffix(c.FullPath(),"/batch/native")||strings.HasSuffix(c.FullPath(),"/transfer/file"){budget=30*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/batch/agent/upgrade")||strings.HasSuffix(c.FullPath(),"/:digest/agent-upgrade"){budget=90*time.Minute}
+	if strings.Contains(c.FullPath(),"/releases/resume"){budget=2*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/releases/upload")||strings.HasSuffix(c.FullPath(),"/releases/download"){budget=20*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/:digest/distribute"){budget=90*time.Minute}
 	if strings.HasSuffix(c.FullPath(),"/batch/docker/platform"){budget=3*time.Minute}

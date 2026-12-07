@@ -20,8 +20,11 @@
         <div class="toolbar">
             <label>签名清单 <input type="file" accept=".json" :disabled="busy" @change="choose($event, true)" /></label>
             <label>双架构升级包 <input type="file" accept=".gz,.tgz" :disabled="busy" @change="choose($event, false)" /></label>
-            <el-button type="primary" :disabled="busy || !status?.cacheReady || !manifest || !archive" @click="upload">上传并验证</el-button>
+            <el-button type="primary" :disabled="busy || !status?.cacheReady || !manifest || !archive" @click="upload">上传 / 继续上传并验证</el-button>
+            <el-button v-if="uploadState && !uploadState.complete" :disabled="busy" @click="discardUpload">清除当前未完成分片</el-button>
         </div>
+        <div v-if="uploadState"><el-progress :percentage="Math.floor(uploadState.offset * 100 / uploadState.size)" :status="uploadState.complete ? 'success' : undefined" /><p>{{ uploadState.complete ? '整包验证完成' : '已持久化分片；未完成整包验证，不可安装' }} · {{ (uploadState.offset / 1048576).toFixed(1) }} / {{ (uploadState.size / 1048576).toFixed(1) }} MiB</p></div>
+        <p>中断后重新选择同一个签名清单及升级包，即可继续。清除分片不会删除已验证升级包。</p>
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
         <h4>已验证升级包</h4>
         <el-table :data="status?.releases || []" highlight-current-row row-key="sha256" max-height="200" @current-change="selectRelease">
@@ -73,7 +76,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { fleetReleaseStatus, fleetOnlineReleases, fleetUploadRelease, fleetDownloadRelease, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetDownloadRelease, type FleetReleaseTransfer, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{version:[string]}>();
 const busy = ref(false);
@@ -85,6 +88,7 @@ const filteredRemote = computed(() => remote.value.filter(r => !channel.value ||
 const selected = ref<FleetReleaseManifest>();
 const manifest = ref<File>();
 const archive = ref<File>();
+const uploadState = ref<FleetReleaseTransfer>();
 const nodes = ref<FleetResourceNode[]>([]);
 const targets = ref<string[]>([]);
 const distributionTargets = ref<string[]>([]);
@@ -113,7 +117,33 @@ const refreshJobs = () => perform(async () => { localJobs.value = (await fleetLo
 const online = () => perform(async () => { remote.value = (await fleetOnlineReleases()).data; });
 function choose(event: Event, isManifest: boolean) { const file = (event.target as HTMLInputElement).files?.[0]; if (isManifest) manifest.value = file; else archive.value = file; }
 function selectRelease(row: FleetReleaseManifest | null) { selected.value = row || undefined; checked.value = false; }
-const upload = () => perform(async () => { if (!manifest.value || !archive.value) return; await fleetUploadRelease(manifest.value, archive.value); await readStatus(); });
+const upload = () => perform(async () => {
+    if (!manifest.value || !archive.value || manifest.value.size > 65536 || !crypto.subtle) return;
+    const file = archive.value;
+    const raw = await manifest.value.text();
+    let current = (await fleetBeginReleaseUpload(raw, file.size)).data;
+    uploadState.value = current;
+    if (!current.complete) {
+        while (current.offset < current.size) {
+            const offset = current.offset;
+            const part = file.slice(offset, Math.min(offset + 1048576, current.size));
+            const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await part.arrayBuffer()))).map(b => b.toString(16).padStart(2,'0')).join('');
+            const next = (await fleetUploadReleaseChunk(current.digest, offset, part, hash)).data;
+            if (next.digest !== current.digest || next.size !== current.size || next.offset !== offset + part.size) throw new Error('Invalid upload checkpoint');
+            current = next; uploadState.value = current;
+        }
+        uploadState.value = (await fleetFinishReleaseUpload(current.digest)).data;
+    }
+    await readStatus();
+});
+async function discardUpload() {
+    if (!uploadState.value || uploadState.value.complete) return;
+    try { await ElMessageBox.confirm('只清除这个签名包的未完成分片？之后需重新上传。', '清除分片', { type: 'warning' }); } catch { return; }
+    await perform(async () => {
+        await fleetDiscardReleaseUpload(uploadState.value!.digest);
+        uploadState.value = undefined;
+    });
+}
 const download = (version: string) => perform(async () => { await fleetDownloadRelease(version); await readStatus(); });
 const loadNodes = () => perform(async () => {
     nodes.value = []; targets.value = []; distributionTargets.value = []; checked.value = false;

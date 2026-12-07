@@ -2,6 +2,10 @@ package fleet
 
 import(
  "context"
+ "crypto/sha256"
+ "encoding/hex"
+ "bytes"
+ "fmt"
  "encoding/json"
  "io"
  "net/http"
@@ -71,7 +75,37 @@ func DownloadRelease(ctx context.Context,cache ReleaseCache,version string)(Rele
  raw,e:=io.ReadAll(io.LimitReader(response.Body,MaxReleaseManifest+1));response.Body.Close()
  if e!=nil{return zero,e}
  m,e:=VerifyReleaseManifest(raw,cache.PublicKey);if e!=nil||m.Version!=version||strings.Contains(m.Archive,"/"){return zero,ErrReleaseInvalid}
- response,e=releaseGET(ctx,client,releaseAssetURL(version,m.Archive));if e!=nil{return zero,e};defer response.Body.Close()
- if response.ContentLength>=0&&response.ContentLength!=m.Size{return zero,ErrReleaseInvalid}
- return cache.Import(ctx,raw,response.Body)
+ return downloadReleaseRange(ctx,client,cache,m,raw,releaseAssetURL(version,m.Archive))
+}
+
+// One HTTP stream per attempt. Only complete, durable chunks survive an
+// interrupted response. A server ignoring Range is not allowed to append
+// bytes at the wrong offset. Full signed archive validation is mandatory.
+func downloadReleaseRange(ctx context.Context,client *http.Client,cache ReleaseCache,m ReleaseManifest,raw []byte,uri string)(ReleaseManifest,error){
+ var zero ReleaseManifest
+ s,e:=cache.BeginResume(ctx,raw);if e!=nil{return zero,e}
+ if s.Complete{return m,nil}
+ if s.Offset<m.Size{
+  req,e:=http.NewRequestWithContext(ctx,http.MethodGet,uri,nil);if e!=nil{return zero,e}
+  req.Header.Set("User-Agent","1Panel-Fleet-Release/1")
+  req.Header.Set("Accept","application/octet-stream")
+  req.Header.Set("Accept-Encoding","identity")
+  if s.Offset>0{req.Header.Set("Range",fmt.Sprintf("bytes=%d-",s.Offset))}
+  response,e:=client.Do(req);if e!=nil{return zero,e};defer response.Body.Close()
+  if response.Header.Get("Content-Encoding")!=""&&response.Header.Get("Content-Encoding")!="identity"{return zero,ErrReleaseInvalid}
+  if s.Offset==0&&response.StatusCode==200{
+   if response.ContentLength>=0&&response.ContentLength!=m.Size{return zero,ErrReleaseInvalid}
+  }else if response.StatusCode!=206||response.Header.Get("Content-Range")!=fmt.Sprintf("bytes %d-%d/%d",s.Offset,m.Size-1,m.Size)||(response.ContentLength>=0&&response.ContentLength!=m.Size-s.Offset){return zero,ErrReleaseInvalid}
+  for s.Offset<m.Size{
+   data:=make([]byte,chunkLength(m,s.Offset))
+   if _,e=io.ReadFull(response.Body,data);e!=nil{return zero,e}
+   sum:=sha256.Sum256(data)
+   s,e=cache.PutResumeChunk(ctx,m.SHA256,s.Offset,hex.EncodeToString(sum[:]),bytes.NewReader(data))
+   if e!=nil{return zero,e}
+  }
+  var extra [1]byte
+  if n,e:=io.ReadFull(response.Body,extra[:]);n!=0||e!=io.EOF{return zero,ErrReleaseInvalid}
+ }
+ s,e=cache.FinishResume(ctx,m.SHA256);if e!=nil||!s.Complete{return zero,ErrReleaseInvalid}
+ return m,nil
 }
