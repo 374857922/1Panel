@@ -120,6 +120,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/releases/:digest/queue-install",a.queueReleaseInstall)
 	g.POST("/releases/:digest/local-install",a.queueLocalReleaseInstall)
 	g.GET("/releases/local-jobs",a.localReleaseJobs)
+	g.GET("/releases/alerts",a.releaseAlerts)
 	g.GET("/releases/local-jobs/:id/events",a.localReleaseEvents)
 	g.POST("/transfer/file",a.transferFile)
 	g.GET("/transfer/file/jobs/:id",a.fileJob)
@@ -357,4 +358,9 @@ func(a API)releaseTaskEvents(c *gin.Context){
  n,yes:=limit(c);if !yes{return}
  before,e:=strconv.ParseUint(c.DefaultQuery("before","0"),10,63);if e!=nil{fail(c,400,"FLEET_INVALID_INPUT");return}
  rows,e:=a.Store.ReleaseTaskEvents(c.Request.Context(),c.Param("id"),before,n);result(c,rows,e)
+}
+
+func(a API)releaseAlerts(c *gin.Context){
+ n,yes:=limit(c);if !yes{return}
+ rows,e:=a.Store.ReleaseAlerts(c.Request.Context(),n);result(c,rows,e)
 }

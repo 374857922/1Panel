@@ -550,3 +550,5 @@ export const fleetReleaseTaskEvents = (id: string, before = 0) =>
 
 export interface FleetLocalUpgradeEvent { state: string; code: string; at: number }
 export const fleetLocalUpgradeEvents = (id: string) => http.get<FleetLocalUpgradeEvent[]>(prefix + '/releases/local-jobs/' + encodeURIComponent(id) + '/events', {}, cfg);
+
+export const fleetReleaseAlerts = () => http.get<FleetScheduledTask[]>(prefix + '/releases/alerts', { limit: 50 }, cfg);

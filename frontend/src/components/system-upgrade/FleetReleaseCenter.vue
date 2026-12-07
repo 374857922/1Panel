@@ -54,6 +54,15 @@
         </div>
         <p v-if="distributionBatch">后台分发批次：{{ distributionBatch }}，请在持久化任务中心查看。</p>
         <p v-if="distributionRequest">上次提交未确认；再次点击分发将重试原请求 {{ distributionRequest.id }}，不会创建重复任务。</p>
+        <h4>升级异常与待核查任务</h4>
+        <el-button :disabled="busy" @click="refreshAlerts">读取持久化异常记录（最近 50 条）</el-button>
+        <el-table v-if="releaseAlerts.length" :data="releaseAlerts" max-height="200">
+            <el-table-column prop="nodeId" label="节点 UUID" show-overflow-tooltip />
+            <el-table-column prop="action" label="任务" min-width="140" />
+            <el-table-column prop="state" label="状态" />
+            <el-table-column prop="code" label="结果" show-overflow-tooltip />
+        </el-table>
+        <p v-if="alertsLoaded && !releaseAlerts.length">没有未核查的未知任务或已拒绝的升级任务。</p>
         <h4>完整组件滚动升级</h4>
         <p>使用上方已分发的节点列表（最多 4 台，按选择顺序）。独立 Updater 完成冷备份、原生 Agent 与 Fleet Agent 协调升级；失败或未知时停止后续节点。</p>
         <div class="toolbar">
@@ -91,7 +100,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetReleasePartials, fleetDownloadRelease, type FleetReleaseTransfer, type FleetReleasePartial, fleetReleaseRetention, fleetRetireRelease, type FleetReleaseRetention, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetLocalUpgradeEvents, type FleetLocalUpgradeEvent, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetReleasePartials, fleetDownloadRelease, type FleetReleaseTransfer, type FleetReleasePartial, fleetReleaseRetention, fleetRetireRelease, type FleetReleaseRetention, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetReleaseAlerts, type FleetScheduledTask, fleetLocalUpgradeEvents, type FleetLocalUpgradeEvent, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{version:[string]}>();
 const busy = ref(false);
@@ -120,6 +129,9 @@ const installRequest = ref<{ id: string; digest: string; targets: string[] }>();
 const localRequest = ref<{ id: string; digest: string }>();
 const installBatch = ref('');
 const localJobs = ref<FleetUpgradeJob[]>([]);
+const releaseAlerts = ref<FleetScheduledTask[]>([]);
+const alertsLoaded = ref(false);
+const refreshAlerts = () => perform(async () => { releaseAlerts.value = (await fleetReleaseAlerts()).data; alertsLoaded.value = true; });
 const localEvents = ref<FleetLocalUpgradeEvent[]>([]);
 const localEventsVisible = ref(false);
 const readLocalEvents = (id: string) => perform(async () => { localEvents.value = (await fleetLocalUpgradeEvents(id)).data; localEventsVisible.value = true; });

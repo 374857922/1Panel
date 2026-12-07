@@ -88,3 +88,6 @@ Rollback: stop writers, restore the matching pre-upgrade cold database/binary sn
 
 ### beta.3 independent upgrade bootstrap
 See BETA3_INSTALL.md included in the universal package. This is an explicit root-only bootstrap for existing beta.2 installations, not a fresh OS installer. The verified universal artifact includes the local signing CLI and provisioner; no release private key is distributed.
+
+### beta.4 reliability release
+Existing beta.3 hosts must first update the independent Updater generation using the signed beta.4 package and trusted local recovery script. See the beta.4 GitHub Release notes for the exact sequence and constraints. Retain beta.3 and full independent backups.

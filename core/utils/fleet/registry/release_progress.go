@@ -52,3 +52,13 @@ func(m *Management) ReleaseTaskEvents(ctx context.Context,id string,before uint6
  e:=q.Order("id DESC").Limit(limit).Find(&rows).Error
  return rows,e
 }
+
+
+// Persistent failure/uncertainty inbox derived directly from task state.
+// No transient delivery dependency; acknowledgment does not erase history.
+func(m *Management) ReleaseAlerts(ctx context.Context,limit int)([]ScheduledTask,error){
+ if limit<1||limit>100{return nil,ErrInvalidInput}
+ rows:=make([]ScheduledTask,0)
+ e:=m.store.db.WithContext(ctx).Where("action IN ? AND (state = ? OR (state = ? AND acknowledged = ?))",[]string{"release.install","release.distribute"},"rejected","unknown",false).Order("finished_at DESC, id DESC").Limit(limit).Find(&rows).Error
+ return rows,e
+}

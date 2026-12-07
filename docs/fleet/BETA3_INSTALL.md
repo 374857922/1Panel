@@ -41,3 +41,6 @@ The timer starts the upgrade outside the old panel process. Do not submit anothe
 
 ## Subsequent signed releases
 Once beta.3 is installed, use the new UI to import/download a NEWER signed release, distribute to mixed-architecture child nodes, submit rolling installation, verify all children, then upgrade Core separately. To test the full UI upgrade cycle you need a second signed build with a higher version, not a renamed or re-signed same-version package. No production-grade migration/rollback claim until real ARM64/AMD64 systemd tests pass. Keep snapshots and receipts; power loss may require manual recovery.
+
+## Upgrading to beta.4
+For the beta.4 release, follow the beta.4 Release notes (docs/fleet/BETA4_RELEASE.md in the source tree). Upgrade the independent Updater generation locally on every host before installing beta.4 panel components; do not assume beta.3 updates its own runner automatically.
