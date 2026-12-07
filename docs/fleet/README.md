@@ -177,3 +177,5 @@ The Fleet Agent rolling updater now verifies live architecture, capabilities and
 ## beta.4 中文安装与迁移
 
 - [beta.4 完整部署与迁移手册](BETA4_DEPLOY_ZH.md)：全新主控、子节点、纯内网、早期版本冷迁移及回滚。
+
+- [v0.1.1-fleet-beta.4 修复版发布及安装说明](BETA4_FIX1_RELEASE_ZH.md)：角色隔离修复、全新安装、已部署 beta.4 的受控升级。
