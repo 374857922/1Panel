@@ -74,7 +74,7 @@ jobs:
           sh -n scripts/fleet-agent/install-standalone.sh
           python3 -m unittest discover -s scripts/fleet-agent -p 'test_standalone_roles.py'
           python3 -m unittest discover -s scripts/fleet-agent -p 'test_native_upgrade_*.py'
-          sudo python3 scripts/fleet-agent/test_native_upgrade_runner.py DataPathPolicyTest
+          sudo python3 -m unittest discover -s scripts/fleet-agent -p 'test_native_upgrade_runner.py' -k DataPathPolicyTest
           (cd agent && go test -c -o "$RUNNER_TEMP/native-maintenance.test" ./server)
           sudo "$RUNNER_TEMP/native-maintenance.test" -test.run 'TestNative(Maintenance|Readiness)' -test.count=1
           (cd core && go test -race -count=1 ./utils/fleet/... ./cmd/fleet-ca ./cmd/fleet-agent ./cmd/fleet-release ./cmd/fleet-updater)
