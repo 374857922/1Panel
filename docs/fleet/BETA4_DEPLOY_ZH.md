@@ -522,3 +522,7 @@ python3 /root/trusted-source/scripts/fleet-agent/migrate-legacy.py \
 Updater 延迟激活模式下，文件发布或 daemon-reload 失败时，仅补偿删除本次调用新建且内容、权限未变的文件，不删除已有文件或缓存目录。断电中断可继续按原事务执行 provision 恢复；不会盲目清理不确定状态。
 
 新版独立 verifier 对 native stage 拒绝给出分类原因（架构、绝对路径、父目录 0700/所有权/链接、目标已存在、组件扫描、签名和 BUILD-INFO）。不降低原始验证条件。旧发行包内的 verifier 不会自动获得新版错误提示。
+
+### 10.4 可信管理员拥有的 InstallDir（如 /mydata）
+
+默认仍拒绝非 root 所有的路径。若仅 InstallDir 归完全可信、已具有等价 root 管理权限的管理员（如本机 sudo 管理员 ubuntu），通过 `stat -c '%u %U %a %n' /mydata /mydata/1panel /mydata/1panel/db` 核对实际 UID 及权限，然后在新版可信迁移目录执行 `sudo python3 migrate-legacy.py --doctor --trusted-base-owner "$(id -u ubuntu)"`。计划、克隆演练、生产执行及恢复都必须使用相同数值 UID。例外仅适用于 InstallDir 自身，1panel 子树的受检路径及数据库必须仍由 root 拥有且无 group/world 写入，拒绝链接和目录身份漂移。配置持久化到 root 管理的 Updater 配置供后续升级使用，不执行 chown/chmod 数据盘。不支持不可信的目录所有者：即使目录本身为 0755，其所有者也能替换子目录，路径检查不是对该所有者的安全隔离。若不满足条件应保持拒绝，不要绕过。

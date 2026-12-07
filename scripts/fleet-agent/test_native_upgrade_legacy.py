@@ -131,6 +131,11 @@ class LegacyBridgeTest(unittest.TestCase):
                     bridge.restore_configuration(work, runner, tx, check)
                 self.assertEqual(key.read_bytes(), b"new-key")
 
+    def test_trusted_base_owner_propagated_only_when_explicit(self):
+        cfg = {"role": "core", "baseDir": Path("/mydata"), "corePort": 18080, "trustedBaseOwner": 1000}
+        args = bridge.provision_args(Path("/root/stage"), cfg, Path("/root/key"))
+        self.assertEqual(args[args.index("--trusted-base-owner")+1], "1000")
+
     def test_role_specific_provisioning(self):
         for role, port in (("core", 18080), ("agent", 0)):
             args = bridge.provision_args(Path("/root/stage"), {"role": role, "baseDir": Path("/opt"), "corePort": port}, Path("/root/key"))

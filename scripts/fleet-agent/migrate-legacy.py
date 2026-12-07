@@ -24,6 +24,9 @@ TRUST = "e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391"
 HEX = re.compile(r"[0-9a-f]{64}")
 PY = "/usr/bin/python3"
 HOST_MARKER = Path("/var/lib/1panel-fleet-legacy-migration")
+DATA_OWNER = 0
+DATA_BASE = None
+DATA_RUNNER = None
 
 def load(directory, name):
     spec = importlib.util.spec_from_file_location(name, directory / (name + ".py"))
@@ -48,6 +51,13 @@ def protected(path, private=False, file=False):
     elif not path.is_dir() or (private and st.st_mode & 0o777 != 0o700):
         raise ValueError("protected directory required: " + str(path))
     return path
+
+def data_protected(path, file=False):
+    path = Path(path)
+    if DATA_OWNER and DATA_BASE is not None and (path == DATA_BASE or path.is_relative_to(DATA_BASE / "1panel")):
+        DATA_RUNNER.validate_data_path(DATA_BASE, path, DATA_OWNER, file=file)
+        return path
+    return protected(path, file=file)
 
 def run(*args, timeout=900):
     # stderr is intentionally retained for the local administrator.
@@ -78,19 +88,37 @@ def live_database(runner, unit, name):
     pid = int(state.get("MainPID", "0"))
     if state.get("ActiveState") != "active" or pid <= 0:
         raise ValueError("database owner is not running: " + unit)
-    found = set()
+    global DATA_BASE
+    found = {}
     for fd in Path("/proc/%d/fd" % pid).iterdir():
         try:
             target = Path(os.readlink(fd))
         except FileNotFoundError:
             continue
         if target.is_absolute() and target.name == name and target.parent.name == "db":
-            found.add(target)
+            try:
+                st = fd.stat()
+            except FileNotFoundError:
+                continue
+            found[target] = (st.st_dev, st.st_ino)
     if len(found) != 1:
         raise ValueError("cannot uniquely identify live " + name + " from " + unit)
-    db = protected(found.pop(), file=True)
+    db, identity = next(iter(found.items()))
     if db.parent.parent.name != "1panel":
         raise ValueError("unsupported native database layout")
+    base = db.parents[2]
+    if DATA_BASE is not None and DATA_BASE != base:
+        raise ValueError("live data base changed")
+    DATA_BASE = base
+    if not DATA_OWNER:
+        st = base.lstat()
+        if st.st_uid != 0:
+            raise ValueError("InstallDir " + str(base) + " belongs to UID " + str(st.st_uid)
+                             + "; only if this is a fully trusted root-equivalent administrator, repeat with --trusted-base-owner " + str(st.st_uid))
+    db = data_protected(db, file=True)
+    st = db.stat()
+    if (st.st_dev, st.st_ino) != identity:
+        raise ValueError("live database descriptor differs from on-disk file")
     return db
 
 def read_settings(db, keys):
@@ -179,7 +207,9 @@ def save_config_backup(work, roots):
             for path in roots:
                 if not os.path.lexists(path):
                     continue
-                protected(path, file=path.is_file())
+                if path == work or path in work.parents:
+                    raise ValueError("configuration root contains migration workspace")
+                data_protected(path, file=path.is_file())
                 tar.add(path, arcname=str(path).lstrip("/"), filter=filter_entry)
         stream.flush()
         os.fsync(stream.fileno())
@@ -219,19 +249,19 @@ def restore_configuration(work, runner, tx, check):
         # Fail closed for link/layout changes, before touching any file.
         for path, item in entries:
             if item.isdir():
-                st = protected(path).stat()
+                st = data_protected(path).stat()
                 if (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (item.uid, item.gid, item.mode):
                     raise ValueError("configuration directory metadata differs: " + str(path))
             elif item.issym():
-                protected(path.parent)
+                data_protected(path.parent)
                 if not path.is_symlink() or os.readlink(path) != item.linkname:
                     raise ValueError("configuration symlink changed: " + str(path))
             elif item.islnk():
                 raise ValueError("configuration hardlink restore requires operator")
             else:
-                protected(path.parent)
+                data_protected(path.parent)
                 if os.path.lexists(path):
-                    protected(path, file=True)
+                    data_protected(path, file=True)
         # Prepare verified source bytes on private disk, then atomically replace.
         with tempfile.TemporaryDirectory(prefix="restore-config-", dir=work) as tmp:
             prepared = []
@@ -249,7 +279,7 @@ def restore_configuration(work, runner, tx, check):
             check()
             for path, item, source, digest in prepared:
                 if os.path.lexists(path):
-                    st = protected(path, file=True).stat()
+                    st = data_protected(path, file=True).stat()
                     if (tx.file_hash(path) == digest and
                             (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == (item.uid, item.gid, item.mode)):
                         continue
@@ -284,8 +314,16 @@ def recover(a, runner, tx, work, archive, manifest, key, arch):
         raise ValueError("recovery requires fresh restore point and writer isolation")
     if journal["digest"] != a.sha256 or journal["target"] != TARGET:
         raise ValueError("recovery target differs from transaction")
-    base = protected(Path(journal["baseDir"]))
-    cfg = {"role": journal["role"], "baseDir": base, "corePort": journal["corePort"]}
+    global DATA_BASE
+    if journal.get("trustedBaseOwner", 0) != DATA_OWNER:
+        raise ValueError("recovery requires the same trusted base owner UID as original transaction")
+    DATA_BASE = Path(journal["baseDir"])
+    base = data_protected(DATA_BASE)
+    cfg = {"role": journal["role"], "baseDir": base, "corePort": journal["corePort"],
+           "trustedBaseOwner": DATA_OWNER}
+    if DATA_OWNER:
+        cfg["_dataIdentity"] = journal["dataIdentity"]
+    runner.check_data_tree(cfg)
     services, bins, mandatory = runner.components(cfg["role"])
     if cfg["role"] == "core" and "fleet-agent" not in journal["source"]["binaries"]:
         services.remove("fleet-agent.service")
@@ -327,9 +365,9 @@ def recover(a, runner, tx, work, archive, manifest, key, arch):
         absent_updater(runner)
         record("rolling_back")
         runner.stop_services(services)
-        tx.rollback_upgrade(backup, base, check=lambda: runner.require_stopped(services),
+        tx.rollback_upgrade(backup, base, check=lambda: runner.maintenance_check(cfg, services),
                             binaries=bins, mandatory=mandatory)
-        restore_configuration(work, runner, tx, lambda: runner.require_stopped(services))
+        restore_configuration(work, runner, tx, lambda: runner.maintenance_check(cfg, services))
         runner.start_services(services)
         runner.health(cfg, services, bins, old_hashes)
         verify_live_paths(runner, cfg)
@@ -377,11 +415,11 @@ def layout(runner, base, port):
         pid = int(state.get("MainPID", "0"))
         if pid <= 0 or os.readlink("/proc/%d/exe" % pid) != str(binary):
             raise ValueError("running executable differs: " + unit)
-    dbdir = protected(base / "1panel" / "db")
+    dbdir = data_protected(base / "1panel" / "db")
     if role == "agent" and os.path.lexists(dbdir / "core.db"):
         raise ValueError("agent contains Core database")
     for name in mandatory:
-        protected(dbdir / name, file=True)
+        data_protected(dbdir / name, file=True)
     if role == "agent" and os.path.lexists("/etc/1panel/fleet-agent/core-revoked"):
         raise ValueError("locally revoked pairing")
     return role, services, bins, mandatory
@@ -408,7 +446,7 @@ def absent_updater(runner):
 def inventory(tx, runner, base, bins):
     dbdir = base / "1panel" / "db"
     return {"binaries": {p.name: tx.file_hash(p) for p in bins},
-            "schemas": {p.name: runner.sqlite_catalog(protected(p, file=True))
+            "schemas": {p.name: runner.sqlite_catalog(data_protected(p, file=True))
                         for p in sorted(dbdir.glob("*.db"))}}
 
 def require_review(review, actual):
@@ -420,6 +458,8 @@ def provision_args(universal, cfg, key):
             "--role", cfg["role"], "--base-dir", cfg["baseDir"],
             "--current-version", TARGET, "--public-key", key,
             "--confirm-trusted-stage", "--defer-timer"]
+    if cfg.get("trustedBaseOwner"):
+        args += ["--trusted-base-owner", str(cfg["trustedBaseOwner"])]
     if cfg["role"] == "core":
         args += ["--core-port", str(cfg["corePort"]), "--offline"]
     return args
@@ -457,6 +497,11 @@ def finish_provision(runner, cfg, services, bins, hashes, baseline, provision, k
 
 
 def migrate(a):
+    global DATA_OWNER, DATA_BASE, DATA_RUNNER
+    DATA_BASE = None
+    DATA_OWNER = a.trusted_base_owner
+    if not 0 <= DATA_OWNER < 2**32-1:
+        raise ValueError("invalid trusted base owner UID")
     if os.geteuid() != 0:
         raise ValueError("root required")
     os.umask(0o077)
@@ -465,6 +510,7 @@ def migrate(a):
                  "native-upgrade-transaction", "verify-offline", "install-updater"):
         protected(HERE / (name + ".py"), file=True)
     runner = load(HERE, "fleet-updater-runner")
+    DATA_RUNNER = runner
     snap = load(HERE, "native-upgrade-snapshot")
     tx = load(HERE, "native-upgrade-transaction")
     installer = load(HERE, "install-updater")
@@ -474,14 +520,15 @@ def migrate(a):
             raise ValueError("previous migration reservation exists; inspect it")
         base, port, legacy = discover(runner, a.base_dir, a.core_port)
         role, services, bins, mandatory = layout(runner, base, port)
-        cfg = {"role": role, "baseDir": base, "corePort": port}
+        cfg = {"role": role, "baseDir": base, "corePort": port, "trustedBaseOwner": DATA_OWNER}
+        runner.check_data_tree(cfg)
         source = inventory(tx, runner, base, bins)
         runner.health(cfg, services, bins, source["binaries"])
         runner.core_scheduler_idle(cfg)
         print(json.dumps({"state": "legacy_layout_verified", "role": role,
                           "baseDir": str(base), "corePort": port,
                           "legacyVersion": legacy, "target": TARGET,
-                          "source": source, "requiresSignedBundle": True,
+                          "source": source, "trustedBaseOwner": DATA_OWNER, "requiresSignedBundle": True,
                           "requiresCloneAcceptance": True}, indent=2))
         return
     if not a.work:
@@ -518,7 +565,8 @@ def migrate(a):
             raise ValueError("previous legacy migration reserved this host; inspect its journal")
         base, port, version = discover(runner, a.base_dir, a.core_port)
         role, services, bins, mandatory = layout(runner, base, port)
-        cfg = {"role": role, "baseDir": base, "corePort": port}
+        cfg = {"role": role, "baseDir": base, "corePort": port, "trustedBaseOwner": DATA_OWNER}
+        runner.check_data_tree(cfg)
         source = inventory(tx, runner, base, bins)
         runner.health(cfg, services, bins, source["binaries"])
         universal, stage, staged = verified_stage(a, work, archive, manifest, key, arch)
@@ -528,7 +576,8 @@ def migrate(a):
         run(*provision)
         runner.core_scheduler_idle(cfg)
         report = {"role": role, "baseDir": str(base), "corePort": port, "legacyVersion": version,
-                  "target": TARGET, "revision": staged["revision"], "digest": a.sha256, "source": source}
+                  "target": TARGET, "revision": staged["revision"], "digest": a.sha256, "source": source,
+                  "trustedBaseOwner": DATA_OWNER}
         runner.durable_json(work / "plan.json", report)
         if not a.apply:
             print(json.dumps(report, indent=2))
@@ -543,17 +592,18 @@ def migrate(a):
         absent_updater(runner)
         state = work / "migration.json"
         def record(phase):
-            runner.durable_json(state, dict(report, state=phase))
+            runner.durable_json(state, dict(report, state=phase, dataIdentity=cfg.get("_dataIdentity")))
         backup = work / "snapshot"
         stopped = touched = provisioning = False
         try:
+            runner.check_data_tree(cfg)
             roots = configuration_roots(base, services, runner)
             record("stopping")
             stopped = True
             runner.stop_services(services)
             runner.core_scheduler_idle(cfg)
             require_review(source, inventory(tx, runner, base, bins))
-            check = lambda: runner.require_stopped(services)
+            check = lambda: runner.maintenance_check(cfg, services)
             record("backing_up_configuration")
             config_backup = save_config_backup(work, roots)
             runner.durable_json(work / "configuration.json", {"sha256": tx.file_hash(config_backup), "roots": [str(p) for p in roots]})
@@ -565,6 +615,7 @@ def migrate(a):
             touched = True
             tx.apply_upgrade(stage, backup, arch, check=check, binaries=bins, mandatory=mandatory)
             record("verifying")
+            runner.check_data_tree(cfg)
             runner.start_services(services)
             hashes = {name: item["sha256"] for name, item in expected.items()}
             runner.health(cfg, services, bins, hashes)
@@ -586,6 +637,7 @@ def migrate(a):
                         runner.stop_services(services)
                         tx.rollback_upgrade(backup, base, check=check, binaries=bins, mandatory=mandatory)
                         restore_configuration(work, runner, tx, check)
+                    runner.check_data_tree(cfg)
                     runner.start_services(services)
                     runner.health(cfg, services, bins, source["binaries"])
                     verify_live_paths(runner, cfg)
@@ -606,6 +658,7 @@ def main():
     p.add_argument("--sha256")
     p.add_argument("--base-dir", type=Path)
     p.add_argument("--core-port", type=int)
+    p.add_argument("--trusted-base-owner", type=int, default=0, help="explicit numeric UID of root-equivalent InstallDir owner; never for untrusted users")
     action = p.add_mutually_exclusive_group()
     action.add_argument("--apply", action="store_true")
     action.add_argument("--recover", choices=("rollback", "provision", "restart"))
