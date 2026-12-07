@@ -508,3 +508,7 @@ python3 /root/trusted-source/scripts/fleet-agent/migrate-legacy.py \
 使用原工作目录和同一份可信发布资产参数，可追加 --status 查看事务；若组件替换阶段中断，可追加 --recover rollback --confirm-full-backup --confirm-writers-isolated --confirm-rollback-data-loss 执行经确认的冷回滚。若 Updater 初始化阶段失败，可追加 --recover provision --confirm-full-backup --confirm-writers-isolated 在重新验签且新版二进制、数据库与事务一致时继续初始化。恢复不会跨过不同阶段，不删除主机标记，不中断正在执行的 Updater job，也不会在初始化开始后自动降级。冷回滚可能丢失快照后的数据，先备份故障现场。其他阶段仍需人工核查。真实远程 mTLS 与业务数据验收仍为必需。
 
 迁移桥使用可信 checkout 内的新版 install-updater.py（不运行下载包中的旧安装脚本），先部署 Updater 文件但不启用 timer，待原生服务重启、数据库实际路径、schema、正式缓存导入以及无排队任务全部核验后再启用。状态查询可独立运行：`python3 migrate-legacy.py --work /root/实际迁移目录 --status`，不再需要下载资产参数。
+
+### 10.2 冷配置备份及阶段化恢复
+
+配置路径在旧服务运行时识别，但配置归档在所有服务停止后创建。回滚时先验证归档 SHA256、限定归档路径、拒绝路径穿越、拒绝变化的链接和目录元数据，再原子恢复原有普通文件（CA、证书、1pctl、配置和 unit），最后 daemon-reload。不会删除升级后新出现的文件，不自动处理硬链接或目录变更；这些情况仍须独立整机恢复。若中断发生于替换前，使用原事务和可信资产参数追加 `--recover restart --confirm-full-backup --confirm-writers-isolated`，仅当旧二进制与 schema 指纹仍一致才重启旧服务，不恢复数据库，不执行升级。生产机需确认管理入口及所有外部写入者仍被隔离。

@@ -1,6 +1,8 @@
 import importlib.util
 import unittest
 import tempfile
+import tarfile
+import io
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -64,6 +66,24 @@ class LegacyBridgeTest(unittest.TestCase):
         for phase, mode in (("provisioning", "rollback"), ("local_verified", "rollback"), ("applying", "provision")):
             with self.assertRaisesRegex(ValueError, "not permitted"):
                 bridge.recovery_state(phase, mode)
+
+    def test_configuration_archive_rejects_traversal_and_outside_root(self):
+        for name in ("etc/1panel/../../root/bad", "/etc/1panel/key", "root/key"):
+            with self.assertRaisesRegex(ValueError, "unsafe configuration"):
+                bridge.configuration_members([tarfile.TarInfo(name)], [Path("/etc/1panel")])
+
+    def test_configuration_archive_rejects_duplicates(self):
+        item = tarfile.TarInfo("etc/1panel/key")
+        with self.assertRaisesRegex(ValueError, "unsafe configuration"):
+            bridge.configuration_members([item, item], [Path("/etc/1panel")])
+        self.assertEqual(len(bridge.configuration_members([item], [Path("/etc/1panel")])), 1)
+
+    def test_preapply_restart_only_before_replacement(self):
+        for phase in ("stopping", "snapshotting", "backing_up_configuration", "pre_apply_restart_required"):
+            bridge.recovery_state(phase, "restart")
+        for phase in ("applying", "provisioning", "local_verified"):
+            with self.assertRaisesRegex(ValueError, "not permitted"):
+                bridge.recovery_state(phase, "restart")
 
     def test_role_specific_provisioning(self):
         for role, port in (("core", 18080), ("agent", 0)):

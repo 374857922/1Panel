@@ -11,6 +11,8 @@ import re
 import subprocess
 import sys
 import sqlite3
+import stat
+import shutil
 import tarfile
 import tempfile
 from contextlib import closing
@@ -137,8 +139,8 @@ def verify_live_paths(runner, cfg):
         if live_database(runner, unit, name) != base / "1panel" / "db" / name:
             raise ValueError("running service opened unexpected database: " + unit)
 
-def save_config_backup(work, base, services, runner):
-    """Preserve configuration privately, not a substitute for full-machine backup."""
+def configuration_roots(base, services, runner):
+    """Discover paths while the original service processes are alive."""
     roots = [Path("/etc/1panel"), Path("/usr/local/bin/1pctl"),
              base / "1panel" / "conf", base / "1panel" / "secret"]
     for unit in services:
@@ -161,7 +163,11 @@ def save_config_backup(work, base, services, runner):
                     raise ValueError("unsafe or overly broad Core CA backup path")
                 roots.append(ca)
     roots = sorted(set(roots))
-    roots = [p for p in roots if not any(q in p.parents for q in roots)]
+    return [p for p in roots if not any(q in p.parents for q in roots)]
+
+
+def save_config_backup(work, roots):
+    """Capture after stopping writers; never dereference links or archive sockets."""
     out = work / "configuration.tar"
     def filter_entry(info):
         # Never dereference symlinks or include sockets / device nodes.
@@ -173,12 +179,85 @@ def save_config_backup(work, base, services, runner):
             for path in roots:
                 if not os.path.lexists(path):
                     continue
-                if not path.is_absolute() or path.resolve(strict=True) != path:
-                    raise ValueError("unsupported configuration root: " + str(path))
+                protected(path, file=path.is_file())
                 tar.add(path, arcname=str(path).lstrip("/"), filter=filter_entry)
         stream.flush()
         os.fsync(stream.fileno())
     return out
+
+def configuration_members(tar, roots):
+    """Validate every archive path before reading or writing any destination."""
+    seen = set()
+    entries = []
+    for item in tar:
+        path = Path("/") / item.name
+        if (not item.name or item.name.startswith("/") or ".." in Path(item.name).parts
+                or str(path).lstrip("/") != item.name or path in seen
+                or not any(path == root or root in path.parents for root in roots)):
+            raise ValueError("unsafe configuration archive path")
+        if not (item.isdir() or item.isfile() or item.issym() or item.islnk()):
+            raise ValueError("unsupported configuration archive member")
+        seen.add(path)
+        entries.append((path, item))
+    return entries
+
+def restore_configuration(work, runner, tx, check):
+    """Restore original regular files only; never extractall or follow symlinks.
+    Changed links or directory metadata require operator recovery; new files are
+    preserved, not silently removed. Full VM restore remains authoritative.
+    """
+    metadata = runner.read_json(work / "configuration.json")
+    archive = protected(work / "configuration.tar", file=True)
+    if tx.file_hash(archive) != metadata["sha256"]:
+        raise ValueError("configuration backup checksum differs")
+    roots = [Path(x) for x in metadata["roots"]]
+    if not roots or any(not p.is_absolute() or len(p.parts) < 3 or ".." in p.parts for p in roots):
+        raise ValueError("invalid configuration root list")
+    check()
+    with tarfile.open(archive, "r:") as tar:
+        entries = configuration_members(tar, roots)
+        # Fail closed for link/layout changes, before touching any file.
+        for path, item in entries:
+            if item.isdir():
+                st = protected(path).stat()
+                if (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (item.uid, item.gid, item.mode):
+                    raise ValueError("configuration directory metadata differs: " + str(path))
+            elif item.issym():
+                protected(path.parent)
+                if not path.is_symlink() or os.readlink(path) != item.linkname:
+                    raise ValueError("configuration symlink changed: " + str(path))
+            elif item.islnk():
+                raise ValueError("configuration hardlink restore requires operator")
+            else:
+                protected(path.parent)
+                if os.path.lexists(path):
+                    protected(path, file=True)
+        # Prepare verified source bytes on private disk, then atomically replace.
+        with tempfile.TemporaryDirectory(prefix="restore-config-", dir=work) as tmp:
+            prepared = []
+            for idx, (path, item) in enumerate(entries):
+                if not item.isfile():
+                    continue
+                source = Path(tmp) / str(idx)
+                with tar.extractfile(item) as inp, source.open("xb") as out:
+                    shutil.copyfileobj(inp, out, 1024 * 1024)
+                    out.flush()
+                    os.fsync(out.fileno())
+                if source.stat().st_size != item.size:
+                    raise ValueError("configuration backup truncated")
+                prepared.append((path, item, source, tx.file_hash(source)))
+            check()
+            for path, item, source, digest in prepared:
+                if os.path.lexists(path):
+                    st = protected(path, file=True).stat()
+                    if (tx.file_hash(path) == digest and
+                            (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == (item.uid, item.gid, item.mode)):
+                        continue
+                tx.atomic_replace_file(source, path, item.mode, item.uid, item.gid)
+                if tx.file_hash(path) != digest:
+                    raise ValueError("configuration restore verification failed")
+    check()
+    runner.systemctl("daemon-reload")
 
 def existing_transaction(runner, work):
     marker = protected(HOST_MARKER, private=True)
@@ -188,7 +267,9 @@ def existing_transaction(runner, work):
     return runner.read_json(work / "migration.json")
 
 def recovery_state(state, mode):
-    if mode == "provision":
+    if mode == "restart":
+        allowed = {"stopping", "snapshotting", "backing_up_configuration", "pre_apply_restart_required"}
+    elif mode == "provision":
         allowed = {"provisioning", "provisioning_incomplete_operator_required"}
     else:
         allowed = {"applying", "verifying", "rolling_back", "recovery_required"}
@@ -211,6 +292,15 @@ def recover(a, runner, tx, work, archive, manifest, key, arch):
         bins.remove(Path("/usr/local/sbin/fleet-agent"))
     if set(journal["source"]["binaries"]) != {b.name for b in bins}:
         raise ValueError("journal component layout differs")
+    if a.recover == "restart":
+        absent_updater(runner)
+        if inventory(tx, runner, base, bins) != journal["source"]:
+            raise ValueError("pre-apply restart refused: legacy fingerprints changed")
+        runner.start_services(services)
+        runner.health(cfg, services, bins, journal["source"]["binaries"])
+        verify_live_paths(runner, cfg)
+        runner.durable_json(work / "migration.json", dict(journal, state="rejected_services_restored"))
+        return
     # Fresh extraction + signature verification; never trust stale stage files.
     scratch = Path(tempfile.mkdtemp(prefix="recovery-", dir=work))
     universal, stage, staged = verified_stage(a, scratch, archive, manifest, key, arch)
@@ -239,6 +329,7 @@ def recover(a, runner, tx, work, archive, manifest, key, arch):
         runner.stop_services(services)
         tx.rollback_upgrade(backup, base, check=lambda: runner.require_stopped(services),
                             binaries=bins, mandatory=mandatory)
+        restore_configuration(work, runner, tx, lambda: runner.require_stopped(services))
         runner.start_services(services)
         runner.health(cfg, services, bins, old_hashes)
         verify_live_paths(runner, cfg)
@@ -438,15 +529,16 @@ def migrate(a):
         backup = work / "snapshot"
         stopped = touched = provisioning = False
         try:
-            record("backing_up_configuration")
-            config_backup = save_config_backup(work, base, services, runner)
-            runner.durable_json(work / "configuration.json", {"sha256": tx.file_hash(config_backup)})
+            roots = configuration_roots(base, services, runner)
             record("stopping")
             stopped = True
             runner.stop_services(services)
             runner.core_scheduler_idle(cfg)
             require_review(source, inventory(tx, runner, base, bins))
             check = lambda: runner.require_stopped(services)
+            record("backing_up_configuration")
+            config_backup = save_config_backup(work, roots)
+            runner.durable_json(work / "configuration.json", {"sha256": tx.file_hash(config_backup), "roots": [str(p) for p in roots]})
             record("snapshotting")
             snap.snapshot(base, backup, check=check, binaries=bins, mandatory=mandatory)
             _, _, dbs, _ = tx.verify_snapshot_manifest(backup, mandatory)
@@ -475,6 +567,7 @@ def migrate(a):
                         record("rolling_back")
                         runner.stop_services(services)
                         tx.rollback_upgrade(backup, base, check=check, binaries=bins, mandatory=mandatory)
+                        restore_configuration(work, runner, tx, check)
                     runner.start_services(services)
                     runner.health(cfg, services, bins, source["binaries"])
                     verify_live_paths(runner, cfg)
@@ -482,7 +575,7 @@ def migrate(a):
                         runner.verify_live_catalog(cfg, baseline, exact=True)
                     record("rolled_back" if touched else "rejected_services_restored")
                 except Exception:
-                    record("recovery_required")
+                    record("recovery_required" if touched else "pre_apply_restart_required")
             raise
         print(json.dumps({"state": "local_verified", "target": TARGET,
                           "remoteAcceptanceRequired": True, "work": str(work)}))
@@ -497,7 +590,7 @@ def main():
     p.add_argument("--core-port", type=int)
     action = p.add_mutually_exclusive_group()
     action.add_argument("--apply", action="store_true")
-    action.add_argument("--recover", choices=("rollback", "provision"))
+    action.add_argument("--recover", choices=("rollback", "provision", "restart"))
     action.add_argument("--status", action="store_true")
     p.add_argument("--confirm-rollback-data-loss", action="store_true")
     p.add_argument("--review", type=Path)
