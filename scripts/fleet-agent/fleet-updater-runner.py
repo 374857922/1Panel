@@ -10,6 +10,7 @@ import os
 import platform
 import re
 import socket
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -392,17 +393,103 @@ def recover_local(cfg,job_id,mode,allow_data_loss,tx):
         record(path,job,"unknown","RECOVERY_FAILED")
         raise
 
+def history_tree_bytes(path):
+    # No links, special files, filesystem crossings or unexpected top-level
+    # content. Only the exact UUID directory created by this runner qualifies.
+    secure(path,private=True)
+    if path.is_mount() or not {p.name for p in path.iterdir()} <= {"stage","snapshot"}:
+        raise ValueError("unexpected maintenance work directory")
+    device=path.stat().st_dev
+    total=0
+    for directory,dirs,files in os.walk(path,followlinks=False):
+        for name in dirs+files:
+            p=Path(directory)/name
+            st=p.lstat()
+            if st.st_uid!=os.geteuid() or st.st_dev!=device or st.st_mode&0o022:
+                raise ValueError("unsafe history object")
+            if stat.S_ISDIR(st.st_mode):
+                if p.is_mount(): raise ValueError("mounted history directory")
+            elif stat.S_ISREG(st.st_mode) and st.st_nlink==1:
+                total+=st.st_size
+            else:
+                raise ValueError("history links/special files refused")
+    return total
+
+def prune_history(cfg,days,keep,apply,tx):
+    if type(days) is not int or days<30 or days>3650 or type(keep) is not int or keep<3 or keep>128:
+        raise ValueError("retention requires at least 30 days and three newest jobs")
+    rows=[]
+    for path in cfg["jobDir"].glob("*.json"):
+        job=read_json(path)
+        if not valid_job(job,path) or job["state"] not in TERMINAL-{"unknown"}:
+            raise ValueError("maintenance history has unresolved jobs")
+        if type(job.get("createdAt")) is not int or type(job.get("updatedAt")) is not int or not 0<job["createdAt"]<=job["updatedAt"]<=time.time():
+            raise ValueError("invalid history timestamps")
+        rows.append(job)
+    if len(rows)>128: raise ValueError("too many job records")
+    rows.sort(key=lambda j:(j["createdAt"],j["id"]),reverse=True)
+    retained={j["id"] for j in rows[:keep]}
+    for state in ("confirmed","rolled_back"):
+        recent=next((j for j in rows if j["state"]==state),None)
+        if recent: retained.add(recent["id"])
+    work=cfg["workDir"]
+    ledger=work/"installed.json"
+    installed=read_json(ledger) if ledger.exists() else {}
+    if installed and (not DIGEST.fullmatch(installed.get("digest","")) or not TAG.fullmatch(installed.get("version",""))):
+        raise ValueError("invalid installed ledger")
+    now=int(time.time())
+    report={"dryRun":not apply,"candidates":[],"removed":[],"quarantined":[]}
+    # An interrupted cleanup is never silently deleted or replayed.
+    for path in work.glob(".prune-*"):
+        report["quarantined"].append(path.name)
+    if report["quarantined"] and apply: raise ValueError("inspect interrupted cleanup first")
+    _,_,mandatory=components(cfg["role"])
+    for j in rows:
+        if j["id"] in retained or j["digest"]==installed.get("digest") or now-j["updatedAt"]<days*86400:
+            continue
+        path=work/j["id"]
+        if not path.exists() and not path.is_symlink(): continue
+        size=history_tree_bytes(path)
+        if (path/"snapshot").exists():
+            tx.verify_snapshot_manifest(path/"snapshot",mandatory)
+        report["candidates"].append({"id":j["id"],"state":j["state"],"bytes":size})
+    if apply:
+        for candidate in report["candidates"]:
+            ident=candidate["id"]
+            path=work/ident
+            # Preserve the independent journal and the installed ledger.
+            # Rename to a distinct durable quarantine before unlinking.
+            if history_tree_bytes(path)!=candidate["bytes"]: raise ValueError("history changed after plan")
+            dest=work/(".prune-"+ident)
+            if dest.exists() or dest.is_symlink(): raise ValueError("cleanup destination exists")
+            os.rename(path,dest)
+            fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+            shutil.rmtree(dest)
+            fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+            report["removed"].append(ident)
+    return report
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--submit",help="root-only bootstrap: enqueue an already verified cached digest")
     parser.add_argument("--recover",help="root-only interrupted maintenance UUID")
+    parser.add_argument("--prune-history",action="store_true",help="dry-run terminal maintenance snapshot/stage retention")
+    parser.add_argument("--apply-prune",action="store_true")
+    parser.add_argument("--retention-days",type=int,default=30)
+    parser.add_argument("--keep-jobs",type=int,default=3)
     parser.add_argument("--recover-mode",choices=["verify","rollback"],default="verify")
     parser.add_argument("--confirm-rollback-data-loss",action="store_true")
     parser.add_argument("--confirm-maintenance",action="store_true")
     args=parser.parse_args()
-    if args.submit and args.recover:
-        parser.error("submit and recover are mutually exclusive")
-    if (args.submit or args.recover) and not args.confirm_maintenance:
+    if sum(bool(x) for x in (args.submit,args.recover,args.prune_history))>1:
+        parser.error("submit, recover and prune are mutually exclusive")
+    if args.apply_prune and not args.prune_history:
+        parser.error("apply-prune requires prune-history")
+    if (args.submit or args.recover or args.apply_prune) and not args.confirm_maintenance:
         parser.error("explicit maintenance confirmation required")
     if os.geteuid()!=0:
         raise ValueError("root runner required")
@@ -416,7 +503,7 @@ def main():
         try:
             fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
-            if args.submit or args.recover:
+            if args.submit or args.recover or args.prune_history:
                 raise ValueError("updater busy")
             return
         if args.submit:
@@ -424,6 +511,9 @@ def main():
             return
         if args.recover:
             recover_local(cfg,args.recover,args.recover_mode,args.confirm_rollback_data_loss,tx)
+            return
+        if args.prune_history:
+            print(json.dumps(prune_history(cfg,args.retention_days,args.keep_jobs,args.apply_prune,tx)))
             return
         jobs=[]
         for path in sorted(cfg["jobDir"].glob("*.json")):

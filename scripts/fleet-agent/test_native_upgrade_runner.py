@@ -73,3 +73,36 @@ class CompatibilityTest(unittest.TestCase):
         for a,b in [("2","4"),("4","3"),("4","4"),("4","5")]:
             with self.assertRaises(ValueError):
                 runner.check_upgrade_path("v0.1.0-fleet-beta."+a,"v0.1.0-fleet-beta."+b)
+
+
+class HistoryRetentionTest(unittest.TestCase):
+    def test_dry_run_and_protected_history(self):
+        import uuid
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder).resolve()
+            jobs=root/"jobs";jobs.mkdir()
+            work=root/"work";work.mkdir()
+            ids=[]
+            for i in range(6):
+                ident=str(uuid.uuid4());ids.append(ident)
+                timestamp=int(time.time())-(60-i)*86400
+                job={"id":ident,"digest":str(i)*64,"createdAt":timestamp,"updatedAt":timestamp,"state":"confirmed" if i==1 else "rejected"}
+                (jobs/(ident+".json")).write_text(json.dumps(job))
+                stage=work/ident/"stage";stage.mkdir(parents=True)
+                (stage/"payload").write_bytes(b"data")
+            (work/"installed.json").write_text(json.dumps({"digest":"0"*64,"version":"v0.1.0-fleet-beta.3"}))
+            cfg={"role":"agent","jobDir":jobs,"workDir":work}
+            with patch.object(runner,"read_json",side_effect=lambda p:json.loads(p.read_text())),patch.object(runner,"secure",side_effect=lambda p,**kw:p):
+                preview=runner.prune_history(cfg,30,3,False,MagicMock())
+                self.assertEqual([r["id"] for r in preview["candidates"]],[ids[2]])
+                self.assertTrue((work/ids[2]).exists())
+                result=runner.prune_history(cfg,30,3,True,MagicMock())
+                self.assertEqual(result["removed"],[ids[2]])
+                self.assertTrue((jobs/(ids[2]+".json")).exists())
+                self.assertTrue((work/ids[0]).exists())
+                self.assertTrue((work/ids[1]).exists())
+                self.assertTrue((work/ids[5]).exists())
+                self.assertEqual(runner.prune_history(cfg,30,3,False,MagicMock())["candidates"],[])
+                unknown=jobs/(ids[5]+".json")
+                j=json.loads(unknown.read_text());j["state"]="unknown";unknown.write_text(json.dumps(j))
+                with self.assertRaises(ValueError): runner.prune_history(cfg,30,3,True,MagicMock())
