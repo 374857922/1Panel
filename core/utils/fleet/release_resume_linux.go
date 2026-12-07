@@ -168,7 +168,7 @@ func RemoteResumeSupported(ctx context.Context,c *http.Client,ep AgentEndpoint)(
  resp,e:=c.Do(req);if e!=nil{return false,e};defer resp.Body.Close()
  if resp.StatusCode==204{return true,nil};if resp.StatusCode==404{return false,nil};return false,ErrReleaseInvalid
 }
-func RemoteResumeRelease(ctx context.Context,c *http.Client,ep AgentEndpoint,m ReleaseManifest,raw []byte,archive io.ReaderAt,progress func(int64,int64))error{
+func RemoteResumeRelease(ctx context.Context,c *http.Client,ep AgentEndpoint,m ReleaseManifest,raw []byte,archive io.ReaderAt,progress func(int64,int64)error)error{
  // Avoid mutating the shared HTTP client; chunk requests still use pinned
  // transport and a bounded per-request context.
  call:=func(method,path string,data []byte,digest string)(ReleaseTransferStatus,error){
@@ -182,7 +182,7 @@ func RemoteResumeRelease(ctx context.Context,c *http.Client,ep AgentEndpoint,m R
   return s,nil
  }
  s,e:=call(http.MethodPost,ReleaseResumePath,raw,"");if e!=nil{return e}
- if progress!=nil{progress(s.Offset,m.Size)}
+ if progress!=nil{if e=progress(s.Offset,m.Size);e!=nil{return e}}
  if s.Complete{return nil}
  for s.Offset<m.Size{
   offset:=s.Offset;data:=make([]byte,chunkLength(m,offset))
@@ -190,7 +190,7 @@ func RemoteResumeRelease(ctx context.Context,c *http.Client,ep AgentEndpoint,m R
   sum:=sha256.Sum256(data)
   s,e=call(http.MethodPut,ReleaseResumePath+"/"+m.SHA256+"/"+strconv.FormatInt(offset,10),data,hex.EncodeToString(sum[:]))
   if e!=nil||s.Offset!=offset+int64(len(data)){return ErrReleaseInvalid}
-  if progress!=nil{progress(s.Offset,m.Size)}
+  if progress!=nil{if e=progress(s.Offset,m.Size);e!=nil{return e}}
  }
  s,e=call(http.MethodPost,ReleaseResumePath+"/"+m.SHA256+"/finish",nil,"")
  if e!=nil||!s.Complete{return ErrReleaseInvalid};return nil

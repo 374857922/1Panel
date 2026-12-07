@@ -67,15 +67,21 @@ func(a API)executeReleaseDistribution(parent context.Context,t registry.Schedule
  // A complete rehash on the node proves an earlier import was durable.
  proof,qend:=context.WithTimeout(poll,30*time.Second)
  got,e:=fleet.RemoteReleaseProof(proof,client.Client,ep,m.SHA256);qend()
- if e==nil&&got.Revision==m.Revision&&got.Version==m.Version{state,code="confirmed","VERIFIED_PACKAGE_CACHED";return nil}
+ if e==nil&&got.Revision==m.Revision&&got.Version==m.Version{
+  if e=a.Store.RecordReleaseProgress(poll,t,"verified",m.Size,m.Size);e!=nil{return e}
+  state,code="confirmed","VERIFIED_PACKAGE_CACHED";return nil
+ }
  if poll.Err()!=nil{return nil}
  call,end:=context.WithTimeout(poll,15*time.Minute);defer end()
  supported,e:=fleet.RemoteResumeSupported(call,client.Client,ep)
  if e!=nil{return nil}
  if supported{
-  e=fleet.RemoteResumeRelease(call,client.Client,ep,m,raw,f,nil)
+  e=fleet.RemoteResumeRelease(call,client.Client,ep,m,raw,f,func(offset,total int64)error{return a.Store.RecordReleaseProgress(poll,t,"transferring",total,offset)})
  }else{e=fleet.RemoteImportRelease(call,client.Client,ep,m,raw,f)}
- if e==nil{state,code="confirmed","VERIFIED_PACKAGE_CACHED"}else{state,code="queued","RELEASE_TRANSFER_RETRY"}
+ if e==nil{
+  if e=a.Store.RecordReleaseProgress(poll,t,"verified",m.Size,m.Size);e!=nil{return e}
+  state,code="confirmed","VERIFIED_PACKAGE_CACHED"
+ }else{state,code="queued","RELEASE_TRANSFER_RETRY"}
  return nil
 }
 

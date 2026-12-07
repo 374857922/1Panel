@@ -75,6 +75,13 @@
             <el-table-column prop="priority" label="优先级" width="85" />
             <el-table-column prop="dependsOn" label="前置任务" min-width="130" show-overflow-tooltip />
             <el-table-column prop="state" label="任务状态" width="120" />
+            <el-table-column label="升级进度" min-width="180">
+                <template #default="{ row }">
+                    <el-progress v-if="row.totalBytes" :percentage="Math.min(100, Math.floor((row.acknowledgedBytes || 0) * 100 / row.totalBytes))" :status="row.state === 'confirmed' ? 'success' : undefined" />
+                    <span v-if="row.phase">{{ row.phase }}</span>
+                    <span v-if="row.totalBytes"> · {{ ((row.acknowledgedBytes || 0)/1048576).toFixed(1) }} / {{ (row.totalBytes/1048576).toFixed(1) }} MiB</span>
+                </template>
+            </el-table-column>
             <el-table-column prop="attempts" label="认领次数" width="100" />
             <el-table-column label="计划时间" min-width="170"><template #default="{ row }">{{ new Date(row.runAt).toLocaleString() }}</template></el-table-column>
             <el-table-column prop="code" label="结果代码" min-width="145" show-overflow-tooltip />

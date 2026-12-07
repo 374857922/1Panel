@@ -102,5 +102,6 @@ func coreMigrations() []*gormigrate.Migration {
 		migrations.AddFleetTaskDependencies,
 		migrations.AddFleetTaskCron,
 		migrations.AddFleetTaskGraph,
+		migrations.AddFleetReleaseProgress,
 	}
 }

@@ -86,6 +86,7 @@ func(a API)executeReleaseInstall(parent context.Context,t registry.ScheduledTask
   query,end:=context.WithTimeout(poll,12*time.Second)
   j,e:=fleet.RemoteUpgradeJob(query,client.Client,ep,req,false)
   if e==nil{
+   if e=a.Store.RecordReleaseProgress(poll,t,j.State,0,0);e!=nil{end();return e}
    switch j.State{
    case "rejected","rolled_back":
     end();state,code="rejected","UPDATER_"+j.State;return nil

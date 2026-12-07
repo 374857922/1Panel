@@ -464,7 +464,7 @@ export interface FleetScheduledTarget { nodeId: string; containerId?: string; bo
 export interface FleetScheduledTask {
     id: string; batchId: string; nodeId: string; containerId?: string; action: string; dependsOn?: string; priority?: number;
     actor: string; state: string; attempts: number; runAt: string; deadline: string;
-    code?: string; acknowledged: boolean; createdAt: string; finishedAt?: string;
+    code?: string; phase?: string; totalBytes?: number; acknowledgedBytes?: number; acknowledged: boolean; createdAt: string; finishedAt?: string;
 }
 export interface FleetScheduledRequest {
     requestId: string; action: string; targets: FleetScheduledTarget[]; runAt?: string; confirm?: boolean; sequential?: boolean; priority?: number;

@@ -59,6 +59,9 @@ type ScheduledTask struct{
  LeaseUntil *time.Time `json:"leaseUntil,omitempty"`
  LeaseToken string `gorm:"index;size:36" json:"-"`
  Code string `json:"code,omitempty"`
+ Phase string `json:"phase,omitempty"`
+ TotalBytes int64 `json:"totalBytes,omitempty"`
+ AcknowledgedBytes int64 `json:"acknowledgedBytes,omitempty"`
  Acknowledged bool `json:"acknowledged"`
  CreatedAt time.Time `json:"createdAt"`
  FinishedAt *time.Time `json:"finishedAt,omitempty"`
