@@ -23,9 +23,11 @@ class RunnerTest(unittest.TestCase):
             tx.verify_snapshot_manifest.return_value=(None,None,None,{"1panel-agent":{"sha256":"oldx"},"fleet-agent":{"sha256":"oldy"}})
             if rollback_fail: tx.rollback_upgrade.side_effect=OSError()
             service=lambda unit: {"LoadState":"not-found"} if unit=="1panel-core.service" else {"LoadState":"loaded","ActiveState":"active"}
+            original_json=runner.durable_json
             proc=MagicMock(stdout=json.dumps({"version":"v0.1.0-fleet-beta.3","revision":"b"*40}))
-            with patch.object(runner,"service_state",side_effect=service),patch.object(runner,"secure"),patch.object(runner,"stop_services"),patch.object(runner,"start_services"),patch.object(runner,"require_stopped"),patch.object(runner,"health",side_effect=[RuntimeError(),None] if fail else None),patch.object(runner.subprocess,"run",return_value=proc),patch.object(runner.os.path,"lexists",return_value=False):
-                runner.run_one(cfg,path,job,snap,tx)
+            with patch.object(runner,"service_state",side_effect=service),patch.object(runner,"secure"),patch.object(runner,"snapshot_catalog",return_value={}),patch.object(runner,"verify_live_catalog",return_value={}),patch.object(runner,"stop_services"),patch.object(runner,"start_services"),patch.object(runner,"require_stopped"),patch.object(runner,"health",side_effect=[RuntimeError(),None] if fail else None),patch.object(runner.subprocess,"run",return_value=proc),patch.object(runner.os.path,"lexists",return_value=False):
+                with patch.object(runner,"durable_json",side_effect=lambda p,value: None if p.name=="migration-check.json" else original_json(p,value)):
+                    runner.run_one(cfg,path,job,snap,tx)
             result=json.loads(path.read_text())
             self.assertEqual(result["state"],"unknown" if rollback_fail else "rolled_back" if fail else "confirmed")
             self.assertEqual(tx.apply_upgrade.call_count,1)
@@ -53,7 +55,7 @@ class RecoveryTest(unittest.TestCase):
             cfg={"role":"agent","jobDir":jobs,"workDir":work,"baseDir":root,"initialVersion":"v0.1.0-fleet-beta.3"}
             tx=MagicMock()
             tx.verify_snapshot_manifest.return_value=(None,None,None,{"1panel-agent":{"sha256":"oldx"},"fleet-agent":{"sha256":"oldy"}})
-            with patch.object(runner,"read_json",side_effect=lambda p:json.loads(p.read_text())),patch.object(runner,"secure",side_effect=lambda p,**kw:p),patch.object(runner,"service_state",return_value={"LoadState":"not-found"}),patch.object(runner,"stop_services"),patch.object(runner,"start_services"),patch.object(runner,"require_stopped"),patch.object(runner,"health"):
+            with patch.object(runner,"read_json",side_effect=lambda p:json.loads(p.read_text())),patch.object(runner,"secure",side_effect=lambda p,**kw:p),patch.object(runner,"snapshot_catalog",return_value={}),patch.object(runner,"verify_live_catalog",return_value={}),patch.object(runner,"service_state",return_value={"LoadState":"not-found"}),patch.object(runner,"stop_services"),patch.object(runner,"start_services"),patch.object(runner,"require_stopped"),patch.object(runner,"health"):
                 with self.assertRaises(ValueError): runner.recover_local(cfg,job_id,"rollback",False,tx)
                 tx.rollback_upgrade.assert_not_called()
                 ledger=work/"installed.json"
@@ -106,3 +108,36 @@ class HistoryRetentionTest(unittest.TestCase):
                 unknown=jobs/(ids[5]+".json")
                 j=json.loads(unknown.read_text());j["state"]="unknown";unknown.write_text(json.dumps(j))
                 with self.assertRaises(ValueError): runner.prune_history(cfg,30,3,True,MagicMock())
+
+
+class DatabaseCompatibilityTest(unittest.TestCase):
+    def test_real_sqlite_catalog_and_table_loss(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder).resolve()
+            dbdir=root/"1panel"/"db";dbdir.mkdir(parents=True)
+            db=dbdir/"core.db"
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE fleet_nodes(id TEXT PRIMARY KEY)")
+                conn.execute("INSERT INTO fleet_nodes VALUES ('existing')")
+            with patch.object(runner,"secure",side_effect=lambda p,**kw:p):
+                baseline={"core.db":runner.sqlite_catalog(db)}
+                with sqlite3.connect(db) as conn:
+                    conn.execute("CREATE TABLE fleet_new(id TEXT)")
+                cfg={"baseDir":root}
+                self.assertIn("fleet_new",runner.verify_live_catalog(cfg,baseline)["core.db"]["tables"])
+                with self.assertRaises(ValueError): runner.verify_live_catalog(cfg,baseline,exact=True)
+                with sqlite3.connect(db) as conn:
+                    conn.execute("DROP TABLE fleet_nodes")
+                with self.assertRaises(ValueError): runner.verify_live_catalog(cfg,baseline)
+    def test_local_timeline_persists_phase_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"job.json"
+            job={}
+            with patch.object(runner,"read_json",side_effect=lambda p:json.loads(p.read_text())):
+                runner.record(path,job,"preparing")
+                runner.record(path,job,"applying")
+                runner.record(path,job,"applying")
+                runner.record(path,job,"confirmed","OK")
+            self.assertEqual([e["state"] for e in json.loads(path.with_suffix(".events").read_text())],["preparing","applying","confirmed"])
+            self.assertEqual(json.loads(path.read_text())["state"],"confirmed")

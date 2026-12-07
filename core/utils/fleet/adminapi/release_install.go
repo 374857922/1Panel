@@ -128,3 +128,8 @@ func(a API)reconcileReleaseInstall(parent context.Context,t registry.ScheduledTa
  }
  return nil
 }
+
+func(a API)localReleaseEvents(c *gin.Context){
+ q,e:=localUpgradeQueue();if e!=nil{fail(c,503,"FLEET_UPDATER_UNAVAILABLE");return}
+ rows,e:=q.Events(c.Param("id"));if e!=nil{fail(c,409,"FLEET_UPDATER_EVENTS_UNAVAILABLE");return};ok(c,rows)
+}

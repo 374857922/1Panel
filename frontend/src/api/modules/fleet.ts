@@ -547,3 +547,6 @@ export const fleetRetireRelease = (digest: string) => http.postWithConfig(prefix
 export interface FleetReleaseEvent { id: number; actor: string; action: string; targetId: string; operationId: string; outcome?: string; createdAt: string }
 export const fleetReleaseTaskEvents = (id: string, before = 0) =>
     http.get<FleetReleaseEvent[]>(prefix + '/tasks/' + encodeURIComponent(id) + '/release-events', { before, limit: 100 }, cfg);
+
+export interface FleetLocalUpgradeEvent { state: string; code: string; at: number }
+export const fleetLocalUpgradeEvents = (id: string) => http.get<FleetLocalUpgradeEvent[]>(prefix + '/releases/local-jobs/' + encodeURIComponent(id) + '/events', {}, cfg);

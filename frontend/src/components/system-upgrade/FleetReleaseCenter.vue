@@ -67,8 +67,10 @@
             <el-table-column prop="version" label="目标版本" min-width="170" />
             <el-table-column prop="state" label="事务阶段" min-width="110" />
             <el-table-column prop="code" label="结果" show-overflow-tooltip min-width="150" />
+            <el-table-column label="事件" width="80"><template #default="{row}"><el-button link type="primary" :disabled="busy" @click="readLocalEvents(row.id)">查看</el-button></template></el-table-column>
             <el-table-column label="更新时间" min-width="170"><template #default="{row}">{{ new Date(row.updatedAt * 1000).toLocaleString() }}</template></el-table-column>
         </el-table>
+        <el-dialog v-model="localEventsVisible" append-to-body title="本机独立 Updater 事件记录" width="min(680px,95vw)"><el-table :data="localEvents" max-height="360"><el-table-column prop="state" label="阶段" /><el-table-column prop="code" label="结果" show-overflow-tooltip /><el-table-column label="本机时间" min-width="170"><template #default="{row}">{{ new Date(row.at * 1000).toLocaleString() }}</template></el-table-column></el-table><p v-if="!localEvents.length">旧版执行器或事件记录尚未产生；请结合事务状态检查。</p></el-dialog>
         <el-collapse v-if="!status?.updaterReady"><el-collapse-item title="旧版 Fleet Agent 单组件引导升级">
         <p>一次选择同一架构的节点，逐个升级，失败即停止。不会升级原生 Agent。执行依赖当前请求，关闭页面可能造成结果未确认。</p>
         <div class="toolbar">
@@ -89,7 +91,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetReleasePartials, fleetDownloadRelease, type FleetReleaseTransfer, type FleetReleasePartial, fleetReleaseRetention, fleetRetireRelease, type FleetReleaseRetention, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetReleasePartials, fleetDownloadRelease, type FleetReleaseTransfer, type FleetReleasePartial, fleetReleaseRetention, fleetRetireRelease, type FleetReleaseRetention, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetLocalUpgradeEvents, type FleetLocalUpgradeEvent, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{version:[string]}>();
 const busy = ref(false);
@@ -118,6 +120,9 @@ const installRequest = ref<{ id: string; digest: string; targets: string[] }>();
 const localRequest = ref<{ id: string; digest: string }>();
 const installBatch = ref('');
 const localJobs = ref<FleetUpgradeJob[]>([]);
+const localEvents = ref<FleetLocalUpgradeEvent[]>([]);
+const localEventsVisible = ref(false);
+const readLocalEvents = (id: string) => perform(async () => { localEvents.value = (await fleetLocalUpgradeEvents(id)).data; localEventsVisible.value = true; });
 const arch = ref('amd64');
 const checked = ref(false);
 const results = ref<FleetBatchOperationResult[]>([]);

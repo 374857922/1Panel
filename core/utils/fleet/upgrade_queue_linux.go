@@ -204,3 +204,22 @@ func(q UpgradeQueue) RetentionReferences()(string,map[string]bool,func(),error){
  for _,j:=range rows{if !j.terminal(){return fail(ErrReleaseInvalid)};refs[j.Digest]=true}
  return current,refs,func(){lock.Close()},nil
 }
+
+
+type UpgradeLocalEvent struct{
+ State string `json:"state"`
+ Code string `json:"code"`
+ At int64 `json:"at"`
+}
+func(q UpgradeQueue) Events(id string)([]UpgradeLocalEvent,error){
+ j,e:=q.Get(id);if e!=nil{return nil,e}
+ rows:=make([]UpgradeLocalEvent,0)
+ e=readFleetJSON(q.Dir,id+".events",&rows)
+ if os.IsNotExist(e){return rows,nil}
+ if e!=nil||len(rows)>128{return nil,ErrReleaseInvalid}
+ for _,r:=range rows{
+  copy:=j;copy.State=r.State;copy.Code=r.Code
+  if !copy.valid()||r.At<j.CreatedAt||r.At>j.UpdatedAt{return nil,ErrReleaseInvalid}
+ }
+ return rows,nil
+}

@@ -120,6 +120,7 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/releases/:digest/queue-install",a.queueReleaseInstall)
 	g.POST("/releases/:digest/local-install",a.queueLocalReleaseInstall)
 	g.GET("/releases/local-jobs",a.localReleaseJobs)
+	g.GET("/releases/local-jobs/:id/events",a.localReleaseEvents)
 	g.POST("/transfer/file",a.transferFile)
 	g.GET("/transfer/file/jobs/:id",a.fileJob)
 	g.POST("/transfer/file/jobs/:id/cancel",a.cancelFileJob)

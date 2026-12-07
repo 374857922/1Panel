@@ -198,6 +198,54 @@ def health(cfg, services, bins, expected, seconds=90):
 def record(path, job, state, code=""):
     job.update(state=state,code=code,updatedAt=int(time.time()))
     durable_json(path,job)
+    # Separate bounded timeline keeps beta.3's strict job schema compatible.
+    # The job record is authoritative; a diagnostic write must never turn
+    # an already-committed upgrade into a rollback.
+    try:
+        timeline=path.with_suffix(".events")
+        events=read_json(timeline) if timeline.exists() else []
+        if not isinstance(events,list) or len(events)>128:
+            raise ValueError("invalid maintenance timeline")
+        event={"state":state,"code":code,"at":job["updatedAt"]}
+        if not events or events[-1]["state"]!=state or events[-1]["code"]!=code:
+            durable_json(timeline,(events+[event])[-128:])
+    except (OSError,ValueError,TypeError,KeyError):
+        print("Fleet maintenance timeline write unavailable",file=sys.stderr)
+
+def sqlite_catalog(path):
+    secure(path,file=True)
+    deadline=time.monotonic()+60
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)) as conn:
+        conn.execute("PRAGMA query_only=ON")
+        conn.set_progress_handler(lambda: int(time.monotonic()>deadline),10000)
+        if conn.execute("PRAGMA quick_check(1)").fetchall()!=[("ok",)]:
+            raise ValueError("database integrity check failed")
+        rows=conn.execute("SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name LIMIT 10001").fetchall()
+        if len(rows)>10000: raise ValueError("database catalog too large")
+        return {"tables":sorted(row[1] for row in rows if row[0]=="table"),
+                "sha256":hashlib.sha256(json.dumps(rows,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()}
+
+def snapshot_catalog(dbs):
+    return {name:sqlite_catalog(item["path"]) for name,item in dbs.items()}
+
+def verify_live_catalog(cfg,baseline,exact=False):
+    dbdir=secure(cfg["baseDir"]/"1panel"/"db")
+    actual={}
+    for name,old in baseline.items():
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+\.db",name):
+            raise ValueError("invalid baseline database name")
+        new=sqlite_catalog(dbdir/name)
+        if not set(old["tables"])<=set(new["tables"]):
+            raise ValueError("migration removed an existing table; unreviewed schema change")
+        if exact and new!=old:
+            raise ValueError("rollback database schema differs from snapshot")
+        actual[name]=new
+    # Also inspect new databases rather than silently ignoring them.
+    for path in dbdir.glob("*.db"):
+        if path.name not in actual:
+            if exact: raise ValueError("unexpected database after rollback")
+            actual[path.name]=sqlite_catalog(path)
+    return actual
 
 def core_scheduler_idle(cfg):
     if cfg["role"]!="core":
@@ -220,7 +268,7 @@ def run_one(cfg,path,job,snap,tx):
     stopped = False
     snapshot_ready = False
     touched = False
-    committed = False
+    commit_attempted = False
     try:
         if type(job.get("createdAt")) is not int or not 0 <= time.time()-job["createdAt"] <= 120:
             raise ValueError("maintenance request expired")
@@ -259,7 +307,8 @@ def run_one(cfg,path,job,snap,tx):
         record(path,job,"snapshotting")
         check=lambda: require_stopped(services)
         snap.snapshot(cfg["baseDir"],backup,check=check,binaries=bins,mandatory=mandatory)
-        tx.verify_snapshot_manifest(backup,mandatory)
+        _,_,snapshot_dbs,_=tx.verify_snapshot_manifest(backup,mandatory)
+        baseline=snapshot_catalog(snapshot_dbs)
         snapshot_ready=True
         record(path,job,"applying")
         touched=True
@@ -268,14 +317,18 @@ def run_one(cfg,path,job,snap,tx):
         start_services(services)
         record(path,job,"verifying")
         health(cfg,services,bins,{name:item["sha256"] for name,item in staged.items()})
+        actual=verify_live_catalog(cfg,baseline)
+        durable_json(stage/"migration-check.json",{"before":baseline,"after":actual})
+        # A failed fsync after rename can mean the new ledger is already
+        # visible. Never cold-rollback once commit publication was attempted.
+        commit_attempted=True
         durable_json(ledger,{"version":target["version"],"revision":target["revision"],"digest":job["digest"]})
-        committed=True
         record(path,job,"confirmed","LOCAL_READINESS_VERIFIED")
     except Exception:
         # No raw exception paths/credentials in API-facing status. If the
         # snapshot cannot be restored safely, leave an explicit unknown job.
-        if committed:
-            record(path,job,"unknown","RESULT_PUBLICATION_FAILED")
+        if commit_attempted:
+            record(path,job,"unknown","COMMIT_OR_RESULT_PUBLICATION_UNCERTAIN")
         elif touched and snapshot_ready:
             try:
                 record(path,job,"rolling_back")
@@ -284,6 +337,7 @@ def run_one(cfg,path,job,snap,tx):
                 _,_,_,old=tx.verify_snapshot_manifest(backup,mandatory)
                 start_services(services)
                 health(cfg,services,bins,{name:item["sha256"] for name,item in old.items()})
+                verify_live_catalog(cfg,baseline,exact=True)
                 record(path,job,"rolled_back","NEW_RELEASE_FAILED_OLD_RESTORED")
             except Exception:
                 record(path,job,"unknown","ROLLBACK_REQUIRES_OPERATOR")
@@ -375,7 +429,8 @@ def recover_local(cfg,job_id,mode,allow_data_loss,tx):
     if version_key(installed["version"])>=version_key(target):
         raise ValueError("committed or newer release cannot use interrupted rollback")
     backup=secure(work/"snapshot",private=True)
-    _,_,_,old=tx.verify_snapshot_manifest(backup,mandatory)
+    _,_,dbs,old=tx.verify_snapshot_manifest(backup,mandatory)
+    baseline=snapshot_catalog(dbs)
     if set(old)!={b.name for b in bins}:
         raise ValueError("snapshot role or binary set changed")
     # The operator must first preserve current data independently. Only a
@@ -388,6 +443,7 @@ def recover_local(cfg,job_id,mode,allow_data_loss,tx):
         tx.rollback_upgrade(backup,cfg["baseDir"],check=lambda:require_stopped(services),binaries=bins,mandatory=mandatory)
         start_services(services)
         health(cfg,services,bins,{name:item["sha256"] for name,item in old.items()})
+        verify_live_catalog(cfg,baseline,exact=True)
         record(path,job,"rolled_back","RECOVERED_COLD_SNAPSHOT")
     except Exception:
         record(path,job,"unknown","RECOVERY_FAILED")
