@@ -191,3 +191,16 @@ func(q UpgradeQueue) InstalledVersion()(string,error){
  n,e:=CompareReleaseTags(ledger.Version,q.InitialVersion);if e!=nil||n<0{return "",ErrReleaseInvalid}
  return ledger.Version,nil
 }
+
+
+// Retention shares the root runner's exclusive lock. Protect every local
+// job digest, including terminal receipts; unknown jobs block cleanup.
+func(q UpgradeQueue) RetentionReferences()(string,map[string]bool,func(),error){
+ lock,e:=releaseLock(q.Dir);if e!=nil{return "",nil,nil,e}
+ fail:=func(err error)(string,map[string]bool,func(),error){lock.Close();return "",nil,nil,err}
+ current,e:=q.InstalledVersion();if e!=nil{return fail(e)}
+ rows,e:=q.List();if e!=nil{return fail(e)}
+ refs:=map[string]bool{}
+ for _,j:=range rows{if !j.terminal(){return fail(ErrReleaseInvalid)};refs[j.Digest]=true}
+ return current,refs,func(){lock.Close()},nil
+}

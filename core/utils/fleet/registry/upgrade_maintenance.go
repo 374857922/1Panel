@@ -1,5 +1,5 @@
 package registry
-import "context"
+import ("context";"encoding/json")
 
 // Read-only early check; the independent runner repeats it with Core stopped.
 func(m *Management) UpgradeSchedulerIdle(ctx context.Context)error{
@@ -12,4 +12,20 @@ func(m *Management) UpgradeSchedulerIdle(ctx context.Context)error{
   if count!=0{return ErrStateConflict}
  }
  return nil
+}
+
+
+// Keep all unresolved distribution/install references, including acknowledged
+// unknown outcomes. No reliance on SQL JSON extensions or untrusted paths.
+func(m *Management) ReleaseTaskReferences(ctx context.Context)(map[string]bool,error){
+ var rows []ScheduledTask
+ e:=m.store.db.WithContext(ctx).Where("action IN ? AND state IN ?",[]string{"release.distribute","release.install"},[]string{"queued","claimed","dispatching","unknown"}).Limit(4097).Find(&rows).Error
+ if e!=nil{return nil,e};if len(rows)>4096{return nil,ErrStateConflict}
+ refs:=map[string]bool{}
+ for _,t:=range rows{
+  var p NativeTaskReference
+  if _,e=CanonicalNativeTaskReference(t.Action,t.Body);e!=nil||json.Unmarshal(t.Body,&p)!=nil{return nil,ErrInvalidInput}
+  refs[p.Digest]=true
+ }
+ return refs,nil
 }

@@ -34,6 +34,12 @@
             <el-table-column label="清理" width="100"><template #default="{row}"><el-button link type="danger" :disabled="busy || row.busy" @click="discardPartial(row.digest)">清除</el-button></template></el-table-column>
         </el-table>
         <h4>已验证升级包</h4>
+        <el-button v-if="status?.updaterReady" :disabled="busy" @click="loadRetention">检查升级包引用与清理条件</el-button>
+        <el-table v-if="retention.length" :data="retention" max-height="180">
+            <el-table-column prop="manifest.version" label="版本" min-width="180" />
+            <el-table-column label="保护原因"><template #default="{row}">{{ row.protected ? row.reason : '可清理' }}</template></el-table-column>
+            <el-table-column label="操作" width="110"><template #default="{row}"><el-button link type="danger" :disabled="busy || row.protected" @click="retire(row.manifest.sha256)">清理缓存</el-button></template></el-table-column>
+        </el-table>
         <el-table :data="status?.releases || []" highlight-current-row row-key="sha256" max-height="200" @current-change="selectRelease">
             <el-table-column prop="version" label="版本" min-width="180" />
             <el-table-column prop="revision" label="构建提交" show-overflow-tooltip />
@@ -83,7 +89,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetReleasePartials, fleetDownloadRelease, type FleetReleaseTransfer, type FleetReleasePartial, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
+import { fleetReleaseStatus, fleetOnlineReleases, fleetBeginReleaseUpload, fleetUploadReleaseChunk, fleetFinishReleaseUpload, fleetDiscardReleaseUpload, fleetReleasePartials, fleetDownloadRelease, type FleetReleaseTransfer, type FleetReleasePartial, fleetReleaseRetention, fleetRetireRelease, type FleetReleaseRetention, fleetCachedAgentUpgrade, fleetQueueReleaseDistribution, fleetQueueReleaseInstall, fleetQueueLocalUpgrade, fleetLocalUpgradeJobs, fleetResourceInventory, type FleetUpgradeJob, type FleetReleaseStatus, type FleetReleaseManifest, type FleetOnlineRelease, type FleetResourceNode, type FleetBatchOperationResult } from '@/api/modules/fleet';
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{version:[string]}>();
 const busy = ref(false);
@@ -97,6 +103,12 @@ const manifest = ref<File>();
 const archive = ref<File>();
 const uploadState = ref<FleetReleaseTransfer>();
 const partials = ref<FleetReleasePartial[]>([]);
+const retention = ref<FleetReleaseRetention[]>([]);
+const loadRetention = () => perform(async () => { retention.value = (await fleetReleaseRetention()).data; });
+async function retire(digest: string) {
+    try { await ElMessageBox.confirm("只删除本机旧版缓存，保留签名版本记录？后端将再次检查任务引用。", "清理升级包", { type: "warning" }); } catch { return; }
+    await perform(async () => { await fleetRetireRelease(digest); selected.value = undefined; retention.value = []; await readStatus(); });
+}
 const nodes = ref<FleetResourceNode[]>([]);
 const targets = ref<string[]>([]);
 const distributionTargets = ref<string[]>([]);

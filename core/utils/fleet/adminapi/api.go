@@ -103,6 +103,8 @@ func (a API) Register(g *gin.RouterGroup){
 	g.POST("/batch/native",a.batchNative)
 	g.POST("/batch/agent/upgrade",a.batchAgentUpgrade)
 	g.GET("/releases",a.releaseStatus)
+	g.GET("/releases/retention",a.releaseRetention)
+	g.POST("/releases/:digest/retire",a.retireRelease)
 	g.GET("/releases/online",a.onlineReleases)
 	g.POST("/releases/upload",a.uploadRelease)
 	g.GET("/releases/partials",a.releasePartials)
@@ -139,7 +141,7 @@ func (a API) guard(c *gin.Context){
 	// Local installation is exclusive with managed writes and workers.
 	// Read-only Fleet views (including job status) remain accessible.
 	if c.Request.Method!=http.MethodGet{
-		if strings.HasSuffix(c.FullPath(),"/:digest/local-install"){
+		if strings.HasSuffix(c.FullPath(),"/:digest/local-install")||strings.HasSuffix(c.FullPath(),"/:digest/retire"){
 			if !coreMaintenanceGate.TryLock(){fail(c,409,"FLEET_MANAGEMENT_BUSY");return}
 			defer coreMaintenanceGate.Unlock()
 		}else{

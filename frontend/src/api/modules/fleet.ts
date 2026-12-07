@@ -539,3 +539,7 @@ export const fleetDiscardReleaseUpload = (digest: string) =>
 
 export interface FleetReleasePartial { digest: string; version: string; size: number; offset: number; busy: boolean }
 export const fleetReleasePartials = () => http.get<FleetReleasePartial[]>(prefix + '/releases/partials', {}, cfg);
+
+export interface FleetReleaseRetention { manifest: FleetReleaseManifest; protected: boolean; reason: string }
+export const fleetReleaseRetention = () => http.get<FleetReleaseRetention[]>(prefix + '/releases/retention', {}, cfg);
+export const fleetRetireRelease = (digest: string) => http.postWithConfig(prefix + '/releases/' + encodeURIComponent(digest) + '/retire', { confirm: true }, cfg);
