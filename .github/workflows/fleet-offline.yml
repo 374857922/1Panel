@@ -113,14 +113,23 @@ jobs:
         run: |
           set -eu
           if [ -z "$SIGNING_KEY" ]; then
-            echo "::notice::No release signing key configured; uploading verified bootstrap artifact only. Local signing is documented."
-            exit 0
+            echo "::error::Missing FLEET_RELEASE_SIGNING_KEY; beta.3 release requires a signing key."
+            exit 1
           fi
           umask 077
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
           (cd core && go run ./cmd/fleet-release -key "$key" -version v0.1.0-fleet-beta.3 -revision "$GITHUB_SHA" -archive "../dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz" -out ../dist/fleet-release.json)
+          scratch=$(mktemp -d)
+          trap 'rm -f "$key"; rm -rf "$scratch"' EXIT
+          openssl pkey -in "$key" -pubout -outform DER | tail -c 32 > "$scratch/release.pub"
+          test "$(wc -c < "$scratch/release.pub")" -eq 32
+          printf 'Release public key SHA256: '
+          sha256sum "$scratch/release.pub" | cut -d ' ' -f1
+          mkdir -m 700 "$scratch/cache"
+          archive="$PWD/dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz"
+          (cd core && go run ./cmd/fleet-updater -cache "$scratch/cache" -pubkey-file "$scratch/release.pub" -manifest ../dist/fleet-release.json -archive "$archive" import)
       - uses: actions/upload-artifact@v4
         with:
           name: 1panel-fleet-linux-all-offline
@@ -179,8 +188,8 @@ jobs:
         run: |
           set -eu
           if [ ! -s dist/fleet-release.json ]; then
-            echo "::notice::Unsigned bootstrap artifact only; no Release or Tag published."
-            exit 0
+            echo "::error::No signed manifest; refusing beta.3 publication."
+            exit 1
           fi
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           archive="dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz"
