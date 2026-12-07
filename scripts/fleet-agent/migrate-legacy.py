@@ -19,7 +19,7 @@ from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TARGET = "v0.1.1-fleet-beta.4"
+TARGET = "v0.1.2-fleet-beta.4"
 TRUST = "e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391"
 HEX = re.compile(r"[0-9a-f]{64}")
 PY = "/usr/bin/python3"
@@ -468,6 +468,24 @@ def migrate(a):
     snap = load(HERE, "native-upgrade-snapshot")
     tx = load(HERE, "native-upgrade-transaction")
     installer = load(HERE, "install-updater")
+    if a.doctor:
+        absent_updater(runner)
+        if os.path.lexists(HOST_MARKER):
+            raise ValueError("previous migration reservation exists; inspect it")
+        base, port, legacy = discover(runner, a.base_dir, a.core_port)
+        role, services, bins, mandatory = layout(runner, base, port)
+        cfg = {"role": role, "baseDir": base, "corePort": port}
+        source = inventory(tx, runner, base, bins)
+        runner.health(cfg, services, bins, source["binaries"])
+        runner.core_scheduler_idle(cfg)
+        print(json.dumps({"state": "legacy_layout_verified", "role": role,
+                          "baseDir": str(base), "corePort": port,
+                          "legacyVersion": legacy, "target": TARGET,
+                          "source": source, "requiresSignedBundle": True,
+                          "requiresCloneAcceptance": True}, indent=2))
+        return
+    if not a.work:
+        raise ValueError("--work is required except for --doctor")
     work = protected(a.work, private=True)
     if not a.status:
         if not all((a.public_key, a.archive, a.manifest, a.sha256)):
@@ -582,7 +600,7 @@ def migrate(a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--work", type=Path)
     for name in ("archive", "manifest", "public-key"):
         p.add_argument("--" + name, type=Path)
     p.add_argument("--sha256")
@@ -592,6 +610,7 @@ def main():
     action.add_argument("--apply", action="store_true")
     action.add_argument("--recover", choices=("rollback", "provision", "restart"))
     action.add_argument("--status", action="store_true")
+    action.add_argument("--doctor", action="store_true", help="inspect legacy host without staging or stopping services")
     p.add_argument("--confirm-rollback-data-loss", action="store_true")
     p.add_argument("--review", type=Path)
     mode = p.add_mutually_exclusive_group()

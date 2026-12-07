@@ -483,7 +483,7 @@ Updater 自身升级仍是受控本地 root 维护，参见 [BETA4_RELEASE.md](B
 
 ## 10. 旧 dev 安装的自动冷迁移桥（目标修复版）
 
-新增 `scripts/fleet-agent/migrate-legacy.py`，从可信的新源码 checkout 获取本脚本及同目录依赖（不要执行未经验证的下载文件）。目标固定为已经签名的 v0.1.1-fleet-beta.4，复用其独立 verifier。仅支持标准的 systemd 原生布局、已运行的服务、无旧 Updater 的安装。不能把 `v2.5.1 dev` 冒充 beta.4，也不能用于任意未知布局。请将可信源码和下载资产复制到 root 所有、父目录不可被其他用户写入的目录；每次使用独立空白 0700 work 目录。先在隔离克隆集群上执行默认只读预检（会写入工作目录），然后用实际克隆验证过的 `plan.json` 作为 `--review`，不得在生产首次试错。
+新增 `scripts/fleet-agent/migrate-legacy.py`，从可信的新源码 checkout 获取本脚本及同目录依赖（不要执行未经验证的下载文件）。本版目标固定为 v0.1.2-fleet-beta.4（仅使用正式签名资产），复用其独立 verifier。仅支持标准的 systemd 原生布局、已运行的服务、无旧 Updater 的安装。不能把 `v2.5.1 dev` 冒充 beta.4，也不能用于任意未知布局。请将可信源码和下载资产复制到 root 所有、父目录不可被其他用户写入的目录；每次使用独立空白 0700 work 目录。先在隔离克隆集群上执行默认只读预检（会写入工作目录），然后用实际克隆验证过的 `plan.json` 作为 `--review`，不得在生产首次试错。
 
 ```bash
 install -d -m 700 /root/fleet-legacy-plan
@@ -500,6 +500,8 @@ python3 /root/trusted-source/scripts/fleet-agent/migrate-legacy.py \
 
 
 ### 10.1 自动识别与中断恢复
+
+`python3 migrate-legacy.py --doctor` 可在可信源码目录内只读探测旧版真实布局，不下载资产、不停止服务。
 
 新版桥默认从运行中的 Native Agent/Core 打开的 SQLite 文件识别实际 InstallDir，从 core.db 的 ServerPort 读取端口，从 1pctl 和 SystemVersion 获取旧版本。可省略 --base-dir 和 --core-port；显式参数必须与运行实例一致。若 dev app.yaml 与 1pctl 不一致则拒绝迁移，不猜测、不改写凭据。启动新版后再次核对实际打开的数据库路径。
 

@@ -79,6 +79,8 @@ class CompatibilityTest(unittest.TestCase):
         runner.check_upgrade_path("v0.1.0-fleet-beta.2","v0.1.0-fleet-beta.3")
         runner.check_upgrade_path("v0.1.0-fleet-beta.3","v0.1.0-fleet-beta.4")
         runner.check_upgrade_path("v0.1.0-fleet-beta.4","v0.1.1-fleet-beta.4")
+        runner.check_upgrade_path("v0.1.1-fleet-beta.4","v0.1.2-fleet-beta.4")
+        with self.assertRaises(ValueError): runner.check_upgrade_path("v0.1.0-fleet-beta.4","v0.1.2-fleet-beta.4")
         for a,b in [("v0.1.1-fleet-beta.4","v0.1.0-fleet-beta.4"),("v0.1.0-fleet-beta.3","v0.1.1-fleet-beta.4"),("v0.1.1-fleet-beta.4","v0.1.1-fleet-beta.4")]:
             with self.assertRaises(ValueError):
                 runner.check_upgrade_path(a,b)
