@@ -131,6 +131,17 @@ func (a API) guard(c *gin.Context){
 	}
 	if c.Request.Method!=http.MethodGet && c.Request.URL.RawQuery!=""{fail(c,400,"FLEET_INVALID_INPUT");return}
 	c.Set("fleet.actor",actor)
+	// Local installation is exclusive with managed writes and workers.
+	// Read-only Fleet views (including job status) remain accessible.
+	if c.Request.Method!=http.MethodGet{
+		if strings.HasSuffix(c.FullPath(),"/:digest/local-install"){
+			if !coreMaintenanceGate.TryLock(){fail(c,409,"FLEET_MANAGEMENT_BUSY");return}
+			defer coreMaintenanceGate.Unlock()
+		}else{
+			release,e:=enterFleetWork();if e!=nil{fail(c,503,"FLEET_MAINTENANCE_PENDING");return}
+			defer release()
+		}
+	}
 	budget:=10*time.Second
 	if strings.HasSuffix(c.FullPath(),"/inventory/apps")||strings.HasSuffix(c.FullPath(),"/inventory/backups"){budget=45*time.Second}
 	if strings.Contains(c.FullPath(),"/backups/policies/:policy/"){budget=45*time.Second}

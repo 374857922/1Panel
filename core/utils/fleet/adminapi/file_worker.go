@@ -18,15 +18,13 @@ func (a API) RunFileWorker(ctx context.Context, report func(error)) {
 		return
 	}
 	for ctx.Err() == nil {
-		err := a.Store.ExpireFileJobs(ctx)
-		if err == nil {
-			var job registry.FileJob
-			job, err = a.Store.ClaimFileJob(ctx)
-			if err == nil {
-				err = a.executeFileJob(ctx, job)
-			}
-		}
-		if err != nil && !errors.Is(err, registry.ErrNotFound) && ctx.Err() == nil && report != nil {
+		err := func()error{
+			release,e:=enterFleetWork();if e!=nil{return e};defer release()
+			if e=a.Store.ExpireFileJobs(ctx);e!=nil{return e}
+			job,e:=a.Store.ClaimFileJob(ctx);if e!=nil{return e}
+			return a.executeFileJob(ctx,job)
+		}()
+		if err != nil && !errors.Is(err, registry.ErrNotFound) && !errors.Is(err,registry.ErrStateConflict) && ctx.Err() == nil && report != nil {
 			report(err)
 		}
 		timer := time.NewTimer(3 * time.Second)

@@ -42,9 +42,13 @@ func(a API) RunTaskScheduler(ctx context.Context,report func(error)){
   wg.Add(1)
   go func(){defer wg.Done()
    for ctx.Err()==nil{
-    err:=a.Store.ExpireScheduledTasks(ctx)
-    if err==nil{e:=a.Store.MaterializeTaskPolicy(ctx);if e!=nil&&!errors.Is(e,registry.ErrNotFound)&&!errors.Is(e,registry.ErrStateConflict){err=e}}
-    if err==nil{var t registry.ScheduledTask;t,err=a.Store.ClaimScheduledTask(ctx);if err==nil{err=a.executeScheduledTask(ctx,t)}}
+    err:=func()error{
+     release,e:=enterFleetWork();if e!=nil{return e};defer release()
+     if e=a.Store.ExpireScheduledTasks(ctx);e!=nil{return e}
+     e=a.Store.MaterializeTaskPolicy(ctx);if e!=nil&&!errors.Is(e,registry.ErrNotFound)&&!errors.Is(e,registry.ErrStateConflict){return e}
+     t,e:=a.Store.ClaimScheduledTask(ctx);if e!=nil{return e}
+     return a.executeScheduledTask(ctx,t)
+    }()
     if err!=nil&&!errors.Is(err,registry.ErrNotFound)&&!errors.Is(err,registry.ErrStateConflict)&&ctx.Err()==nil&&report!=nil{report(err)}
     timer:=time.NewTimer(2*time.Second);select{case <-ctx.Done():timer.Stop();return;case <-timer.C:}
    }

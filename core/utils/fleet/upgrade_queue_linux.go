@@ -151,3 +151,12 @@ func RemoteUpgradeJob(ctx context.Context,client *http.Client,ep AgentEndpoint,r
  if e!=nil||len(body)>8192||decodeReleaseJSON(body,&j)!=nil||!j.valid()||j.ID!=req.ID||j.Digest!=req.Digest{return UpgradeJob{},ErrReleaseInvalid}
  return j,nil
 }
+
+
+// Nonterminal jobs, including unknown, keep maintenance closed across
+// process restart. Invalid/missing state is not interpreted as idle.
+func(q UpgradeQueue) MaintenancePending()(bool,error){
+ rows,e:=q.List();if e!=nil{return true,e}
+ for _,j:=range rows{if !j.terminal(){return true,nil}}
+ return false,nil
+}

@@ -136,6 +136,7 @@ func run()error{
 		ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 		defer stop()
 		handler:=fleet.WrapAgentLeafRenewal(p,check,fleet.AgentHandlerWithPanelProxy(p,check,docker,panel,upgrade),reloader)
+		var maintenanceCache *fleet.ReleaseCache
 		if *releaseDir!=""{
 			if *releaseDir==*dir||*releaseDir==*taskDir||*releaseDir==*renewalDir{return errors.New("release directory must be separate")}
 			pub,e:=fleet.LoadUpdatePublicKey(*updateKeyFile);if e!=nil{return e}
@@ -143,7 +144,7 @@ func run()error{
 			if _,e=cache.List();e!=nil{fmt.Fprintln(os.Stderr,"Fleet release cache unavailable; package import will fail closed:",e)}
 			handler=fleet.WrapReleaseImport(p,check,handler,cache)
 			handler=fleet.WrapReleaseResume(p,check,handler,cache)
-			if fleet.Env("UPDATER_ENABLED")=="true"{handler=fleet.WrapUpgradeQueue(p,check,handler,cache)}
+			if fleet.Env("UPDATER_ENABLED")=="true"{handler=fleet.WrapUpgradeQueue(p,check,handler,cache);maintenanceCache=&cache}
 		}
 		if *requireLease{
 			gate,e:=fleet.NewAuthorizationLeaseGate(p)
@@ -151,6 +152,7 @@ func run()error{
 			handler=fleet.WrapAsyncDockerTaskJournal(ctx,p,check,handler,journal,gate)
 			handler=fleet.WrapAuthorizationLeases(p,check,handler,gate)
 		}else{handler=fleet.WrapDockerTaskJournal(p,check,handler,journal)}
+		if maintenanceCache!=nil{handler=fleet.WrapUpgradeMaintenance(handler,*maintenanceCache,journal)}
 		server:=&http.Server{TLSConfig:cfg,Handler:handler,ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Minute,WriteTimeout:30*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16<<10}
 		done:=make(chan struct{})
 		go func(){
