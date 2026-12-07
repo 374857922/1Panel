@@ -173,3 +173,7 @@ If pairing import succeeded but service startup failed (for example, the overlay
 See [offline component packaging and dependency installation](OFFLINE.md). The manual workflow builds actual frontend/Core/native Agent/Fleet binaries; requires verified KVM hashes; it does not upload test-only fixtures or claim a complete first-install bundle. The dependency helper supports explicit local APT/DNF/YUM/Zypper installation of missing CLI packages only.
 
 The Fleet Agent rolling updater now verifies live architecture, capabilities and native 1Panel version before dispatch and after restart. It stops a batch if the native version or expected capabilities change, serializes rolling batches in a Core process, and does not rewrite a node already at the requested Fleet version. It does not yet upgrade native Agent/Core binaries or migrate databases. Local cached-image platform checks are read-only. See TEST_PLAN.md for the mixed-host evidence command. `sh scripts/fleet-agent/selinux-diagnose.sh` reports local status and label mismatches without applying policy or exposing audit records to Core.
+
+## beta.4 中文安装与迁移
+
+- [beta.4 完整部署与迁移手册](BETA4_DEPLOY_ZH.md)：全新主控、子节点、纯内网、早期版本冷迁移及回滚。

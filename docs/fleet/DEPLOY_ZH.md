@@ -1,5 +1,7 @@
 # 1Panel Fleet 完整离线部署指南（不依赖官方安装脚本）
 
+> beta.4 请优先阅读 [新版完整部署与迁移手册](BETA4_DEPLOY_ZH.md)。下文为历史构建说明，旧版本直接覆盖升级不属于已验证迁移路径。
+
 本离线包内置 `1panel-core`（含优化后的最新前端）、`1panel-agent`、`fleet-agent`、`fleet-ca`、`1panel-core.service`、`1panel-agent.service`、`fleet-agent.service` 以及一键独立安装脚本 `install-standalone.sh`。
 
 - **全新空白 Linux 服务器**：无需联网、无需先装官方原版 1Panel，直接一条命令安装。
