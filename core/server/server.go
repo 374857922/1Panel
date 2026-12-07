@@ -78,7 +78,7 @@ func Start() {
 	}
 	server := &http.Server{
 		Addr:              global.CONF.Conn.BindAddress + ":" + global.CONF.Conn.Port,
-		Handler:           rootRouter,
+		Handler:           wrapFleetNativeMaintenance(rootRouter),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       600 * time.Second,
 		WriteTimeout:      600 * time.Second,

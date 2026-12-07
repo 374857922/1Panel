@@ -160,3 +160,16 @@ func(q UpgradeQueue) MaintenancePending()(bool,error){
  for _,j:=range rows{if !j.terminal(){return true,nil}}
  return false,nil
 }
+
+
+// AcquireManagementRead shares the independent runner's directory lock.
+// Holding it until the handler/worker returns prevents the root CLI and
+// timer from starting maintenance while that synchronous operation runs.
+func(q UpgradeQueue) AcquireManagementRead()(func(),error){
+ if e:=checkCADirectory(q.Dir);e!=nil{return nil,e}
+ f,e:=os.Open(q.Dir);if e!=nil{return nil,e}
+ if e=syscall.Flock(int(f.Fd()),syscall.LOCK_SH|syscall.LOCK_NB);e!=nil{f.Close();return nil,e}
+ active,e:=q.MaintenancePending()
+ if active||e!=nil{f.Close();return nil,ErrReleaseInvalid}
+ return func(){f.Close()},nil
+}

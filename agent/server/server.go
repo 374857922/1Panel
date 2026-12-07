@@ -126,7 +126,7 @@ func Start() {
 	rootRouter := router.Routers()
 
 	server := &http.Server{
-		Handler: rootRouter,
+		Handler: wrapNativeMaintenance(rootRouter),
 	}
 
 	if global.CONF.Base.Mode != "stable" {

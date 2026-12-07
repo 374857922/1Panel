@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/1Panel-dev/1Panel/core/global"
@@ -48,3 +49,5 @@ func startFleetMonitor(ctx context.Context){
 	go a.RunNativeReconciler(ctx,func(error){global.LOG.Warnf("Fleet native task reconciliation failed")})
 	go a.RunFileWorker(ctx, func(err error) { global.LOG.Warnf("Fleet file job worker failed: %v", err) })
 }
+
+func wrapFleetNativeMaintenance(h http.Handler)http.Handler{return adminapi.WrapNativeCoreMaintenance(h)}
