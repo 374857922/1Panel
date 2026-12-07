@@ -35,6 +35,36 @@ class LegacyBridgeTest(unittest.TestCase):
                     bridge.reserve_host(marker, Path("/root/second"), write)
             write.assert_called_once_with(marker / "work.json", {"work": "/root/first"})
 
+    def test_literal_control_never_evaluates_shell(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "1pctl"
+            with patch.object(bridge, "protected", return_value=path):
+                path.write_text("BASE_DIR='/opt'\nORIGINAL_PORT=18080\nORIGINAL_PASSWORD=secret\n")
+                self.assertEqual(bridge.literal_control(path), {"BASE_DIR": "/opt", "ORIGINAL_PORT": "18080"})
+                path.write_text("BASE_DIR=$(touch /tmp/bad)\n")
+                with self.assertRaisesRegex(ValueError, "nonliteral"):
+                    bridge.literal_control(path)
+                path.write_text("BASE_DIR=/opt\nBASE_DIR=/other\n")
+                with self.assertRaisesRegex(ValueError, "duplicate"):
+                    bridge.literal_control(path)
+
+    def test_discovery_rejects_stale_base_and_port(self):
+        runner = Mock()
+        runner.service_state.return_value = {"LoadState": "loaded"}
+        with patch.object(bridge, "live_database", side_effect=[Path("/srv/1panel/db/agent.db"), Path("/srv/1panel/db/core.db")]), patch.object(bridge, "literal_control", return_value={"BASE_DIR": "/opt"}):
+            with self.assertRaisesRegex(ValueError, "BASE_DIR differs"):
+                bridge.discover(runner, None, None)
+        with patch.object(bridge, "live_database", side_effect=[Path("/srv/1panel/db/agent.db"), Path("/srv/1panel/db/core.db")]), patch.object(bridge, "literal_control", return_value={"BASE_DIR": "/srv", "ORIGINAL_PORT": "18080"}), patch.object(bridge, "read_settings", return_value={"ServerPort": "18081"}):
+            with self.assertRaisesRegex(ValueError, "port differs"):
+                bridge.discover(runner, None, None)
+
+    def test_recovery_phase_fences(self):
+        bridge.recovery_state("applying", "rollback")
+        bridge.recovery_state("provisioning", "provision")
+        for phase, mode in (("provisioning", "rollback"), ("local_verified", "rollback"), ("applying", "provision")):
+            with self.assertRaisesRegex(ValueError, "not permitted"):
+                bridge.recovery_state(phase, mode)
+
     def test_role_specific_provisioning(self):
         for role, port in (("core", 18080), ("agent", 0)):
             args = bridge.provision_args(Path("/root/stage"), {"role": role, "baseDir": Path("/opt"), "corePort": port}, Path("/root/key"))
