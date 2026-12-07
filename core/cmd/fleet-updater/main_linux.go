@@ -27,7 +27,7 @@ func run()error{
  manifest:=flag.String("manifest","","signed fleet-release.json for import")
  archive:=flag.String("archive","","universal archive for import")
  flag.Parse()
- if flag.NArg()!=1{return errors.New("usage: fleet-updater -cache DIR -pubkey-file KEY [flags] import|list|stage")}
+ if flag.NArg()!=1{return errors.New("usage: fleet-updater -cache DIR -pubkey-file KEY [flags] import|list|stage|stage-updater")}
  pub,e:=fleet.LoadUpdatePublicKey(*keyPath);if e!=nil{return e}
  cache:=fleet.ReleaseCache{Dir:*cacheDir,PublicKey:pub}
  ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM);defer cancel()
@@ -39,6 +39,9 @@ func run()error{
   raw,e:=io.ReadAll(io.LimitReader(mf,fleet.MaxReleaseManifest+1));mf.Close();if e!=nil{return e}
   f,e:=os.Open(*archive);if e!=nil{return e};defer f.Close()
   m,e:=cache.Import(ctx,raw,f);if e!=nil{return e};return json.NewEncoder(os.Stdout).Encode(m)
+ case "stage-updater":
+  m,e:=cache.StageUpdaterRelease(ctx,*digest,runtime.GOARCH,*dest);if e!=nil{return e}
+  return json.NewEncoder(os.Stdout).Encode(map[string]any{"state":"verified_updater_staged","version":m.Version,"revision":m.Revision,"arch":runtime.GOARCH,"installed":false})
  case "stage":
   m,e:=cache.StageNativeRelease(ctx,*digest,runtime.GOARCH,*dest);if e!=nil{return e}
   return json.NewEncoder(os.Stdout).Encode(map[string]any{"state":"verified_staged","version":m.Version,"revision":m.Revision,"arch":runtime.GOARCH,"installed":false})
