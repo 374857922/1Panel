@@ -1,13 +1,13 @@
 name: Fleet beta.5 vendor image offline dependency tests
 on:
   push:
-    branches: ['release/fleet-beta.5']
+    branches: ['release/fleet-beta.5', 'feat/fleet-multi-node']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   vendor:
-    if: github.ref == 'refs/heads/release/fleet-beta.5'
+    if: github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/feat/fleet-multi-node'
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +36,8 @@ jobs:
           exit 1
       - uses: actions/checkout@v4
         if: env.VENDOR_IMAGE != ''
+        with:
+          persist-credentials: false
       - name: Exercise vendor native package manager offline
         if: env.VENDOR_IMAGE != ''
         run: sh scripts/offline-kit/test-vendor-image.sh "$VENDOR_IMAGE" "$VENDOR" "$FAMILY" "$PROFILE"

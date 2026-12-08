@@ -20,3 +20,7 @@ openEuler 官方容器矩阵已接入 Actions（四个架构/版本组合），�
 ## 主开发分支集成
 
 主开发分支 push 运行 DEB/RPM 断网依赖矩阵、Python 兼容及快测，但不发布或签名 beta.5 完整介质；签名制品仍由专用候选分支流程控制。RPM 事务由厂商 Python 调用 Linux unshare 系统调用进入独立网络命名空间，若隔离失败则拒绝事务；不再要求缺失的 util-linux 在自身安装之前已提供 unshare 命令。此修复须经 CI 与实机确认。
+
+## 候选镜像诊断（非交付验收）
+
+主开发分支同时运行严格的厂商 digest 矩阵和独立候选镜像诊断。候选镜像来自公开资料：麒麟官方目录 https://cr.kylinos.cn/zh/image?imgType=base 、统信 A 版候选地址 https://www.cnblogs.com/xiao-xin-net/p/18916680 、E 版第三方测试镜像 https://hub.docker.com/r/macrosan/uos 。候选镜像先拉取匹配架构并记录实际 OCI digest，再调用原有版型检查和真实断网包管理测试。未经管理员独立核实的 digest 不得写入正式验收变量；第三方 E 版测试不等于厂商认证。诊断 workflow 不持有签名密钥、不上传安装介质、不改写软件源。UOS D 仍需可信镜像。拉取、授权、仓库、版型或断网事务失败均不得记为通过。
