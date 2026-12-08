@@ -547,17 +547,85 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  offline-rpm-kit:
+    if: github.ref == 'refs/heads/release/fleet-beta.5'
+    needs: package-all
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - { image: 'openeuler/openeuler:22.03-lts-sp4', profile: 'openeuler-22.03-sp4' }
+          - { image: 'openeuler/openeuler:24.03-lts-sp4', profile: 'openeuler-24.03-sp4' }
+        arch:
+          - { name: amd64, runner: ubuntu-24.04 }
+          - { name: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.arch.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1panel-fleet-linux-all-offline
+          path: panel
+      - name: Prepare matching vendor baseline and signed RPM closure
+        env:
+          IMAGE: ${{ matrix.os.image }}
+          PROFILE: ${{ matrix.os.profile }}-${{ matrix.arch.name }}
+        run: |
+          set -eu
+          mkdir -p kit
+          docker pull "$IMAGE"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE" | tee kit/BASE-IMAGE
+          docker build --build-arg BASE="$IMAGE" -t offline-rpm-test -f - . <<'EOF'
+          ARG BASE
+          FROM ${BASE}
+          RUN dnf -y upgrade && dnf clean all
+          EOF
+          docker run --rm --entrypoint /bin/sh -v "$PWD/scripts/offline-kit:/scripts:ro" -v "$PWD/kit:/kit" offline-rpm-test \
+            /scripts/build-rpm-repo.sh /kit
+          sudo chown -R "$(id -u):$(id -g)" kit
+          cp scripts/offline-kit/{dependencies-rpm.sh,host-profile.sh,rpm-transaction.py,install.sh,check-media.sh} kit/
+          cp scripts/fleet-agent/verify-offline.py kit/
+          cp docs/fleet/BETA5_XINCHUANG_ZH.md kit/README.md
+          cp panel/1panel-fleet-linux-all-"$GITHUB_SHA".tar.gz panel/fleet-release.json panel/fleet-release.pub kit/
+          printf '1panel-fleet-linux-all-%s.tar.gz\n' "$GITHUB_SHA" > kit/ARCHIVE
+          (cd kit && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          (cd kit && sha256sum -c SHA256SUMS)
+          for script in kit/*.sh; do sh -n "$script"; done
+      - name: Real DNF install in disconnected container
+        run: |
+          docker run --rm --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
+            --entrypoint /bin/sh -v "$PWD/kit:/kit:ro" -v "$PWD/scripts/offline-kit:/tests:ro" \
+            offline-rpm-test /tests/test-rpm-offline.sh
+      - name: Pack tested candidate
+        env:
+          PROFILE: ${{ matrix.os.profile }}-${{ matrix.arch.name }}
+        run: |
+          set -eu
+          mkdir -p dist
+          archive="1panel-fleet-beta5-offline-$PROFILE-$GITHUB_SHA.tar.gz"
+          tar --owner=0 --group=0 --numeric-owner -czf "dist/$archive" -C kit .
+          (cd dist && sha256sum "$archive" > "$archive.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta5-offline-${{ matrix.os.profile }}-${{ matrix.arch.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
   sign-offline-kit:
     # Separate fresh runner; never execute code from the downloaded kit.
     if: github.ref == 'refs/heads/release/fleet-beta.5'
-    needs: offline-kit
+    needs: [offline-kit, offline-rpm-kit]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        profile: [ubuntu-22.04-amd64, ubuntu-22.04-arm64, ubuntu-24.04-amd64, ubuntu-24.04-arm64, debian-12-amd64, debian-12-arm64]
+        profile: [ubuntu-22.04-amd64, ubuntu-22.04-arm64, ubuntu-24.04-amd64, ubuntu-24.04-arm64, debian-12-amd64, debian-12-arm64, openeuler-22.03-sp4-amd64, openeuler-22.03-sp4-arm64, openeuler-24.03-sp4-amd64, openeuler-24.03-sp4-arm64]
     steps:
       - uses: actions/download-artifact@v4
         with:

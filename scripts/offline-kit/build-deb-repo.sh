@@ -5,6 +5,11 @@ set -eu
 export DEBIAN_FRONTEND=noninteractive
 out=$1
 mkdir -p "$out/repo"
+# Vendor builder uses the exact release profile instead of generic Debian identity.
+if [ "${FLEET_VENDOR_PROFILE:-0}" = 1 ]; then
+    sh "$(dirname "$0")/host-profile.sh" > "$out/HOST-PROFILE"
+    grep -qx family=deb "$out/HOST-PROFILE"
+fi
 apt-get update
 apt-get install -y --no-install-recommends dpkg-dev ca-certificates
 status=$(mktemp)

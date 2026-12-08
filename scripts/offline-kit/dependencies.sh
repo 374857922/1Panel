@@ -14,9 +14,16 @@ id=$(os_value ID)
 version=$(os_value VERSION_ID)
 arch=$(uname -m)
 case "$arch" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) die "Unsupported architecture";; esac
-case "$id:$version" in ubuntu:22.04|ubuntu:24.04|debian:12) ;; *) die "Unsupported distribution: $id $version";; esac
-expected="$id-$version-$arch"
-[ "$(cat "$kit/PROFILE")" = "$expected" ] || die "Wrong dependency kit: need $expected"
+if [ -f "$kit/HOST-PROFILE" ]; then
+    profile=$(sh "$kit/host-profile.sh")
+    [ "$profile" = "$(cat "$kit/HOST-PROFILE")" ] || die "Vendor release/edition/architecture mismatch"
+    printf '%s\n' "$profile" | grep -qx family=deb || die "Not a DEB vendor host"
+    expected="$id-$version-$arch (vendor-specific)"
+else
+    case "$id:$version" in ubuntu:22.04|ubuntu:24.04|debian:12) ;; *) die "Unsupported distribution: $id $version";; esac
+    expected="$id-$version-$arch"
+    [ "$(cat "$kit/PROFILE")" = "$expected" ] || die "Wrong dependency kit: need $expected"
+fi
 [ -d /run/systemd/system ] && command -v systemctl >/dev/null || die "Running systemd host required"
 command -v dpkg >/dev/null && command -v apt-get >/dev/null || die "APT/dpkg base system required"
 [ "$(dpkg --print-architecture)" = "$arch" ] || die "Package architecture mismatch"
