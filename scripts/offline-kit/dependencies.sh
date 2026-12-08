@@ -2,7 +2,7 @@
 # Run only from an independently verified, root-controlled offline kit.
 set -eu
 umask 077
-PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH
 CDPATH=; export CDPATH
 kit=$(cd "$(dirname "$0")" && pwd -P)
 mode=${1:---plan}
@@ -39,7 +39,9 @@ check grep grep
 check tar tar
 check gzip gzip gunzip
 check iproute2 ip ss
-check util-linux unshare lsblk mount
+check util-linux unshare lsblk flock
+check mount mount
+check findutils find xargs
 check procps ps free sysctl
 check python3 python3
 check curl curl
@@ -59,11 +61,12 @@ echo "Profile: $expected; missing packages:${missing:- none}"
 [ "$mode" = --apply ] || exit 0
 [ "$(id -u)" -eq 0 ] || die "Run --apply as root"
 [ -n "$missing" ] || exit 0
+# The verified media and all ancestors must be protected from untrusted writers.
+sh "$kit/check-media.sh" "$kit"
 # unshare and coreutils are bootstrap prerequisites, not safely installable
 # if the very tools needed to establish the offline boundary are absent.
 command -v unshare >/dev/null || die "util-linux/unshare required before offline transaction"
 command -v sha256sum >/dev/null || die "sha256sum required for trusted bootstrap"
-(cd "$kit" && sha256sum -c SHA256SUMS) || die "Kit integrity failed"
 # Reject shell/path metacharacters in the file URI; never evaluate OS fields.
 case "$kit" in *[!a-zA-Z0-9_./-]*) die "Kit path contains unsupported characters";; esac
 tmp=$(mktemp -d /var/tmp/fleet-apt.XXXXXXXX)
@@ -99,7 +102,7 @@ if grep -Eq '^Remv |^Inst [^ ]+ \[' "$tmp/plan"; then
     die "Transaction requires removal/upgrade; use a matching patched kit"
 fi
 # shellcheck disable=SC2086
-apt_local -y --no-remove install $missing
+apt_local -y --no-remove --no-upgrade install $missing
 # Recheck all requirements rather than trusting package-manager exit alone.
 out=$(sh "$0" --plan)
 printf '%s\n' "$out"

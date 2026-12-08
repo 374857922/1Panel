@@ -507,7 +507,7 @@ jobs:
           docker run --rm -v "$PWD/scripts/offline-kit:/scripts:ro" -v "$PWD/kit:/kit" "$IMAGE" \
             sh /scripts/build-deb-repo.sh /kit
           sudo chown -R "$(id -u):$(id -g)" kit
-          cp scripts/offline-kit/dependencies.sh scripts/offline-kit/install.sh scripts/fleet-agent/verify-offline.py kit/
+          cp scripts/offline-kit/dependencies.sh scripts/offline-kit/install.sh scripts/offline-kit/check-media.sh scripts/fleet-agent/verify-offline.py kit/
           cp docs/fleet/BETA5_OFFLINE_ZH.md kit/README.md
           cp panel/1panel-fleet-linux-all-"$GITHUB_SHA".tar.gz panel/fleet-release.json panel/fleet-release.pub kit/
           printf '1panel-fleet-linux-all-%s.tar.gz\n' "$GITHUB_SHA" > kit/ARCHIVE
@@ -515,6 +515,7 @@ jobs:
           (cd kit && sha256sum -c SHA256SUMS)
           sh -n kit/dependencies.sh
           sh -n kit/install.sh
+          sh -n kit/check-media.sh
       - name: Exercise actual APT installation without network
         env:
           IMAGE: ${{ matrix.os.image }}
@@ -537,7 +538,7 @@ jobs:
           set -eu
           mkdir -p dist
           archive="1panel-fleet-beta5-offline-$PROFILE-$GITHUB_SHA.tar.gz"
-          tar -czf "dist/$archive" -C kit .
+          tar --owner=0 --group=0 --numeric-owner -czf "dist/$archive" -C kit .
           (cd dist && sha256sum "$archive" > "$archive.sha256")
       - uses: actions/upload-artifact@v4
         with:
