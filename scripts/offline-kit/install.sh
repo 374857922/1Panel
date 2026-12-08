@@ -27,7 +27,11 @@ while :; do
   [ "$p" != / ] || break
   p=$(dirname "$p")
 done
-sh "$kit/dependencies.sh" --apply
+if [ -f "$kit/HOST-PROFILE" ] && grep -qx family=rpm "$kit/HOST-PROFILE"; then
+  sh "$kit/dependencies-rpm.sh" --apply
+else
+  sh "$kit/dependencies.sh" --apply
+fi
 listeners=$(ss -H -lnt "sport = :$port")
 [ -z "$listeners" ] || { echo "Panel port already occupied"; exit 1; }
 case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) exit 2;; esac
