@@ -24,9 +24,11 @@ chmod -R go-w /root/verified-kit
 chmod 700 /root/verified-kit
 kit=/root/verified-kit
 sh "$kit/check-media.sh" "$kit"
-printf x >> "$kit/PROFILE"
+profile_file=PROFILE
+if [ -f "$kit/HOST-PROFILE" ]; then profile_file=HOST-PROFILE; fi
+printf x >> "$kit/$profile_file"
 if sh "$kit/check-media.sh" "$kit"; then exit 1; fi
-cp /kit/PROFILE "$kit/PROFILE"
+cp "/kit/$profile_file" "$kit/$profile_file"
 [ "$status_before" = "$(sha256sum /var/lib/dpkg/status)" ]
 plan=$(sh "$kit/dependencies.sh" --plan)
 printf '%s\n' "$plan"
@@ -40,5 +42,6 @@ command -v zip unzip curl ip ss
 # Reject the wrong profile before making changes.
 mkdir /wrong
 cp "$kit/dependencies.sh" /wrong/
-printf 'wrong\n' >/wrong/PROFILE
+if [ "$profile_file" = HOST-PROFILE ]; then cp "$kit/host-profile.sh" /wrong/; fi
+printf 'wrong\n' >"/wrong/$profile_file"
 if sh /wrong/dependencies.sh --plan; then exit 1; fi
