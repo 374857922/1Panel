@@ -10,6 +10,7 @@ on:
       - 'release/fleet-beta.4-fix1'
       - 'release/fleet-beta.4-fix2'
       - 'release/fleet-beta.4-fix3'
+      - 'release/fleet-beta.5'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -56,7 +57,7 @@ jobs:
       - name: Fetch KVM helpers and package universal bundle
         env:
           AMD_HASH: ${{ inputs.kvm_amd64_sha256 || '506a0724b65b50632198b2e2bf53d4063b8bbc0bfef15c1c2fca0536939b54b6' }}
-          FLEET_RELEASE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || (github.ref == 'refs/heads/release/fleet-beta.4-fix3' && 'v0.1.3-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4-fix2' && 'v0.1.2-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4-fix1' && 'v0.1.1-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4' && 'v0.1.0-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.3' && 'v0.1.0-fleet-beta.3') || '' }}
+          FLEET_RELEASE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || (github.ref == 'refs/heads/release/fleet-beta.5' && 'v0.1.0-fleet-beta.5') || (github.ref == 'refs/heads/release/fleet-beta.4-fix3' && 'v0.1.3-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4-fix2' && 'v0.1.2-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4-fix1' && 'v0.1.1-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4' && 'v0.1.0-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.3' && 'v0.1.0-fleet-beta.3') || '' }}
           ARM_HASH: ${{ inputs.kvm_arm64_sha256 || 'f1008adbadbc7c10bb198a8dca7a40aafa9b053a486560606713fff3063fa9ab' }}
         run: |
           set -eu
@@ -238,6 +239,37 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
           (cd core && go run ./cmd/fleet-release -key "$key" -version v0.1.3-fleet-beta.4 -revision "$GITHUB_SHA" -archive "../dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz" -out ../dist/fleet-release.json)
+          scratch=$(mktemp -d)
+          trap 'rm -f "$key"; rm -rf "$scratch"' EXIT
+          openssl pkey -in "$key" -pubout -outform DER | tail -c 32 > "$scratch/release.pub"
+          test "$(wc -c < "$scratch/release.pub")" -eq 32
+          test "$(sha256sum "$scratch/release.pub" | cut -d ' ' -f1)" = "e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391" || { echo "::error::Release key differs from published beta.3 trust anchor"; exit 1; }
+          printf 'Release public key SHA256: '
+          sha256sum "$scratch/release.pub" | cut -d ' ' -f1
+          install -m 0644 "$scratch/release.pub" dist/fleet-release.pub
+          mkdir -m 700 "$scratch/cache" "$scratch/native-parent"
+          archive="$PWD/dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz"
+          (cd core && go run ./cmd/fleet-updater -cache "$scratch/cache" -pubkey-file "$scratch/release.pub" -manifest ../dist/fleet-release.json -archive "$archive" import)
+          digest=$(sha256sum "$archive" | cut -d ' ' -f1)
+          (cd core && go run ./cmd/fleet-updater -cache "$scratch/cache" -pubkey-file "$scratch/release.pub" -digest "$digest" -stage "$scratch/native-parent/native" stage)
+          python3 scripts/fleet-agent/verify-offline.py "$archive" --sha256 "$digest" --arch amd64 --stage "$scratch/native-parent/universal"
+          python3 -m py_compile "$scratch/native-parent/universal/migrate-legacy.py"
+          python3 "$scratch/native-parent/universal/migrate-legacy.py" --help
+      - name: Sign beta.5 candidate when an operator key is configured
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/fleet-beta.5'
+        env:
+          SIGNING_KEY: ${{ secrets.FLEET_RELEASE_SIGNING_KEY }}
+        run: |
+          set -eu
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::Missing FLEET_RELEASE_SIGNING_KEY; beta.5 release requires a signing key."
+            exit 1
+          fi
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          (cd core && go run ./cmd/fleet-release -key "$key" -version v0.1.0-fleet-beta.5 -revision "$GITHUB_SHA" -archive "../dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz" -out ../dist/fleet-release.json)
           scratch=$(mktemp -d)
           trap 'rm -f "$key"; rm -rf "$scratch"' EXIT
           openssl pkey -in "$key" -pubout -outform DER | tail -c 32 > "$scratch/release.pub"
@@ -439,3 +471,77 @@ jobs:
             exit 0
           fi
           gh release create "$TAG" "$archive" "$archive.sha256" dist/fleet-release.json dist/fleet-release.pub --verify-tag --prerelease --title "1Panel Fleet v0.1.3-fleet-beta.4 (Universal amd64 + arm64)" --notes-file docs/fleet/BETA4_FIX3_RELEASE_ZH.md
+
+  offline-kit:
+    if: github.ref == 'refs/heads/release/fleet-beta.5'
+    needs: package-all
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - { image: 'ubuntu:22.04', profile: 'ubuntu-22.04' }
+          - { image: 'ubuntu:24.04', profile: 'ubuntu-24.04' }
+          - { image: 'debian:12', profile: 'debian-12' }
+        arch:
+          - { name: amd64, runner: ubuntu-24.04 }
+          - { name: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.arch.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1panel-fleet-linux-all-offline
+          path: panel
+      - name: Build distribution-specific dependency closure
+        env:
+          IMAGE: ${{ matrix.os.image }}
+          PROFILE: ${{ matrix.os.profile }}-${{ matrix.arch.name }}
+        run: |
+          set -eu
+          mkdir -p kit
+          printf '%s\n' "$PROFILE" > kit/PROFILE
+          docker pull "$IMAGE"
+          docker run --rm -v "$PWD/scripts/offline-kit:/scripts:ro" -v "$PWD/kit:/kit" "$IMAGE" \
+            sh /scripts/build-deb-repo.sh /kit
+          sudo chown -R "$(id -u):$(id -g)" kit
+          cp scripts/offline-kit/dependencies.sh scripts/offline-kit/install.sh scripts/fleet-agent/verify-offline.py kit/
+          cp docs/fleet/BETA5_OFFLINE_ZH.md kit/README.md
+          cp panel/1panel-fleet-linux-all-"$GITHUB_SHA".tar.gz panel/fleet-release.json panel/fleet-release.pub kit/
+          printf '1panel-fleet-linux-all-%s.tar.gz\n' "$GITHUB_SHA" > kit/ARCHIVE
+          (cd kit && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          (cd kit && sha256sum -c SHA256SUMS)
+          sh -n kit/dependencies.sh
+          sh -n kit/install.sh
+      - name: Exercise actual APT installation without network
+        env:
+          IMAGE: ${{ matrix.os.image }}
+        run: |
+          set -eu
+          # Update base packages before the offline test, avoiding unrelated
+          # security-patch skew. Only the fixture setup is connected.
+          docker build --build-arg BASE="$IMAGE" -t offline-kit-test -f - . <<'EOF'
+          ARG BASE
+          FROM ${BASE}
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+          EOF
+          docker run --rm --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
+            -v "$PWD/kit:/kit:ro" -v "$PWD/scripts/offline-kit:/tests:ro" \
+            offline-kit-test sh /tests/test-deb-offline.sh
+      - name: Pack tested candidate
+        env:
+          PROFILE: ${{ matrix.os.profile }}-${{ matrix.arch.name }}
+        run: |
+          set -eu
+          mkdir -p dist
+          archive="1panel-fleet-beta5-offline-$PROFILE-$GITHUB_SHA.tar.gz"
+          tar -czf "dist/$archive" -C kit .
+          (cd dist && sha256sum "$archive" > "$archive.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta5-offline-${{ matrix.os.profile }}-${{ matrix.arch.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
