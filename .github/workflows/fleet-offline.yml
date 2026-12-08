@@ -110,7 +110,7 @@ jobs:
           (cd core && go run ./cmd/fleet-updater -cache "$scratch/cache" -pubkey-file "$scratch/test.pub" -digest "$(sha256sum "$archive" | cut -d ' ' -f1)" -stage "$scratch/work/updater-stage" stage-updater)
           test -s "$scratch/work/updater-stage/fleet-updater"
           python3 -m py_compile "$scratch/work/updater-stage/"*.py
-          sudo python3 dist/fleet-install.pyz --bundle "$archive" --manifest "$scratch/manifest.json" --public-key "$scratch/test.pub" --plan
+          sudo python3 dist/fleet-install.pyz --bundle "$archive" --manifest "$scratch/manifest.json" --public-key "$scratch/test.pub" --base-dir /var/lib --plan
           mkdir -m 700 "$scratch/rolling-cache"
           (cd core && go run ./cmd/fleet-release -key "$scratch/test.pem" -version v0.1.5-fleet-beta.4 -upgrade-from v0.1.4-fleet-beta.4 -revision "$GITHUB_SHA" -archive "$archive" -out "$scratch/rolling.json")
           (cd core && go run ./cmd/fleet-updater -cache "$scratch/rolling-cache" -pubkey-file "$scratch/test.pub" -manifest "$scratch/rolling.json" -archive "$archive" import)
