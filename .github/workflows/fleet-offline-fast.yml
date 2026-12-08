@@ -1,0 +1,23 @@
+name: Fleet beta.5 offline installer fast checks
+on:
+  push:
+    branches: ['release/fleet-beta.5', 'feat/fleet-multi-node']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  syntax-and-integrity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate every installer script before downloading dependencies
+        run: |
+          set -eu
+          for script in scripts/offline-kit/*.sh; do sh -n "$script"; done
+          python3 -m py_compile scripts/offline-kit/*.py
+          sudo python3 scripts/offline-kit/test_media.py
+      - name: Verify minimal RPM media checker on Python 3.7
+        run: |
+          docker run --rm --network none -v "$PWD/scripts/offline-kit:/scripts:ro" \
+            -e PYTHONDONTWRITEBYTECODE=1 python:3.7.17-bullseye python /scripts/test_media.py

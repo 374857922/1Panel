@@ -1,0 +1,44 @@
+name: Fleet beta.5 vendor image offline dependency tests
+on:
+  push:
+    branches: ['release/fleet-beta.5']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vendor:
+    if: github.ref == 'refs/heads/release/fleet-beta.5'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { profile: kylin-v10-amd64, vendor: kylin, family: rpm, runner: ubuntu-24.04, variable: KYLIN_V10_AMD64_IMAGE }
+          - { profile: kylin-v10-arm64, vendor: kylin, family: rpm, runner: ubuntu-24.04-arm, variable: KYLIN_V10_ARM64_IMAGE }
+          - { profile: uos-v20-a-amd64, vendor: uos, family: rpm, runner: ubuntu-24.04, variable: UOS_V20_A_AMD64_IMAGE }
+          - { profile: uos-v20-a-arm64, vendor: uos, family: rpm, runner: ubuntu-24.04-arm, variable: UOS_V20_A_ARM64_IMAGE }
+          - { profile: uos-v20-e-amd64, vendor: uos, family: rpm, runner: ubuntu-24.04, variable: UOS_V20_E_AMD64_IMAGE }
+          - { profile: uos-v20-e-arm64, vendor: uos, family: rpm, runner: ubuntu-24.04-arm, variable: UOS_V20_E_ARM64_IMAGE }
+          - { profile: uos-v20-d-amd64, vendor: uos, family: deb, runner: ubuntu-24.04, variable: UOS_V20_D_AMD64_IMAGE }
+          - { profile: uos-v20-d-arm64, vendor: uos, family: deb, runner: ubuntu-24.04-arm, variable: UOS_V20_D_ARM64_IMAGE }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      VENDOR_IMAGE: ${{ vars[matrix.variable] }}
+      VENDOR: ${{ matrix.vendor }}
+      FAMILY: ${{ matrix.family }}
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - name: Record missing vendor image as not tested
+        if: env.VENDOR_IMAGE == ''
+        run: |
+          echo "::warning::$PROFILE NOT TESTED: configure the official image digest in the designated repository variable"
+          echo "## $PROFILE — NOT TESTED (vendor image not configured)" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - uses: actions/checkout@v4
+        if: env.VENDOR_IMAGE != ''
+      - name: Exercise vendor native package manager offline
+        if: env.VENDOR_IMAGE != ''
+        run: sh scripts/offline-kit/test-vendor-image.sh "$VENDOR_IMAGE" "$VENDOR" "$FAMILY" "$PROFILE"
+      - name: Record successful dependency test
+        if: success() && env.VENDOR_IMAGE != ''
+        run: echo "## $PROFILE — offline dependency smoke test passed; VM acceptance pending" >> "$GITHUB_STEP_SUMMARY"

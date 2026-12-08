@@ -3,6 +3,7 @@ package viper
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path"
 	"strconv"
 
@@ -40,6 +41,10 @@ func Init() {
 			panic(fmt.Errorf("Fatal error config file: %s \n", err))
 		}
 	}
+	// Offline media installs opt in before the first background task runs.
+	if os.Getenv("PANEL_OFFLINE") == "true" {
+		v.Set("base.is_offline", true)
+	}
 	v.OnConfigChange(func(e fsnotify.Event) {
 		if err := v.Unmarshal(&global.CONF); err != nil {
 			panic(err)
@@ -51,6 +56,7 @@ func Init() {
 	}
 
 	global.CONF = serverConfig
+	global.CONF.Base.IsOffline = v.GetBool("base.is_offline")
 
 	initBaseInfo()
 	global.Viper = v

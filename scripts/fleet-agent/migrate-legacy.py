@@ -28,6 +28,15 @@ DATA_OWNER = 0
 DATA_BASE = None
 DATA_RUNNER = None
 
+def path_is_relative_to(path, base):
+    """Path.is_relative_to equivalent for vendor-maintained Python 3.7."""
+    try:
+        path.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
 def load(directory, name):
     spec = importlib.util.spec_from_file_location(name, directory / (name + ".py"))
     mod = importlib.util.module_from_spec(spec)
@@ -54,7 +63,7 @@ def protected(path, private=False, file=False):
 
 def data_protected(path, file=False):
     path = Path(path)
-    if DATA_OWNER and DATA_BASE is not None and (path == DATA_BASE or path.is_relative_to(DATA_BASE / "1panel")):
+    if DATA_OWNER and DATA_BASE is not None and (path == DATA_BASE or path_is_relative_to(path, DATA_BASE / "1panel")):
         DATA_RUNNER.validate_data_path(DATA_BASE, path, DATA_OWNER, file=file)
         return path
     return protected(path, file=file)
