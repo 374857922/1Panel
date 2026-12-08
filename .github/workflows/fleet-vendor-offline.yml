@@ -33,6 +33,7 @@ jobs:
         run: |
           echo "::warning::$PROFILE NOT TESTED: configure the official image digest in the designated repository variable"
           echo "## $PROFILE — NOT TESTED (vendor image not configured)" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - uses: actions/checkout@v4
         if: env.VENDOR_IMAGE != ''
       - name: Exercise vendor native package manager offline

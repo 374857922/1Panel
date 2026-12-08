@@ -18,12 +18,17 @@ done
 for u in 1panel-core.service 1panel-agent.service fleet-agent.service fleet-updater.service fleet-updater.timer; do
   [ "$(systemctl show "$u" -p LoadState --value)" = not-found ] || exit 1
 done
-sh "$kit/check-media.sh" "$kit"
+if [ -f "$kit/HOST-PROFILE" ] && grep -qx family=rpm "$kit/HOST-PROFILE"; then
+  /usr/bin/python3 "$kit/check-media.py" "$kit"
+else
+  sh "$kit/check-media.sh" "$kit"
+fi
 [ -d "$base" ] && [ "$(realpath "$base")" = "$base" ] || { echo "InstallDir must exist and be a canonical directory"; exit 1; }
 # No implicit trusted-owner exception for a new installation.
 p=$base
 while :; do
-  [ "$(stat -c %u "$p")" = 0 ] && [ -z "$(find "$p" -maxdepth 0 -perm /022 -print)" ] || { echo "InstallDir ancestor not root protected: $p"; exit 1; }
+  perm=$(stat -c %a "$p")
+  [ "$(stat -c %u "$p")" = 0 ] && [ "$((0$perm & 022))" -eq 0 ] || { echo "InstallDir ancestor not root protected: $p"; exit 1; }
   [ "$p" != / ] || break
   p=$(dirname "$p")
 done

@@ -605,7 +605,7 @@ jobs:
           docker run --rm --entrypoint /bin/sh -v "$PWD/scripts/offline-kit:/scripts:ro" -v "$PWD/kit:/kit" offline-rpm-test \
             /scripts/build-rpm-repo.sh /kit
           sudo chown -R "$(id -u):$(id -g)" kit
-          cp scripts/offline-kit/{dependencies-rpm.sh,host-profile.sh,rpm-transaction.py,install.sh,check-media.sh} kit/
+          cp scripts/offline-kit/{dependencies-rpm.sh,host-profile.sh,rpm-transaction.py,install.sh,check-media.sh,check-media.py} kit/
           cp scripts/fleet-agent/verify-offline.py kit/
           cp docs/fleet/BETA5_XINCHUANG_ZH.md kit/README.md
           cp panel/1panel-fleet-linux-all-"$GITHUB_SHA".tar.gz panel/fleet-release.json panel/fleet-release.pub kit/

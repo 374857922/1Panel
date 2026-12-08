@@ -43,7 +43,7 @@ fi
 docker run --rm --entrypoint /bin/sh -e FLEET_VENDOR_PROFILE=1 -v "$root:/scripts:ro" -v "$tmp/kit:/kit" "$tag" "/scripts/$builder" /kit
 # Docker builder may have created root-owned files. Copy scripts as the CI user.
 sudo chown -R "$(id -u):$(id -g)" "$tmp/kit"
-cp "$root/host-profile.sh" "$root/dependencies.sh" "$root/dependencies-rpm.sh" "$root/rpm-transaction.py" "$root/check-media.sh" "$tmp/kit/"
+cp "$root/host-profile.sh" "$root/dependencies.sh" "$root/dependencies-rpm.sh" "$root/rpm-transaction.py" "$root/check-media.sh" "$root/check-media.py" "$tmp/kit/"
 (cd "$tmp/kit" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 docker run --rm --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
   --entrypoint /bin/sh -v "$root:/tests:ro" -v "$tmp/kit:/kit:ro" "$tag" "/tests/$tester"
