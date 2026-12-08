@@ -62,7 +62,8 @@ if ! dpkg-query -W -f='${Status}' ca-certificates 2>/dev/null | grep -qx 'instal
     missing="$missing ca-certificates"
 fi
 if command -v python3 >/dev/null 2>&1; then
-    if ! python3 -c 'import sys,sqlite3,ssl; assert sys.version_info >= (3,9)' >/dev/null 2>&1; then
+    if [ -f "$kit/HOST-PROFILE" ]; then min=7; else min=9; fi
+    if ! python3 -c 'import sys,sqlite3,ssl; assert sys.version_info >= (3,int(sys.argv[1])); assert hasattr(sqlite3.Connection,"backup")' "$min" >/dev/null 2>&1; then
         die "Existing Python is incompatible; do not replace an administrator-managed interpreter"
     fi
 fi

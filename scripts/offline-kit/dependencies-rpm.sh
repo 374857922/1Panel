@@ -42,7 +42,26 @@ check gawk awk
 rpm -q ca-certificates >/dev/null 2>&1 || missing="$missing ca-certificates"
 command -v docker >/dev/null && docker compose version >/dev/null 2>&1 || die "Existing Docker and Compose required"
 # Do not replace system Python. The supported release must satisfy Fleet's runtime.
-python3 -c 'import sys,sqlite3,ssl; assert sys.version_info >= (3,9)' || die "Fleet Python >=3.9 required; no system interpreter replacement"
+# Kylin V10 SP3 2403 still ships a vendor-patched Python 3.7.
+# Require the actual capabilities used by the maintenance tools.
+if printf '%s\n' "$profile" | grep -Eq '^id=(kylin|uos|uniontech)
+echo "Missing packages:${missing:- none}"
+[ "$mode" = --apply ] || exit 0
+[ "$(id -u)" = 0 ] || die "Root required"
+sh "$kit/check-media.sh" "$kit"
+[ -n "$missing" ] || exit 0
+command -v unshare >/dev/null || die "unshare bootstrap required"
+case "$kit" in *[!a-zA-Z0-9_./-]*) die "Unsafe media path";; esac
+tmp=$(mktemp -d /var/tmp/fleet-rpm.XXXXXXXX)
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+# Only local repository; no network, external repos, plugins or key import.
+# shellcheck disable=SC2086
+env -i PATH="$PATH" HOME=/root LC_ALL=C unshare --net -- /usr/bin/python3 "$kit/rpm-transaction.py" "$kit/repo" "$tmp" $missing
+out=$(sh "$0" --plan)
+printf '%s\n' "$out"
+printf '%s\n' "$out" | grep -q 'Missing packages: none$' || die "Dependencies remain missing"
+; then min=7; else min=9; fi
+/usr/bin/python3 -c 'import sys,sqlite3,ssl; assert sys.version_info >= (3,int(sys.argv[1])); assert hasattr(sqlite3.Connection,"backup")' "$min" || die "Vendor Python runtime lacks Fleet requirements; will not replace it"
 echo "Missing packages:${missing:- none}"
 [ "$mode" = --apply ] || exit 0
 [ "$(id -u)" = 0 ] || die "Root required"

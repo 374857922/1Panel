@@ -29,6 +29,15 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TERMINAL = {"confirmed", "rolled_back", "rejected", "unknown"}
 
+def path_is_relative_to(path, base):
+    """Path.is_relative_to equivalent for vendor-maintained Python 3.7."""
+    try:
+        path.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
 def load_helper(name):
     path = HERE / (name + ".py")
     secure(path, file=True)
@@ -62,7 +71,7 @@ def validate_data_path(base, path, owner=0, file=False):
         raise ValueError("invalid trusted base owner UID")
     if (not base.is_absolute() or base == Path("/") or ".." in base.parts
             or not path.is_absolute() or ".." in path.parts
-            or (path != base and not path.is_relative_to(base / "1panel"))):
+            or (path != base and not path_is_relative_to(path, base / "1panel"))):
         raise ValueError("path outside permitted native data subtree")
     fd = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:

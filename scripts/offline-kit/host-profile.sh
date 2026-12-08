@@ -7,7 +7,7 @@ id=$(field ID | tr '[:upper:]' '[:lower:]')
 version=$(field VERSION_ID | tr '[:upper:]' '[:lower:]')
 case "$id:$version" in
   kylin:10|kylin:v10) ;;
-  uos:20|uos:v20|uniontech:20|uniontech:v20) ;;
+  uos:20|uos:20.*|uos:v20|uniontech:20|uniontech:20.*|uniontech:v20) ;;
   openeuler:22.03*|openeuler:24.03*) ;;
   *) echo "Unsupported vendor/version: $id $version" >&2; exit 1;;
 esac

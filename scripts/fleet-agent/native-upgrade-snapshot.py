@@ -26,6 +26,15 @@ BINARIES = (Path("/usr/local/bin/1panel-core"), Path("/usr/local/bin/1panel-agen
 MANDATORY = {"core.db", "agent.db", "task.db", "alert.db"}
 
 
+def path_is_relative_to(path, base):
+    """Path.is_relative_to equivalent for vendor-maintained Python 3.7."""
+    try:
+        path.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
 def regular(path):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or path.resolve(strict=True) != path:
@@ -87,7 +96,7 @@ def snapshot(base, destination, check=quiescent, binaries=BINARIES, mandatory=MA
     # Destination must be outside live 1Panel data and not exist.
     parent = destination.parent.resolve(strict=True)
     final = parent / destination.name
-    if final.exists() or final.is_symlink() or final.is_relative_to(base / "1panel"):
+    if final.exists() or final.is_symlink() or path_is_relative_to(final, base / "1panel"):
         raise ValueError("choose a new snapshot destination outside live 1Panel data")
     check()
     files = sorted(dbdir.iterdir())

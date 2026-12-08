@@ -547,6 +547,25 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  vendor-python-compat:
+    if: github.ref == 'refs/heads/release/fleet-beta.5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test Fleet scripts on Python 3.7 (compatibility fixture only)
+        run: |
+          docker pull python:3.7.17-bullseye
+          docker run --rm --network none -v "$PWD/scripts/fleet-agent:/scripts:ro" \
+            -e PYTHONDONTWRITEBYTECODE=1 python:3.7.17-bullseye sh -ec '
+              cd /scripts
+              python -c "import pathlib; [compile(p.read_bytes(),str(p),\"exec\") for p in pathlib.Path(\".\").glob(\"*.py\")]"
+              python test_vendor_python_compat.py
+              python -m unittest discover -p "test_verify_offline.py"
+            '
+
   offline-rpm-kit:
     if: github.ref == 'refs/heads/release/fleet-beta.5'
     needs: package-all
@@ -618,7 +637,7 @@ jobs:
   sign-offline-kit:
     # Separate fresh runner; never execute code from the downloaded kit.
     if: github.ref == 'refs/heads/release/fleet-beta.5'
-    needs: [offline-kit, offline-rpm-kit]
+    needs: [offline-kit, offline-rpm-kit, vendor-python-compat]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
