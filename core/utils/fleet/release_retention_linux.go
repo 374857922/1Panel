@@ -24,7 +24,7 @@ func(c ReleaseCache) checkRetiredRelease(m ReleaseManifest)error{
   var r retiredRelease
   if e=readFleetJSON(c.Dir,entry.Name(),&r);e!=nil{return e}
   old,e:=VerifyReleaseManifest(r.Manifest,c.PublicKey);if e!=nil||old.SHA256!=id{return ErrReleaseInvalid}
-  if (old.Version==m.Version||old.SHA256==m.SHA256)&&(old.SHA256!=m.SHA256||old.Version!=m.Version||old.Revision!=m.Revision||old.Size!=m.Size){return ErrReleaseInvalid}
+  if (old.Version==m.Version||old.SHA256==m.SHA256)&&!old.SameBundle(m){return ErrReleaseInvalid}
  }
  return nil
 }

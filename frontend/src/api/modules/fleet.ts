@@ -221,6 +221,7 @@ export interface FleetSSHEnrollResult {
     node: FleetNode;
     probed: boolean;
     latencyMs: number;
+    updaterConfigured?: boolean;
     transactionId?: string;
     phase?: string;
 }
@@ -519,9 +520,9 @@ export const fleetQueueReleaseDistribution = (digest: string, requestId: string,
         { requestId, targets, confirm: true }, { ...cfg, timeout: 60000 });
 
 export interface FleetUpgradeJob { id: string; digest: string; state: string; code?: string; version?: string; revision?: string; createdAt: number; updatedAt: number }
-export const fleetQueueReleaseInstall = (digest: string, requestId: string, targets: string[]) =>
+export const fleetQueueReleaseInstall = (digest: string, requestId: string, targets: string[], distributeFirst?: boolean) =>
     http.postWithConfig<{ batchId: string; version: string; tasks: FleetScheduledTask[] }>(prefix + '/releases/' + encodeURIComponent(digest) + '/queue-install',
-        { requestId, targets, confirm: true }, { ...cfg, timeout: 60000 });
+        { requestId, targets, confirm: true, distributeFirst }, { ...cfg, timeout: 60000 });
 export const fleetQueueLocalUpgrade = (digest: string, id: string) =>
     http.postWithConfig<FleetUpgradeJob>(prefix + '/releases/' + encodeURIComponent(digest) + '/local-install',
         { digest, id, confirm: true }, { ...cfg, timeout: 60000 });

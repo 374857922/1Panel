@@ -27,5 +27,12 @@ func(m *Management) ReleaseTaskReferences(ctx context.Context)(map[string]bool,e
   if _,e=CanonicalNativeTaskReference(t.Action,t.Body);e!=nil||json.Unmarshal(t.Body,&p)!=nil{return nil,ErrInvalidInput}
   refs[p.Digest]=true
  }
+ db:=m.store.db.WithContext(ctx)
+ if db.Migrator().HasTable(&SSHEnrollmentTransaction{}){
+  var digests []string
+  if e:=db.Model(&SSHEnrollmentTransaction{}).Where("state = ? AND release_digest <> ?","open","").Distinct().Limit(4097).Pluck("release_digest",&digests).Error;e!=nil{return nil,e}
+  if len(digests)>4096{return nil,ErrStateConflict}
+  for _,digest:=range digests{refs[digest]=true}
+ }
  return refs,nil
 }

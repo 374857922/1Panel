@@ -18,6 +18,16 @@ func TestReleaseManifest(t *testing.T){
  }
  raw,e:=SignReleaseManifest(m,key);if e!=nil{t.Fatal(e)}
  if got,e:=VerifyReleaseManifest(raw,pub);e!=nil||got.Version!=m.Version{t.Fatal("valid manifest rejected",e)}
+ next:=m
+ next.Version="v0.1.5-fleet-beta.4"
+ next.UpgradeFrom=[]string{ReleaseRollingBridge}
+ signed,e:=SignReleaseManifest(next,key);if e!=nil{t.Fatal(e)}
+ if got,e:=VerifyReleaseManifest(signed,pub);e!=nil||!got.SameBundle(next)||got.CheckUpgradeFrom(ReleaseRollingBridge)!=nil{t.Fatal("release policy was not authenticated",e)}
+ different:=next
+ different.UpgradeFrom=[]string{"v0.1.4-fleet"}
+ if next.SameBundle(different){t.Fatal("conflicting policies share an install identity")}
+ next.UpgradeFrom=[]string{ReleaseBeta4OwnerCompat}
+ if _,e=SignReleaseManifest(next,key);e==nil{t.Fatal("pre-bridge signed upgrade policy accepted")}
  other,_,_:=ed25519.GenerateKey(rand.Reader)
  if _,e=VerifyReleaseManifest(raw,other);e==nil{t.Fatal("foreign key accepted")}
  raw[len(raw)/2]^=1

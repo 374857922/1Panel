@@ -33,7 +33,7 @@ class StandaloneRoles(unittest.TestCase):
             script = script.replace(path, str(self.root)+path)
         self.script = self.pkg/"install-standalone.sh"
         self.script.write_text(script)
-        (self.pkg/"platform.sh").write_text("fleet_require_systemd(){ :; }\nfleet_require_tools(){ :; }\nfleet_check_binary(){ test -x \"$1\"; }\n")
+        (self.pkg/"platform.sh").write_text("fleet_require_systemd(){ :; }\nfleet_require_tools(){ :; }\nfleet_check_binary(){ test -x \"$1\"; }\nfleet_same_binary(){ cmp -s \"$1\" \"$2\"; }\n")
         for name in ("1panel-agent.service", "1panel-core.service"):
             (self.pkg/name).write_text("[Service]\n")
         for name in ("preflight.sh", "bootstrap.sh"):
@@ -58,8 +58,8 @@ class StandaloneRoles(unittest.TestCase):
         path.write_text("#!/bin/sh\n"+body+"\n")
         path.chmod(0o755)
 
-    def run_install(self,role):
-        return subprocess.run(["sh",str(self.script),"--role",role,"--base-dir",str(self.base),"--port","18080","--password","test-only","--entrance","test-entry"],env=self.env,capture_output=True,text=True,timeout=15)
+    def run_install(self,role,*options):
+        return subprocess.run(["sh",str(self.script),"--role",role,"--base-dir",str(self.base),"--port","18080","--password","test-only","--entrance","test-entry",*options],env=self.env,capture_output=True,text=True,timeout=15)
 
     def test_fresh_agent_has_no_core(self):
         (self.pkg/"1panel-core").unlink()
@@ -114,6 +114,25 @@ class StandaloneRoles(unittest.TestCase):
         result=self.run_install("agent")
         self.assertNotEqual(result.returncode,0)
         self.assertFalse((self.bin/"1pctl").exists())
+
+    @unittest.skipUnless(getattr(os, "geteuid", lambda: -1)() == 0, "requires root ownership checks")
+    def test_managed_reuses_control_plane_and_refuses_binary_drift(self):
+        first = self.run_install("core", "--fresh-managed")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertNotIn("test-only", first.stdout)
+        control = self.bin / "1pctl"
+        original = control.read_bytes()
+        identity = self.config / "fleet-ca/control-plane-id"
+        initial_id = identity.read_bytes()
+        second = self.run_install("core", "--fresh-managed")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(control.read_bytes(), original)
+        self.assertEqual(identity.read_bytes(), initial_id)
+        binary = self.bin / "1panel-core"
+        binary.write_bytes(b"changed by the operator")
+        rejected = self.run_install("core", "--fresh-managed")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertEqual(binary.read_bytes(), b"changed by the operator")
 
 if __name__ == "__main__":
     unittest.main()

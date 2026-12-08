@@ -90,9 +90,9 @@
         </el-table>
         <p v-if="alertsLoaded && !releaseAlerts.length">没有未核查的未知任务或已拒绝的升级任务。</p>
         <h4>完整组件滚动升级</h4>
-        <p>使用上方已分发的节点列表（最多 4 台，按选择顺序）。独立 Updater 完成冷备份、原生 Agent 与 Fleet Agent 协调升级；失败或未知时停止后续节点。</p>
+        <p>最多 4 台，按选择顺序分发签名包并安装。当前节点健康通过后再处理下一台。</p>
         <div class="toolbar">
-            <el-button type="danger" :disabled="busy || (!installRequest && (!selected || !distributionTargets.length || distributionTargets.length > 4))" @click="installNodes">{{ installRequest ? '重试原安装请求' : '提交子节点滚动安装' }}</el-button>
+            <el-button type="danger" :disabled="busy || (!installRequest && (!selected || !distributionTargets.length || distributionTargets.length > 4))" @click="installNodes">{{ installRequest ? '重试原升级请求' : '一键升级子节点' }}</el-button>
             <el-button type="danger" :disabled="busy || !status?.updaterReady || (!localRequest && !selected)" @click="installLocal">{{ localRequest ? '核查 / 重试原主控请求' : '升级主控本机' }}</el-button>
             <el-button :disabled="busy || !status?.updaterReady" @click="refreshJobs">刷新主控升级日志</el-button>
         </div>
@@ -305,12 +305,12 @@ async function distribute() {
 async function installNodes() {
     if (!installRequest.value) {
         if (!selected.value || !distributionTargets.value.length || distributionTargets.value.length > 4) return;
-        try { await ElMessageBox.confirm('确认节点已缓存同一签名包，所有业务写入已停止？将依次停止节点管理服务、冷备份及升级，健康失败时回滚。', '维护窗口确认', { type: 'warning' }); } catch { return; }
+        try { await ElMessageBox.confirm('确认已完成备份并停止业务写入？主控会依次分发并升级所选节点，升级时节点管理服务短暂停机。', '维护窗口确认', { type: 'warning' }); } catch { return; }
         installRequest.value = { id: crypto.randomUUID(), digest: selected.value.sha256, targets: [...distributionTargets.value] };
     }
     await perform(async () => {
         const request = installRequest.value!;
-        const { data } = await fleetQueueReleaseInstall(request.digest, request.id, request.targets);
+        const { data } = await fleetQueueReleaseInstall(request.digest, request.id, request.targets, true);
         installBatch.value = data.batchId;
         releaseTasks.value = [...data.tasks, ...releaseTasks.value.filter(t => t.batchId !== data.batchId)];
         installRequest.value = undefined;

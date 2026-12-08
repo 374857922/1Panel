@@ -64,7 +64,7 @@ func(c ReleaseCache) Import(ctx context.Context,raw []byte,input io.Reader)(Rele
  list,e:=c.List();if e!=nil{return m,e}
  for _,old:=range list{
   if old.SHA256==m.SHA256{
-   if old.Version!=m.Version||old.Revision!=m.Revision{return m,ErrReleaseInvalid}
+   if !old.SameBundle(m){return m,ErrReleaseInvalid}
    _,_,f,e:=c.OpenVerifiedBundle(ctx,old.SHA256)
    if e!=nil{return m,e};f.Close()
    return old,nil
@@ -119,7 +119,7 @@ func(c ReleaseCache) OpenVerifiedBundle(ctx context.Context,id string)(ReleaseMa
  raw,e:=io.ReadAll(io.LimitReader(mf,MaxReleaseManifest+1));mf.Close()
  if e!=nil{return m,nil,nil,e}
  again,e:=VerifyReleaseManifest(raw,c.PublicKey)
- if e!=nil||again.SHA256!=id||again.Version!=m.Version||again.Revision!=m.Revision{return m,nil,nil,ErrReleaseInvalid}
+ if e!=nil||!again.SameBundle(m){return m,nil,nil,ErrReleaseInvalid}
  f,e:=openReleaseFile(filepath.Join(dir,m.Archive),MaxReleaseArchive);if e!=nil{return m,nil,nil,e}
  h:=sha256.New()
  n,e:=io.Copy(h,io.LimitReader(releaseContextReader{ctx,f},m.Size+1))

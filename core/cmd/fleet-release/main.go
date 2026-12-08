@@ -13,6 +13,7 @@ import(
  "io"
  "os"
  "path/filepath"
+ "strings"
  "time"
 
  "github.com/1Panel-dev/1Panel/core/utils/fleet"
@@ -23,8 +24,10 @@ func run()error{
  archive:=flag.String("archive","","verified universal archive")
  keyPath:=flag.String("key","","protected PKCS8 Ed25519 PEM signing key")
  output:=flag.String("out","","new signed manifest output path")
+ upgradeFrom:=flag.String("upgrade-from","","comma-separated reviewed predecessor Fleet tags for rolling upgrades")
  flag.Parse()
  if !fleet.ValidReleaseTag(*version)||*output==""{return fleet.ErrReleaseInvalid}
+ if n,_:=fleet.CompareReleaseTags(*version,fleet.ReleaseRollingBridge);n>0&&*upgradeFrom==""{return fmt.Errorf("reviewed rollout predecessor tags are required after %s (-upgrade-from)",fleet.ReleaseRollingBridge)}
  st,e:=os.Lstat(*keyPath);if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()>16384{return fleet.ErrReleaseInvalid}
  raw,e:=os.ReadFile(*keyPath);if e!=nil{return e}
  block,rest:=pem.Decode(raw);if block==nil||len(rest)!=0||block.Type!="PRIVATE KEY"{return fleet.ErrReleaseInvalid}
@@ -36,6 +39,7 @@ func run()error{
  if _,e=f.Seek(0,io.SeekStart);e!=nil{return e}
  items,e:=fleet.ScanReleaseArchive(context.Background(),f,"",nil);if e!=nil{return e}
  m:=fleet.ReleaseManifest{Schema:1,Repository:fleet.ReleaseRepository,Version:*version,Revision:*revision,Channel:fleet.ReleaseChannel(*version),CreatedAt:time.Now().UTC(),Archive:filepath.Base(*archive),Size:n,SHA256:hex.EncodeToString(hash.Sum(nil))}
+ if *upgradeFrom!=""{m.UpgradeFrom=strings.Split(*upgradeFrom,",")}
  for _,b:=range items{
   if b.Name!="fleet-agent-linux-"+b.Arch{continue}
   sig:=ed25519.Sign(key,fleet.UpdateManifestForPlatform(*revision,b.SHA256,"linux",b.Arch))

@@ -67,6 +67,14 @@ Community Core native HTTP/MCP/proxy requests share Fleet admission and the upda
 ## Explicit reviewed release compatibility
 The beta.4 coordinator and independent runner accept only beta.2 -> beta.3 and beta.3 -> beta.4 migration edges, not arbitrary increasing versions. The beta.4 remote coordinator additionally requires known compatible Core/Agent releases (beta.3/4 protocol v1), with an exact published beta.3 revision fallback for old health responses. New health responses expose releaseVersion separately from build SHA. Future releases require updating the trusted Updater policy before migration. The existing beta.3 coordinator does not enforce this policy, so install the trusted beta.4 Updater locally before first beta.3 -> beta.4 installation. This is an explicit migration-path gate, not yet a database schema fingerprint or proof of real mixed-version compatibility. Keep beta.3 as rollback baseline and perform VM acceptance.
 
+## 从 v0.1.4 起一键升级子节点
+
+`v0.1.4-fleet-beta.4` 是当前已部署 `v0.1.3` 主机的一次性过渡版，沿用旧签名清单结构。先在隔离克隆验证备份、服务和数据，然后在维护窗口对主控和每台已配对节点各运行一次可信的 `sudo python3 fleet-install.pyz --bridge-upgrade`。可加 `--plan` 预检。入口使用本机信任锚重新验签，对照当前版本的签名包核对旧 Updater 文件，检查任务排空状态，更新独立 Updater 并提交组件升级。确认的 Updater 回执可用于继续提交被中断的过渡。结果未确认的自升级需要先本地恢复。留存当前签名包供文件核对。过渡后从 Core 验证原配对和业务数据。
+
+过渡完成后，在发布中心选已验证签名升级包和至多四台节点，点击「一键升级子节点」。一个持久化批次依次分发、验包、安装和验收每台节点。上一台安装获得确认后才处理下一台，未知结果等待回执核对，明确失败会拒绝后续任务。主控本机升级在维护窗口单独提交。
+
+发布更高版本时，在 GitHub Actions 的发行工作流手动填目标 `release_tag` 和逗号分隔的 `upgrade_from`。例如发布 `v0.1.5-fleet-beta.4` 时，填已验收的来源 `v0.1.4-fleet-beta.4`。这个字段与归档摘要一起签名，Core、Fleet Agent 入队和独立 Updater 分别核对。签名者只列出演练通过的来源。降级、相同版本及未列出的来源都会被拒绝。
+
 ## Explicit history retention (root-only)
 The beta.4 runner has --prune-history (dry-run by default); optionally --retention-days N (minimum 30) and --keep-jobs N (minimum 3). It refuses all cleanup if there is an unresolved job, preserves the newest jobs, latest confirmed and rolled-back jobs, and any job matching the committed installed digest. It validates old snapshots and walks only exact UUID work directories with stage/snapshot children, refusing links, special files, mount crossings or unexpected content. To apply, add --apply-prune --confirm-maintenance; it shares the exclusive updater lock and quarantines each selected work directory via rename before unlinking. If interrupted, inspect .prune-UUID manually; it will not silently remove it on restart. Job records, installed ledger, updater-generation backups, and all signed release caches remain untouched. This is explicit local retention, not automatic scheduled deletion, and does not extend the 128-job idempotency journal bound or manage Core/remote release references.
 

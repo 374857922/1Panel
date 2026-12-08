@@ -136,6 +136,60 @@ func TestNativeScheduledReferencesAndOrdering(t *testing.T){
  next,e:=m.ClaimScheduledTask(ctx);if e!=nil||next.ID!=tasks[1].ID{t.Fatal("successor not released",e)}
  op,e:=m.Operation(ctx,first.NodeID,first.ID);if e!=nil||op.State!="confirmed"||op.ResourceID!=first.ID||op.ResourceType!="app"{t.Fatal("native operation not reconciled",op,e)}
 }
+func TestReleaseRolloutSerialDistributionAndFailure(t *testing.T) {
+	m, nodes, _ := schedulerFixture(t)
+	ctx := context.Background()
+	body := []byte(`{"digest":"` + strings.Repeat("a", 64) + `"}`)
+	req := ScheduledBatchRequest{RequestID: uuid.NewString(), Action: "release.install", Confirm: true, Sequential: true, DistributeFirst: true,
+		Targets: []ScheduledTarget{{NodeID: nodes[0].ID, Body: body}, {NodeID: nodes[1].ID, Body: body}}}
+	tasks, err := m.EnqueueScheduledBatch(ctx, "admin", req)
+	if err != nil || len(tasks) != 4 {
+		t.Fatal("rollout must persist both transfer and install for each node", err)
+	}
+	retry, err := m.EnqueueScheduledBatch(ctx, "admin", req)
+	if err != nil || len(retry) != 4 {
+		t.Fatal("retry must return original persisted tasks", err)
+	}
+	req.DistributeFirst = false
+	if _, err := m.EnqueueScheduledBatch(ctx, "admin", req); !errors.Is(err, ErrStateConflict) {
+		t.Fatal("changed retry was admitted", err)
+	}
+	transfer, err := m.ClaimScheduledTask(ctx)
+	if err != nil || transfer.Action != "release.distribute" || transfer.NodeID != nodes[0].ID {
+		t.Fatal("first transfer was not admitted in order", err)
+	}
+	if _, err := m.ClaimScheduledTask(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatal("install or subsequent node admitted before transfer verified", err)
+	}
+	if err := m.DispatchScheduledTask(ctx, transfer); err != nil { t.Fatal(err) }
+	transfer.State = "dispatching"
+	if err := m.FinishScheduledTask(ctx, transfer, "confirmed", "VERIFIED_PACKAGE_CACHED"); err != nil { t.Fatal(err) }
+	installation, err := m.ClaimScheduledTask(ctx)
+	if err != nil || installation.Action != "release.install" || installation.NodeID != nodes[0].ID { t.Fatal("first install did not follow its transfer", err) }
+	if err := m.DispatchScheduledTask(ctx, installation); err != nil { t.Fatal(err) }
+	installation.State = "dispatching"
+	if err := m.FinishScheduledTask(ctx, installation, "unknown", "LOST_RESPONSE"); err != nil { t.Fatal(err) }
+	if _, err := m.ClaimScheduledTask(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatal("next node admitted despite uncertain previous installation", err)
+	}
+	if err := m.ReconcileNativeScheduledProof(ctx, installation, "confirmed"); err != nil { t.Fatal(err) }
+	next, err := m.ClaimScheduledTask(ctx)
+	if err != nil || next.Action != "release.distribute" || next.NodeID != nodes[1].ID {
+		t.Fatal("next node did not wait for confirmed predecessor", err)
+	}
+	if err := m.FinishScheduledTask(ctx, next, "rejected", "TRANSFER_FAILED"); err != nil { t.Fatal(err) }
+	if err := m.ExpireScheduledTasks(ctx); err != nil { t.Fatal(err) }
+	rows, err := m.ScheduledTasks(ctx, req.RequestID, "", "", 10)
+	if err != nil { t.Fatal(err) }
+	for _, row := range rows {
+		if row.NodeID == nodes[1].ID && row.Action == "release.install" {
+			if row.State != "rejected" || row.Code != "DEPENDENCY_FAILED" { t.Fatal(row.State, row.Code) }
+			return
+		}
+	}
+	t.Fatal("failed node install was not retained in task history")
+}
+
 func TestNativeReferencesRejectSecrets(t *testing.T){
  for _,tc:=range []struct{action,body string}{
   {"app.install","{\"name\":\"redis\",\"appKey\":\"redis\",\"version\":\"7\",\"params\":{\"password\":\"secret\"}}"},

@@ -7,6 +7,7 @@ import (
  "errors"
  "io"
  "regexp"
+ "slices"
  "strconv"
  "strings"
  "time"
@@ -60,6 +61,14 @@ type ReleaseManifest struct{
  SHA256 string `json:"sha256"`
  Size int64 `json:"size"`
  Agents []ReleaseAgentArtifact `json:"agents"`
+ UpgradeFrom []string `json:"upgradeFrom,omitempty"`
+}
+
+// SameBundle compares the installable archive and its signed rollout policy.
+// Re-signing identical content may change the publication timestamp.
+func (m ReleaseManifest) SameBundle(other ReleaseManifest) bool {
+	return m.SHA256 == other.SHA256 && m.Version == other.Version && m.Revision == other.Revision &&
+		m.Size == other.Size && slices.Equal(m.UpgradeFrom, other.UpgradeFrom)
 }
 type signedReleaseManifest struct{
  Payload []byte `json:"payload"`
@@ -72,6 +81,7 @@ func decodeReleaseJSON(raw []byte,v any)error{
 }
 func (m ReleaseManifest) validate(pub ed25519.PublicKey)error{
  if m.Schema!=1||m.Repository!=ReleaseRepository||!ValidReleaseTag(m.Version)||m.Channel!=ReleaseChannel(m.Version)||!revisionPattern.MatchString(m.Revision)||m.CreatedAt.IsZero()||m.Archive!="1panel-fleet-linux-all-"+m.Revision+".tar.gz"||!validLeaseHex(m.SHA256)||m.Size<=0||m.Size>MaxReleaseArchive||len(m.Agents)!=2{return ErrReleaseInvalid}
+ if !m.allowsSignedSources(){return ErrReleaseInvalid}
  seen:=map[string]bool{}
  for _,a:=range m.Agents{
   if seen[a.Arch]||!validLeaseHex(a.SHA256)||a.Size<=0||a.Size>MaxAgentUpdateSize||!VerifyUpdateSignatureForPlatform(pub,m.Revision,a.SHA256,a.Signature,"linux",a.Arch){return ErrReleaseInvalid}

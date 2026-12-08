@@ -101,6 +101,20 @@ class RunnerTest(unittest.TestCase):
         self.assertGreater(runner.version_key("v0.1.0-fleet-beta.10"),runner.version_key("v0.1.0-fleet-beta.2"))
         with self.assertRaises(ValueError): runner.version_key("v2.0.0")
 
+    def test_verified_rollout_sources(self):
+        old = "v0.1.3-fleet-beta.4"
+        bridge = "v0.1.4-fleet-beta.4"
+        next_release = "v0.1.5-fleet-beta.4"
+        runner.check_upgrade_path(old, bridge)
+        runner.check_upgrade_path(bridge, next_release, [bridge])
+        for current, target, sources in (
+            (bridge, next_release, None), (old, next_release, [old]),
+            (bridge, next_release, [bridge, bridge]), (next_release, bridge, [next_release]),
+            (next_release, next_release, [next_release]), (bridge, next_release, [next_release]),
+        ):
+            with self.subTest(current=current, target=target, sources=sources), self.assertRaises(ValueError):
+                runner.check_upgrade_path(current, target, sources)
+
 
 class RecoveryTest(unittest.TestCase):
     def test_interrupted_rollback(self):

@@ -19,6 +19,11 @@ on:
         required: false
         default: ''
         type: string
+      upgrade_from:
+        description: Comma-separated Fleet source tags reviewed for this signed rollout
+        required: false
+        default: ''
+        type: string
       kvm_amd64_sha256:
         description: Upstream KVM amd64 SHA-256
         required: false
@@ -73,6 +78,8 @@ jobs:
           python3 -m py_compile scripts/fleet-agent/install-updater.py scripts/fleet-agent/fleet-updater-runner.py scripts/fleet-agent/upgrade-updater.py scripts/fleet-agent/migrate-legacy.py
           sh -n scripts/fleet-agent/install-standalone.sh
           python3 -m unittest discover -s scripts/fleet-agent -p 'test_standalone_roles.py'
+          sudo python3 -m unittest discover -s scripts/fleet-agent -p 'test_standalone_roles.py' -k test_managed
+          python3 -m unittest discover -s scripts/fleet-agent -p 'test_fleet_install.py'
           python3 -m unittest discover -s scripts/fleet-agent -p 'test_native_upgrade_*.py'
           sudo python3 -m unittest discover -s scripts/fleet-agent -p 'test_native_upgrade_runner.py' -k DataPathPolicyTest
           (cd agent && go test -c -o "$RUNNER_TEMP/native-maintenance.test" ./server)
@@ -103,10 +110,16 @@ jobs:
           (cd core && go run ./cmd/fleet-updater -cache "$scratch/cache" -pubkey-file "$scratch/test.pub" -digest "$(sha256sum "$archive" | cut -d ' ' -f1)" -stage "$scratch/work/updater-stage" stage-updater)
           test -s "$scratch/work/updater-stage/fleet-updater"
           python3 -m py_compile "$scratch/work/updater-stage/"*.py
+          sudo python3 dist/fleet-install.pyz --bundle "$archive" --manifest "$scratch/manifest.json" --public-key "$scratch/test.pub" --plan
+          mkdir -m 700 "$scratch/rolling-cache"
+          (cd core && go run ./cmd/fleet-release -key "$scratch/test.pem" -version v0.1.5-fleet-beta.4 -upgrade-from v0.1.4-fleet-beta.4 -revision "$GITHUB_SHA" -archive "$archive" -out "$scratch/rolling.json")
+          (cd core && go run ./cmd/fleet-updater -cache "$scratch/rolling-cache" -pubkey-file "$scratch/test.pub" -manifest "$scratch/rolling.json" -archive "$archive" import)
+          (cd core && go run ./cmd/fleet-updater -cache "$scratch/rolling-cache" -pubkey-file "$scratch/test.pub" -digest "$(sha256sum "$archive" | cut -d ' ' -f1)" -stage "$scratch/work/rolling-stage" stage) | python3 -c 'import json,sys; assert json.load(sys.stdin)["upgradeFrom"] == ["v0.1.4-fleet-beta.4"]'
       - name: Sign independent Fleet release
         if: (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') && (github.ref_name != 'v0.1.0-fleet-beta.2' && inputs.release_tag != 'v0.1.0-fleet-beta.2')
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          RELEASE_UPGRADE_FROM: ${{ inputs.upgrade_from }}
           SIGNING_KEY: ${{ secrets.FLEET_RELEASE_SIGNING_KEY }}
         run: |
           set -eu
@@ -117,7 +130,9 @@ jobs:
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
-          (cd core && go run ./cmd/fleet-release -key "$key" -version "$RELEASE_TAG" -revision "$GITHUB_SHA" -archive "../dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz" -out ../dist/fleet-release.json)
+          openssl pkey -in "$key" -pubout -outform DER | tail -c 32 > dist/fleet-release.pub
+          printf '%s  %s\n' e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391 dist/fleet-release.pub | sha256sum -c -
+          (cd core && go run ./cmd/fleet-release -key "$key" -version "$RELEASE_TAG" -upgrade-from "$RELEASE_UPGRADE_FROM" -revision "$GITHUB_SHA" -archive "../dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz" -out ../dist/fleet-release.json)
       - name: Sign beta.3 candidate when an operator key is configured
         if: github.event_name == 'push' && github.ref == 'refs/heads/release/fleet-beta.3'
         env:
@@ -254,11 +269,25 @@ jobs:
           python3 scripts/fleet-agent/verify-offline.py "$archive" --sha256 "$digest" --arch amd64 --stage "$scratch/native-parent/universal"
           python3 -m py_compile "$scratch/native-parent/universal/migrate-legacy.py"
           python3 "$scratch/native-parent/universal/migrate-legacy.py" --help
+      - name: Embed signed assets in the single-file installer
+        run: |
+          set -eu
+          if [ -s dist/fleet-release.json ] && [ -s dist/fleet-release.pub ]; then
+            python3 - "dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz" <<'PY'
+          from pathlib import Path
+          import sys
+          import zipfile
+          with zipfile.ZipFile('dist/fleet-install.pyz', 'a') as installer:
+              for path in (Path(sys.argv[1]), Path('dist/fleet-release.json'), Path('dist/fleet-release.pub')):
+                  installer.write(path, 'release/' + path.name)
+          PY
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: 1panel-fleet-linux-all-offline
           path: |
             dist/1panel-fleet-linux-all-*
+            dist/fleet-install.pyz
             dist/fleet-release.json
             dist/fleet-release.pub
           if-no-files-found: error
@@ -277,7 +306,7 @@ jobs:
             exit 0
           fi
           test -s dist/fleet-release.json || { echo "No signed manifest; refusing release"; exit 1; }
-          gh release create "$TAG" dist/1panel-fleet-linux-all-* dist/fleet-release.json --verify-tag --prerelease --title "1Panel Fleet $TAG (Universal amd64 + arm64)" --generate-notes
+          gh release create "$TAG" dist/1panel-fleet-linux-all-* dist/fleet-install.pyz dist/fleet-release.json dist/fleet-release.pub --verify-tag --prerelease --title "1Panel Fleet $TAG (Universal amd64 + arm64)" --generate-notes
 
       - name: Publish tested Fleet beta.2 candidate
         if: github.event_name == 'push' && github.ref == 'refs/heads/release/fleet-beta.2'

@@ -63,6 +63,7 @@ func fixturePaddedRelease(t *testing.T,extra string,padding int)([]byte,[]byte,R
  }
  write("BUILD-INFO",[]byte(fmt.Sprintf("revision=%s\nplatform=linux/all (amd64+arm64)\nkvm_amd64_sha256=%s\nkvm_arm64_sha256=%s\n",revision,strings.Repeat("b",64),strings.Repeat("c",64))))
  write("SHA256SUMS",[]byte("test fixture; archive digest is independently signed"))
+ for _,name:=range []string{"install-updater.py","fleet-updater-runner.py","native-upgrade-snapshot.py","native-upgrade-transaction.py","fleet-updater.service","fleet-updater.timer"}{write(name,[]byte(name+"\n"))}
  write("README.md",[]byte("test-only"))
  if extra!=""{write(extra,[]byte("unsafe fixture"))}
  if padding>0{p:=make([]byte,padding);if _,e=rand.Read(p);e!=nil{t.Fatal(e)};write("padding.py",p)}
@@ -105,6 +106,29 @@ func TestReleaseCacheAndNativeStage(t *testing.T){
  if _,e:=cache.Import(ctx,raw,bytes.NewReader(archive));e==nil{t.Fatal("corrupt cached archive accepted as valid retry")}
  if _,_,f,e:=cache.OpenVerifiedBundle(ctx,m.SHA256);e==nil{f.Close();t.Fatal("corrupt archive opened")}
 }
+func TestStageEnrollmentReleaseSelectsArchitecture(t *testing.T) {
+	raw, archive, manifest, pub := fixtureUniversalRelease(t, "")
+	cache := ReleaseCache{Dir: releaseTestDirectory(t), PublicKey: pub}
+	ctx := context.Background()
+	if _, err := cache.Import(ctx, raw, bytes.NewReader(archive)); err != nil { t.Fatal(err) }
+	for _, arch := range []string{"amd64", "arm64"} {
+		dir := releaseTestDirectory(t)
+		if _, err := cache.StageEnrollmentRelease(ctx, manifest.SHA256, arch, dir); err != nil { t.Fatal(err) }
+		sums, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+		if err != nil { t.Fatal(err) }
+		for _, component := range []string{"1panel-agent", "fleet-agent", "fleet-updater"} {
+			name := component + "-linux-" + arch
+			path := filepath.Join(dir, name)
+			actual, err := AgentArtifactArchitecture(path)
+			if err != nil || actual != arch { t.Fatalf("%s: got %s: %v", name, actual, err) }
+			data, err := os.ReadFile(path)
+			if err != nil { t.Fatal(err) }
+			if !strings.Contains(string(sums), fmt.Sprintf("%x  %s\n", sha256.Sum256(data), name)) { t.Fatal("incorrect staged component checksum", name) }
+		}
+		if _, err := os.Stat(filepath.Join(dir, "1panel-core-linux-"+arch)); !os.IsNotExist(err) { t.Fatal("staged unexpected Core binary", err) }
+	}
+}
+
 func TestReleaseRejectUnsafeEntries(t *testing.T){
  for _,name:=range []string{"../escape","fleet-agent-linux-amd64","subdir/escape"}{
   raw,archive,_,pub:=fixtureUniversalRelease(t,name)

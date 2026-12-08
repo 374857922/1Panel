@@ -35,12 +35,12 @@
                     <el-form-item label="节点名称" required>
                         <el-input v-model="sshForm.name" maxlength="64" placeholder="例如 edge-node-01" :disabled="busy" />
                     </el-form-item>
-                    <el-form-item label="监听地址" required>
-                        <el-input v-model="sshForm.endpoint" placeholder="https://10.0.0.2:9443（内网或 ZeroTier IP:端口）" :disabled="busy" />
+                    <el-form-item label="节点私网地址" required>
+                        <el-input v-model="sshForm.endpoint" placeholder="例如 10.0.0.2（默认 9443）" :disabled="busy" />
                     </el-form-item>
                     <el-form-item label="SSH 地址 / 端口">
                         <div class="ssh-addr-row">
-                            <el-input v-model="sshForm.sshHost" placeholder="留空默认使用上方监听地址 IP" :disabled="busy" />
+                            <el-input v-model="sshForm.sshHost" placeholder="仅当 SSH 地址不同才填写" :disabled="busy" />
                             <el-input-number v-model="sshForm.sshPort" :min="1" :max="65535" :disabled="busy" controls-position="right" class="ssh-port" />
                         </div>
                     </el-form-item>
@@ -81,7 +81,7 @@
                     </el-form-item>
                 </el-form>
                 <p class="helper-text">
-                    支持全新空白 Linux 服务器（amd64 / arm64）：若目标机尚未安装 1Panel Agent 或 Fleet Agent，主控端将自动通过 SSH 下发对应架构二进制、初始化服务并完成 mTLS 证书签发与接入。
+                    通过一键安装部署的主控会为全新 amd64 / arm64 子节点下发已验签组件，自动配对并启用独立 Updater。已有原生 Agent 的主机只执行 Fleet 接入。
                 </p>
             </el-tab-pane>
 
@@ -234,9 +234,11 @@ function resetSSH() {
 function submitSSH() {
     if (!canSubmitSSH.value) return;
     let endpoint = sshForm.endpoint.trim();
-    if (endpoint && !/^https?:\/\//i.test(endpoint)) {
-        endpoint = 'https://' + endpoint;
+    if (!/^https?:\/\//i.test(endpoint)) {
+        const address = /^[0-9a-f:]+$/i.test(endpoint) && endpoint.includes(':') ? `[${endpoint}]` : endpoint;
+        endpoint = `https://${address}`;
     }
+    if (/^https:\/\/(?:[0-9.]+|\[[0-9a-f:]+\])$/i.test(endpoint)) endpoint += ':9443';
     emit('quickEnroll', {
         resumeId: sshForm.resumeId || undefined,
         name: sshForm.name.trim(),

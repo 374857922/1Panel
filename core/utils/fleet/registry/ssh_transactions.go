@@ -25,6 +25,7 @@ type SSHEnrollmentTransaction struct {
 	Fingerprint string `gorm:"not null;size:64" json:"fingerprint"`
 	Actor string `gorm:"not null;size:128" json:"actor"`
 	FleetBinarySHA256 string `gorm:"size:64;not null;default:''" json:"fleetBinarySHA256,omitempty"`
+	ReleaseDigest string `gorm:"size:64;not null;default:''" json:"releaseDigest,omitempty"`
 	NodeID string `gorm:"size:36;index" json:"nodeId,omitempty"`
 	Phase string `gorm:"not null;size:32" json:"phase"`
 	State string `gorm:"not null;size:16;index" json:"state"`
@@ -48,6 +49,19 @@ func (m *Management) BeginSSHEnrollment(ctx context.Context, actor,name,endpoint
 		err:=s.db.Create(&v).Error
 		return v,v.ID,err
 	})
+}
+
+// RecordSSHRelease pins the exact verified package before remote installation.
+func (m *Management) RecordSSHRelease(ctx context.Context, actor, id, digest string) error {
+	decoded, err := hex.DecodeString(digest)
+	if !validID(id) || err != nil || len(decoded) != 32 || hex.EncodeToString(decoded) != digest {
+		return ErrInvalidInput
+	}
+	_, err = mutate(m, ctx, actor, "ssh.enroll.release", func(s *Store) (bool, string, error) {
+		query := s.db.Model(&SSHEnrollmentTransaction{}).Where("id = ? AND state = ? AND phase = ? AND release_digest = ?", id, "open", "prepared", "")
+		return true, id, transition(query.Updates(map[string]any{"release_digest": digest, "updated_at": s.now().UTC()}))
+	})
+	return err
 }
 
 func (m *Management) SSHEnrollment(ctx context.Context,id string)(SSHEnrollmentTransaction,error){

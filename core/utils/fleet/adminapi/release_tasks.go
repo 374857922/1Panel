@@ -67,7 +67,7 @@ func(a API)executeReleaseDistribution(parent context.Context,t registry.Schedule
  // A complete rehash on the node proves an earlier import was durable.
  proof,qend:=context.WithTimeout(poll,30*time.Second)
  got,e:=fleet.RemoteReleaseProof(proof,client.Client,ep,m.SHA256);qend()
- if e==nil&&got.Revision==m.Revision&&got.Version==m.Version{
+ if e==nil&&got.SameBundle(m){
   if e=a.Store.RecordReleaseProgress(poll,t,"verified",m.Size,m.Size);e!=nil{return e}
   state,code="confirmed","VERIFIED_PACKAGE_CACHED";return nil
  }
@@ -95,6 +95,6 @@ func(a API)reconcileReleaseDistribution(parent context.Context,t registry.Schedu
  client,ep,e:=a.clientForNode(ctx,n);if e!=nil{return nil};defer client.CloseIdleConnections()
  watch,stop:=client.watch(ctx);defer stop()
  got,e:=fleet.RemoteReleaseProof(watch,client.Client,ep,m.SHA256)
- if e!=nil||got.Version!=m.Version||got.Revision!=m.Revision||watch.Err()!=nil{return nil}
+ if e!=nil||!got.SameBundle(m)||watch.Err()!=nil{return nil}
  return a.Store.ReconcileNativeScheduledProof(watch,t,"confirmed")
 }

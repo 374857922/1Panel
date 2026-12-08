@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -43,13 +44,30 @@ func (a API) resumeSSHEnrollment(c *gin.Context,target *sshTarget,journal regist
 	if err!=nil||json.Unmarshal([]byte(out),&csr)!=nil{fail(c,409,"SSH_RESUME_CONFLICT");return}
 	_,fp,err:=fleet.ValidateEnrollmentCSR([]byte(csr.CSR))
 	if err!=nil||fp!=node.CSRFingerprint||fp!=csr.Fingerprint{fail(c,409,"SSH_RESUME_CONFLICT");return}
-	a.completeSSHEnrollment(c,target,journal,node,cp,ca,endpoint,"","")
+	var stage, arch, version string
+	if journal.ReleaseDigest != "" {
+		out, _, err := runSSHCommand(target, "uname -m", nil)
+		var supported bool
+		arch, supported = normalizeTargetArch(out)
+		if err != nil || !supported {
+			fail(c, 422, "SSH_ARCH_UNSUPPORTED")
+			return
+		}
+		release, dir, err := stageSSHRelease(ctx, journal.ReleaseDigest, arch)
+		if err != nil {
+			fail(c, 409, "SSH_VERIFIED_RELEASE_MISSING")
+			return
+		}
+		defer os.RemoveAll(dir)
+		stage, version = dir, release.Version
+	}
+	a.completeSSHEnrollment(c, target, journal, node, cp, ca, endpoint, "", "", stage, arch, version)
 }
 
 // Resume only at a verified registration checkpoint. Core does not persist SSH
 // secrets, does not replay native installation, and never deletes an existing
 // pairing or custom unit. Unknown remote outcomes are inspected before writing.
-func (a API) completeSSHEnrollment(c *gin.Context,target *sshTarget,journal registry.SSHEnrollmentTransaction,node registry.Node,cp string,ca *fleet.CertificateAuthority,endpoint fleet.AgentEndpoint,group,remark string){
+func (a API) completeSSHEnrollment(c *gin.Context,target *sshTarget,journal registry.SSHEnrollmentTransaction,node registry.Node,cp string,ca *fleet.CertificateAuthority,endpoint fleet.AgentEndpoint,group,remark,stage,arch,version string){
 	ctx,who:=c.Request.Context(),actor(c)
 	advance:=func(from,to string)bool{
 		if journal.Phase!=from{return false}
@@ -87,6 +105,12 @@ func (a API) completeSSHEnrollment(c *gin.Context,target *sshTarget,journal regi
 	if err=ensureSSHAgentPairing(target,p,data);err!=nil{fail(c,409,"SSH_PAIRING_RECOVERY_CONFLICT");return}
 	if journal.Phase=="certificate_ready"&&!advance("certificate_ready","pairing_written"){return}
 	if err=ensureSSHAgentService(target);err!=nil{fail(c,502,"SSH_SERVICE_START_FAILED");return}
+	if stage != "" {
+		if err := provisionSSHUpdater(target, stage, arch, version); err != nil {
+			fail(c, 502, "SSH_UPDATER_INSTALL_FAILED")
+			return
+		}
+	}
 	if journal.Phase=="pairing_written"&&!advance("pairing_written","service_started"){return}
 	node,err=a.Store.Get(ctx,node.ID)
 	if err!=nil{result(c,nil,err);return}
@@ -100,7 +124,7 @@ func (a API) completeSSHEnrollment(c *gin.Context,target *sshTarget,journal regi
 	}
 	if probed&&!advance("service_started","confirmed"){return}
 	if updated,e:=a.Store.Get(ctx,node.ID);e==nil{node=updated}
-	ok(c,gin.H{"node":node,"probed":probed,"latencyMs":latency,"transactionId":journal.ID,"phase":journal.Phase})
+	ok(c,gin.H{"node":node,"probed":probed,"latencyMs":latency,"transactionId":journal.ID,"phase":journal.Phase,"updaterConfigured":stage!=""})
 }
 
 func ensureSSHAgentPairing(target *sshTarget,p fleet.Pairing,data []byte)error{

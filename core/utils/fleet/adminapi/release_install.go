@@ -13,7 +13,7 @@ import(
 
 func(a API)queueReleaseInstall(c *gin.Context){
  if !a.TaskSchedulerEnabled{fail(c,503,"FLEET_SCHEDULER_DISABLED");return}
- var req struct{RequestID string `json:"requestId"`;Targets []string `json:"targets"`;Confirm bool `json:"confirm"`}
+ var req struct{RequestID string `json:"requestId"`;Targets []string `json:"targets"`;Confirm bool `json:"confirm"`;DistributeFirst bool `json:"distributeFirst"`}
  if !read(c,&req){return}
  // Small rolling maintenance batches; no automatic parallel native upgrade.
  if !req.Confirm||len(req.Targets)==0||len(req.Targets)>4{fail(c,400,"FLEET_INVALID_INPUT");return}
@@ -21,7 +21,8 @@ func(a API)queueReleaseInstall(c *gin.Context){
  if _,e:=registry.CanonicalNativeTaskReference("release.install",body);e!=nil{result(c,nil,e);return}
  cache,e:=releaseCache();if e!=nil{fail(c,503,"FLEET_RELEASE_KEY_OR_CACHE_UNAVAILABLE");return}
  m,_,f,e:=cache.OpenVerifiedBundle(c.Request.Context(),c.Param("digest"));if e!=nil{fail(c,409,"FLEET_RELEASE_STAGE_FAILED");return};f.Close()
- batch:=registry.ScheduledBatchRequest{RequestID:req.RequestID,Action:"release.install",Confirm:true,Sequential:true}
+ if m.CheckRolloutCore(fleet.FleetReleaseVersion)!=nil{fail(c,409,"RELEASE_COMPATIBILITY_BLOCKED");return}
+ batch:=registry.ScheduledBatchRequest{RequestID:req.RequestID,Action:"release.install",Confirm:true,Sequential:true,DistributeFirst:req.DistributeFirst}
  for _,id:=range req.Targets{batch.Targets=append(batch.Targets,registry.ScheduledTarget{NodeID:id,Body:body})}
  rows,e:=a.Store.EnqueueScheduledBatch(c.Request.Context(),actor(c),batch)
  if e!=nil{result(c,nil,e);return}
@@ -66,10 +67,10 @@ func(a API)executeReleaseInstall(parent context.Context,t registry.ScheduledTask
  watch,stop:=client.watch(ctx);defer stop()
  h,e:=fleet.ProbeHealth(pre,client.Client,ep,n.ID);if e!=nil{return nil}
  current:=fleet.HealthReleaseVersion(h)
- if fleet.CheckReleasePeer(fleet.FleetReleaseVersion,current)!=nil||fleet.CheckReleasePeer(fleet.FleetReleaseVersion,m.Version)!=nil||fleet.CheckReleaseUpgrade(current,m.Version)!=nil{state,code="rejected","RELEASE_COMPATIBILITY_BLOCKED";return nil}
+ if m.CheckRollout(fleet.FleetReleaseVersion,current)!=nil{state,code="rejected","RELEASE_COMPATIBILITY_BLOCKED";return nil}
  if e=fleet.RemoteUpgradeReady(pre,client.Client,ep);e!=nil{return nil}
  got,e:=fleet.RemoteReleaseProof(pre,client.Client,ep,m.SHA256)
- if e!=nil||got.Revision!=m.Revision||got.Version!=m.Version{code="DISTRIBUTE_VERIFIED_PACKAGE_FIRST";return nil}
+ if e!=nil||!got.SameBundle(m){code="DISTRIBUTE_VERIFIED_PACKAGE_FIRST";return nil}
  if e=a.Store.DispatchScheduledTask(watch,t);e!=nil{return e}
  t.State="dispatching";state,code="unknown","NATIVE_UPGRADE_UNCONFIRMED"
  poll,stopPoll:=context.WithCancel(watch)

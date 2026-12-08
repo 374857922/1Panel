@@ -1,9 +1,11 @@
 package migrations
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -89,7 +91,15 @@ var InitSetting = &gormigrate.Migration{
 		if err := tx.Create(&model.Setting{Key: "SSLID", Value: "0"}).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&model.Setting{Key: "SSL", Value: constant.StatusDisable}).Error; err != nil {
+		ssl := constant.StatusDisable
+		if os.Getenv("PANEL_FLEET_INITIAL_HTTPS") == "true" {
+			secret := path.Join(global.CONF.Base.InstallDir, "1panel/secret")
+			if _, err := tls.LoadX509KeyPair(path.Join(secret, "server.crt"), path.Join(secret, "server.key")); err != nil {
+				return fmt.Errorf("initial Fleet HTTPS certificate: %w", err)
+			}
+			ssl = constant.StatusEnable
+		}
+		if err := tx.Create(&model.Setting{Key: "SSL", Value: ssl}).Error; err != nil {
 			return err
 		}
 

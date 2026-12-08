@@ -80,7 +80,7 @@ func RemoteImportRelease(ctx context.Context,client *http.Client,ep AgentEndpoin
  if resp.StatusCode!=200{return ErrReleaseInvalid}
  data,e:=io.ReadAll(io.LimitReader(resp.Body,MaxReleaseManifest+1))
  var confirmed ReleaseManifest
- if e!=nil||len(data)>MaxReleaseManifest||json.Unmarshal(data,&confirmed)!=nil||confirmed.SHA256!=m.SHA256||confirmed.Version!=m.Version||confirmed.Revision!=m.Revision{return ErrReleaseInvalid}
+ if e!=nil||len(data)>MaxReleaseManifest||json.Unmarshal(data,&confirmed)!=nil||!confirmed.SameBundle(m){return ErrReleaseInvalid}
  return nil
 }
 

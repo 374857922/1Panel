@@ -28,6 +28,7 @@ TAG = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TERMINAL = {"confirmed", "rolled_back", "rejected", "unknown"}
+ROLLING_BRIDGE = "v0.1.4-fleet-beta.4"
 
 def load_helper(name):
     path = HERE / (name + ".py")
@@ -171,9 +172,19 @@ def version_key(version):
     a,b,c,channel,n = match.groups()
     return int(a),int(b),int(c),{"dev":0,"beta":1,None:2}[channel],int(n or 0)
 
-def check_upgrade_path(current,target):
-    allowed={("v0.1.0-fleet-beta.2","v0.1.0-fleet-beta.3"),("v0.1.0-fleet-beta.3","v0.1.0-fleet-beta.4"),("v0.1.0-fleet-beta.4","v0.1.1-fleet-beta.4"),("v0.1.1-fleet-beta.4","v0.1.2-fleet-beta.4"),("v0.1.2-fleet-beta.4","v0.1.3-fleet-beta.4")}
-    if (current,target) not in allowed:
+def check_upgrade_path(current, target, sources=None):
+    if sources is not None:
+        if (not isinstance(sources, list) or not 1 <= len(sources) <= 4
+                or any(not isinstance(s, str) for s in sources) or len(set(sources)) != len(sources)
+                or any(not version_key(ROLLING_BRIDGE) <= version_key(s) < version_key(target) for s in sources)
+                or current not in sources):
+            raise ValueError("unreviewed migration path")
+        return
+    allowed = (
+        "v0.1.0-fleet-beta.2", "v0.1.0-fleet-beta.3", "v0.1.0-fleet-beta.4",
+        "v0.1.1-fleet-beta.4", "v0.1.2-fleet-beta.4", "v0.1.3-fleet-beta.4", ROLLING_BRIDGE,
+    )
+    if (current, target) not in zip(allowed, allowed[1:]):
         raise ValueError("unreviewed migration path")
 
 def settings():
@@ -392,7 +403,7 @@ def run_one(cfg,path,job,snap,tx):
         # Independent verification before stopping any services.
         out = subprocess.run([UPDATER,"-cache",str(cfg["cacheDir"]),"-pubkey-file",str(cfg["publicKeyFile"]),"-digest",job["digest"],"-stage",str(stage),"stage"],check=True,capture_output=True,text=True,timeout=300)
         target=json.loads(out.stdout)
-        check_upgrade_path(installed,target["version"])
+        check_upgrade_path(installed, target["version"], target.get("upgradeFrom"))
         if job.get("version",target["version"])!=target["version"] or job.get("revision",target["revision"])!=target["revision"]:
             raise ValueError("queued job differs from signed release")
         arch={"x86_64":"amd64","aarch64":"arm64"}[platform.machine()]
@@ -478,7 +489,7 @@ def submit_local(cfg,digest):
     m=matches[0]
     ledger=cfg["workDir"]/"installed.json"
     current=read_json(ledger)["version"] if ledger.exists() else cfg["initialVersion"]
-    check_upgrade_path(current,m["version"])
+    check_upgrade_path(current, m["version"], m.get("upgradeFrom"))
     now=int(time.time())
     job={"id":str(uuid.uuid4()),"digest":digest,"version":m["version"],"revision":m["revision"],"state":"queued","createdAt":now,"updatedAt":now}
     durable_json(cfg["jobDir"]/(job["id"]+".json"),job)

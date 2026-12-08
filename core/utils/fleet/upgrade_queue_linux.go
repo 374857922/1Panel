@@ -128,7 +128,7 @@ func(q UpgradeQueue) Enqueue(ctx context.Context,req UpgradeJobRequest)(UpgradeJ
  rows,e:=q.List();if e!=nil||len(rows)>=maxUpgradeJobs{return zero,ErrReleaseInvalid}
  for _,j:=range rows{if !j.terminal(){return zero,ErrReleaseInvalid}}
  m,_,f,e:=q.Cache.OpenVerifiedBundle(ctx,req.Digest);if e!=nil{return zero,e};f.Close()
- current,e:=q.InstalledVersion();if e!=nil||CheckReleaseUpgrade(current,m.Version)!=nil{return zero,ErrReleaseInvalid}
+ current,e:=q.InstalledVersion();if e!=nil||m.CheckUpgradeFrom(current)!=nil{return zero,ErrReleaseInvalid}
  if ctx.Err()!=nil{return zero,ctx.Err()}
  now:=time.Now().Unix()
  j:=UpgradeJob{ID:req.ID,Digest:req.Digest,Version:m.Version,Revision:m.Revision,State:"queued",CreatedAt:now,UpdatedAt:now}

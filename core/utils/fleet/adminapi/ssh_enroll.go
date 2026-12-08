@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -440,20 +441,61 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 		return
 	}
 	if err := checkSSHResources(sshClient,endpoint); err != nil { fail(c,422,"SSH_RESOURCES_PREFLIGHT_FAILED"); return }
-	// Check both binaries before changing any target files.
-	if _, _, err := runSSHCommand(sshClient, "test -x /usr/local/sbin/fleet-agent", nil); err != nil {
-		if _,found:=findLocalFleetAgentBinary(targetArch); !found { fail(c,422,"SSH_AGENT_BINARY_MISSING");return }
-	} else {
-		// Never execute an unexpected symlink or writable executable as root.
-		if _,_,err:=runSSHCommand(sshClient,`test ! -L /usr/local/sbin/fleet-agent && test -f /usr/local/sbin/fleet-agent && test "$(stat -c %u /usr/local/sbin/fleet-agent)" = 0 && test -z "$(find /usr/local/sbin/fleet-agent -maxdepth 0 -perm /022 -print)"`,nil);err!=nil{fail(c,409,"SSH_EXISTING_BINARY_UNSAFE");return}
+	// Keep the existing Fleet-only enrollment path for running native Agents.
+	// A fresh managed target gets its binaries from Core's matching signed package.
+	_, _, socketErr := runSSHCommand(sshClient, "test -S /etc/1panel/agent.sock", nil)
+	_, _, binaryErr := runSSHCommand(sshClient, "test -x /usr/local/sbin/fleet-agent", nil)
+	var stage string
+	var release fleet.ReleaseManifest
+	if socketErr != nil && fleet.Env("MANAGED_ENROLLMENT") == "true" {
+		const blankTarget = `set -eu; for p in /usr/local/bin/1panel-core /usr/local/bin/1panel-agent /usr/local/bin/1pctl /usr/local/sbin/fleet-agent /usr/local/sbin/fleet-updater /etc/1panel /opt/1panel /var/lib/1panel-fleet-install /usr/local/lib/1panel-fleet /etc/systemd/system/1panel-agent.service.d /etc/systemd/system/1panel-core.service.d; do test ! -e "$p" && test ! -L "$p" || exit 1; done; for unit in 1panel-core.service 1panel-agent.service fleet-agent.service fleet-updater.timer; do state=$(systemctl show -p LoadState --value "$unit") || test "$state" = not-found; test "$state" = not-found; done`
+		if _, _, err := runSSHCommand(sshClient, blankTarget, nil); err != nil {
+			fail(c, 409, "SSH_EXISTING_NATIVE_INSTALLATION")
+			return
+		}
+		if _, _, err := runSSHCommand(sshClient, "test -x /usr/bin/python3 && command -v tar >/dev/null && command -v sha256sum >/dev/null", nil); err != nil {
+			fail(c, 422, "SSH_UPDATER_PREFLIGHT_FAILED")
+			return
+		}
+		release, stage, err = stageSSHRelease(ctx, "", targetArch)
+		if err != nil {
+			fail(c, 409, "SSH_VERIFIED_RELEASE_MISSING")
+			return
+		}
+		defer os.RemoveAll(stage)
 	}
-	journal,err=a.Store.BeginSSHEnrollment(ctx,who,req.Name,endpoint.URL(),req.SSHHost,req.SSHPort,req.SSHHostFingerprint)
-	if err!=nil {result(c,nil,err);return}
-	defer a.tryEnrollmentCompensation(ctx,sshClient,who,journal.ID)
-	if _, _, err := runSSHCommand(sshClient, "test -S /etc/1panel/agent.sock", nil); err != nil {
-		// Refuse to overwrite an existing native installation with a missing socket.
-		if _, _, err := runSSHCommand(sshClient, `test ! -e /usr/local/bin/1panel-agent && test ! -L /usr/local/bin/1panel-agent && test ! -e /usr/local/bin/1pctl && test ! -L /usr/local/bin/1pctl && test ! -e /etc/systemd/system/1panel-agent.service && ! systemctl is-active --quiet 1panel-agent.service && test ! -e /opt/1panel/db`, nil); err != nil { fail(c,409,"SSH_EXISTING_NATIVE_INSTALLATION"); return }
-		if localNative, found := findLocalNativeAgentBinary(targetArch); found {
+	if binaryErr != nil {
+		if _, found := findLocalFleetAgentBinary(targetArch); stage == "" && !found {
+			fail(c, 422, "SSH_AGENT_BINARY_MISSING")
+			return
+		}
+	} else if _, _, err := runSSHCommand(sshClient, `test ! -L /usr/local/sbin/fleet-agent && test -f /usr/local/sbin/fleet-agent && test "$(stat -c %u /usr/local/sbin/fleet-agent)" = 0 && test -z "$(find /usr/local/sbin/fleet-agent -maxdepth 0 -perm /022 -print)"`, nil); err != nil {
+		fail(c, 409, "SSH_EXISTING_BINARY_UNSAFE")
+		return
+	}
+	journal, err = a.Store.BeginSSHEnrollment(ctx, who, req.Name, endpoint.URL(), req.SSHHost, req.SSHPort, req.SSHHostFingerprint)
+	if err != nil { result(c, nil, err); return }
+	defer a.tryEnrollmentCompensation(ctx, sshClient, who, journal.ID)
+	if stage != "" {
+		if err := a.Store.RecordSSHRelease(ctx, who, journal.ID, release.SHA256); err != nil {
+			result(c, nil, err)
+			return
+		}
+		journal.ReleaseDigest = release.SHA256
+	}
+	if socketErr != nil {
+		// An older standalone Core can still enroll a target without its Updater.
+		if stage == "" {
+			if _, _, err := runSSHCommand(sshClient, `test ! -e /usr/local/bin/1panel-agent && test ! -L /usr/local/bin/1panel-agent && test ! -e /usr/local/bin/1pctl && test ! -L /usr/local/bin/1pctl && test ! -e /etc/systemd/system/1panel-agent.service && ! systemctl is-active --quiet 1panel-agent.service && test ! -e /opt/1panel/db`, nil); err != nil {
+				fail(c, 409, "SSH_EXISTING_NATIVE_INSTALLATION")
+				return
+			}
+		}
+		localNative, found := findLocalNativeAgentBinary(targetArch)
+		if stage != "" {
+			localNative, found = filepath.Join(stage, "1panel-agent-linux-"+targetArch), true
+		}
+		if found {
 			if err := uploadFileOverSSH(sshClient, localNative, "/usr/local/bin/1panel-agent", "0755"); err != nil {
 				fail(c, 502, "SSH_UPLOAD_FAILED")
 				return
@@ -479,8 +521,11 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	}
 
 	// Step 2: ensure /usr/local/sbin/fleet-agent exists on target.
-	if _, _, err := runSSHCommand(sshClient, "test -x /usr/local/sbin/fleet-agent", nil); err != nil {
+	if binaryErr != nil {
 		localBin, found := findLocalFleetAgentBinary(targetArch)
+		if stage != "" {
+			localBin, found = filepath.Join(stage, "fleet-agent-linux-"+targetArch), true
+		}
 		if !found {
 			c.AbortWithStatusJSON(422, gin.H{
 				"code":    422,
@@ -533,5 +578,5 @@ func (a API) quickEnrollSSH(c *gin.Context) {
 	journal.NodeID=node.ID
 	journal.Phase="registered"
 	if saved,e:=a.Store.SSHEnrollment(ctx,journal.ID);e==nil{discardEnrollmentReceipt(ctx,sshClient,saved)}
-	a.completeSSHEnrollment(c,sshClient,journal,node,cp,ca,endpoint,req.Group,req.Remark)
+	a.completeSSHEnrollment(c, sshClient, journal, node, cp, ca, endpoint, req.Group, req.Remark, stage, targetArch, release.Version)
 }

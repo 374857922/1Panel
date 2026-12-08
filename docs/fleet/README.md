@@ -174,6 +174,22 @@ See [offline component packaging and dependency installation](OFFLINE.md). The m
 
 The Fleet Agent rolling updater now verifies live architecture, capabilities and native 1Panel version before dispatch and after restart. It stops a batch if the native version or expected capabilities change, serializes rolling batches in a Core process, and does not rewrite a node already at the requested Fleet version. It does not yet upgrade native Agent/Core binaries or migrate databases. Local cached-image platform checks are read-only. See TEST_PLAN.md for the mixed-host evidence command. `sh scripts/fleet-agent/selinux-diagnose.sh` reports local status and label mismatches without applying policy or exposing audit records to Core.
 
+## 一键安装与接入
+
+从可信发行渠道取得包含签名通用包的 `fleet-install.pyz`。在空白的 Linux systemd 主控运行：
+
+```sh
+sudo python3 fleet-install.pyz
+```
+
+安装器识别 amd64 或 arm64，校验发行签名，选择可用端口，初始化单机 HTTPS、Fleet CA 和独立 Updater。首次确认后自动执行，结束时显示证书指纹和 `sudo 1pctl user-info`。多网卡或反向代理环境可通过 `--host` 指定浏览器实际访问的 IPv4 地址或 DNS 名称。`--plan` 只验签并显示计划，`--yes` 用于预先确认空白机安装。需要 Python 3、OpenSSL 和 GNU 基础工具。
+
+首次安装中断后，使用同一个安装包重跑。安装器使用 `/var/lib/1panel-fleet-install/install.json` 记录进度。识别到既有安装时先运行迁移检查，已配置 Updater 的主机进入发布中心升级。旧版确认执行仍使用已审核的签名迁移包。将原迁移工具参数放在 `--migrate` 后，入口会传入已验签的包、摘要和公钥。
+
+打开主控「多服务器管理」→「SSH 一键接入」。填入节点私网地址、SSH 凭据和从可信控制台核对的主机指纹。空白子节点从主控当前发行包获取匹配架构的组件，完成配对并配置独立 Updater。现有原生 Agent 可直接配对。主控与子节点都无需访问互联网。
+
+已有单独的通用归档时，将 `fleet-release.json` 和 `fleet-release.pub` 放在同一目录，使用 `sudo python3 fleet-install.pyz --bundle /path/to/bundle.tar.gz`。
+
 ## beta.4 中文安装与迁移
 
 - [beta.4 完整部署与迁移手册](BETA4_DEPLOY_ZH.md)：全新主控、子节点、纯内网、早期版本冷迁移及回滚。

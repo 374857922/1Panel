@@ -30,6 +30,7 @@ type ScheduledBatchRequest struct{
  Action string `json:"action"`
  Confirm bool `json:"confirm,omitempty"`
  Sequential bool `json:"sequential,omitempty"`
+ DistributeFirst bool `json:"distributeFirst,omitempty"`
  Priority int `json:"priority,omitempty"`
  Targets []ScheduledTarget `json:"targets"`
  RunAt *time.Time `json:"runAt,omitempty"`
@@ -74,11 +75,24 @@ func schedulerAudit(tx *gorm.DB,t ScheduledTask,actor,state string,now time.Time
  return tx.Create(&AuditEvent{Actor:actor,Action:"scheduler."+state,TargetID:t.NodeID,ResourceType:resource,ResourceID:id,OperationID:t.ID,Outcome:state,CreatedAt:now}).Error
 }
 
+func createScheduledTask(tx *gorm.DB, task ScheduledTask) error {
+	if err := tx.Create(&task).Error; err != nil {
+		return err
+	}
+	resource, id, action := scheduledResource(task)
+	op := Operation{ID: task.ID, NodeID: task.NodeID, ContainerID: task.ContainerID, ResourceType: resource, ResourceID: id, Actor: task.Actor, Action: action, State: "queued", CreatedAt: task.CreatedAt}
+	if err := tx.Create(&op).Error; err != nil {
+		return err
+	}
+	return schedulerAudit(tx, task, task.Actor, "queued", task.CreatedAt)
+}
+
 // All targets and their operation/audit records commit together. Retrying the
 // same request ID with the same actor and content returns the original batch.
 func(m *Management) EnqueueScheduledBatch(ctx context.Context,actor string,req ScheduledBatchRequest)([]ScheduledTask,error){
  if !validActor(actor)||!validID(req.RequestID)||len(req.Targets)==0||len(req.Targets)>MaxBatchNodes{return nil,ErrInvalidInput}
  if req.Action=="release.install"&&(!req.Sequential||len(req.Targets)>4||req.RunAt!=nil){return nil,ErrInvalidInput}
+ if req.DistributeFirst && req.Action != "release.install" { return nil, ErrInvalidInput }
  if req.Priority < -5 || req.Priority > 5 || !validScheduledGraph(req.Targets,req.Sequential){return nil,ErrInvalidInput}
  seen:=map[string]bool{}
  native:=NativeScheduledResource(req.Action)!=""
@@ -97,7 +111,12 @@ func(m *Management) EnqueueScheduledBatch(ctx context.Context,actor string,req S
  data,err:=json.Marshal(req);if err!=nil{return nil,err}
  sum:=sha256.Sum256(data);digest:=hex.EncodeToString(sum[:])
  now:=m.store.now().UTC()
- tasks:=make([]ScheduledTask,0,len(req.Targets))
+ countTargets, deadline := len(req.Targets), time.Hour
+ if req.DistributeFirst {
+  countTargets *= 2
+  deadline *= time.Duration(len(req.Targets))
+ }
+ tasks:=make([]ScheduledTask,0,countTargets)
  err=m.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
   batch:=ScheduledBatch{ID:req.RequestID,Actor:actor,Digest:digest,CreatedAt:now}
   created:=tx.Clauses(clause.OnConflict{DoNothing:true}).Create(&batch)
@@ -116,18 +135,23 @@ func(m *Management) EnqueueScheduledBatch(ctx context.Context,actor string,req S
   }
   var count int64
   if e:=tx.Model(&ScheduledTask{}).Where("state IN ?",[]string{"queued","claimed","dispatching"}).Count(&count).Error;e!=nil{return e}
-  if count+int64(len(req.Targets))>taskQueueLimit{return ErrStateConflict}
+  if count+int64(countTargets)>taskQueueLimit{return ErrStateConflict}
   predecessor:=""
   for _,target:=range req.Targets{
    var n Node
    if e:=tx.Where("id = ? AND state = ?",target.NodeID,Approved).Take(&n).Error;e!=nil{return ErrStateConflict}
-   t:=ScheduledTask{ID:uuid.NewString(),BatchID:batch.ID,NodeID:n.ID,ContainerID:target.ContainerID,Body:target.Body,Actor:actor,Action:req.Action,Generation:n.ProbeGeneration,Priority:req.Priority,State:"queued",RunAt:run,Deadline:run.Add(time.Hour),CreatedAt:now}
+   t:=ScheduledTask{ID:uuid.NewString(),BatchID:batch.ID,NodeID:n.ID,ContainerID:target.ContainerID,Body:target.Body,Actor:actor,Action:req.Action,Generation:n.ProbeGeneration,Priority:req.Priority,State:"queued",RunAt:run,Deadline:run.Add(deadline),CreatedAt:now}
+   if req.DistributeFirst {
+    transfer := t
+    transfer.ID = uuid.NewString()
+    transfer.Action = "release.distribute"
+    transfer.DependsOn = predecessor
+    if err := createScheduledTask(tx, transfer); err != nil { return err }
+    tasks = append(tasks, transfer)
+    predecessor = transfer.ID
+   }
    if req.Sequential{t.DependsOn=predecessor;predecessor=t.ID}
-   if e:=tx.Create(&t).Error;e!=nil{return e}
-   resource,id,action:=scheduledResource(t)
-  op:=Operation{ID:t.ID,NodeID:t.NodeID,ContainerID:t.ContainerID,ResourceType:resource,ResourceID:id,Actor:actor,Action:action,State:"queued",CreatedAt:now}
-   if e:=tx.Create(&op).Error;e!=nil{return e}
-   if e:=schedulerAudit(tx,t,actor,"queued",now);e!=nil{return e}
+   if err := createScheduledTask(tx, t); err != nil { return err }
    tasks=append(tasks,t)
   }
   for i,target:=range req.Targets{

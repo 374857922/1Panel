@@ -1210,6 +1210,9 @@ function formatSSHEnrollError(err: unknown): string {
         SSH_RESUME_CONFLICT: '安装记录、节点身份或 SSH 指纹不匹配，禁止自动恢复。',
         SSH_PAIRING_RECOVERY_CONFLICT: '目标配对状态无法确认，请检查原节点身份，禁止覆盖。',
         SSH_SERVICE_START_FAILED: '启动 fleet-agent.service 失败，请在目标机查看 journalctl -u fleet-agent.service。',
+        SSH_VERIFIED_RELEASE_MISSING: '主控缺少本次接入所需的签名发行包，请在发行中心导入后重试。',
+        SSH_UPDATER_PREFLIGHT_FAILED: '空白子节点需要 /usr/bin/python3、tar 和 sha256sum，请补齐后重试。',
+        SSH_UPDATER_INSTALL_FAILED: '节点接入已保留，请检查目标机的 Fleet Agent 和 Updater 服务，再从同一条 SSH 安装记录恢复。',
     };
     return (labels[code] || code || '一键接入失败，请检查 SSH 连接与主控日志。') + detail;
 }
@@ -1225,7 +1228,7 @@ async function quickEnrollSSH(payload: FleetSSHEnrollRequest) {
         await Promise.all([loadNodes(), loadSummary(), loadGroups(), loadResources()]);
         await openDetailAfterMutation(res.node.id);
         notice.value = res.probed
-            ? `节点 ${res.node.name} 已自动完成证书签发、配对与启动，探测在线（${res.latencyMs} ms）。`
+            ? `节点 ${res.node.name} 已配对${res.updaterConfigured ? '并配置独立 Updater' : ''}，探测在线（${res.latencyMs} ms）。`
             : `节点 ${res.node.name} 已自动完成证书签发与服务启动，但初次探测未通，请检查防火墙，随后从 SSH 安装记录恢复验证。`;
     } catch (err) {
         sshEnrollError.value = formatSSHEnrollError(err);

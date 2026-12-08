@@ -40,7 +40,7 @@ func releaseLock(dir string)(*os.File,error){
 func(c ReleaseCache) BeginResume(ctx context.Context,raw []byte)(ReleaseTransferStatus,error){
  m,e:=VerifyReleaseManifest(raw,c.PublicKey);if e!=nil{return ReleaseTransferStatus{},e}
  if e=c.check();e!=nil{return ReleaseTransferStatus{},e}
- if old,_,f,e:=c.OpenVerifiedBundle(ctx,m.SHA256);e==nil{f.Close();if old.Version!=m.Version||old.Revision!=m.Revision||old.Size!=m.Size{return ReleaseTransferStatus{},ErrReleaseInvalid};return ReleaseTransferStatus{m.SHA256,m.Size,m.Size,true},nil}
+ if old,_,f,e:=c.OpenVerifiedBundle(ctx,m.SHA256);e==nil{f.Close();if !old.SameBundle(m){return ReleaseTransferStatus{},ErrReleaseInvalid};return ReleaseTransferStatus{m.SHA256,m.Size,m.Size,true},nil}
  root,e:=releaseLock(c.Dir);if e!=nil{return ReleaseTransferStatus{},e};defer root.Close()
  dir:=c.partialDir(m.SHA256)
  if _,e=os.Lstat(dir);os.IsNotExist(e){
@@ -56,7 +56,7 @@ func(c ReleaseCache) BeginResume(ctx context.Context,raw []byte)(ReleaseTransfer
   if e=syncReleaseDir(c.Dir);e!=nil{return ReleaseTransferStatus{},e}
  }else if e!=nil{return ReleaseTransferStatus{},e}
  lock,e:=releaseLock(dir);if e!=nil{return ReleaseTransferStatus{},e};defer lock.Close()
- old,_,e:=c.resumeManifest(m.SHA256);if e!=nil||old.Version!=m.Version||old.Revision!=m.Revision||old.Size!=m.Size{return ReleaseTransferStatus{},ErrReleaseInvalid}
+ old,_,e:=c.resumeManifest(m.SHA256);if e!=nil||!old.SameBundle(m){return ReleaseTransferStatus{},ErrReleaseInvalid}
  return c.resumeStatus(old)
 }
 func(c ReleaseCache) resumeManifest(id string)(ReleaseManifest,[]byte,error){
