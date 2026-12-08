@@ -52,6 +52,10 @@ func Init() {
 			panic(fmt.Errorf("fatal error config file: %s", err))
 		}
 	}
+	// Offline media installs opt in before the first background task runs.
+	if os.Getenv("PANEL_OFFLINE") == "true" {
+		v.Set("base.is_offline", true)
+	}
 	v.OnConfigChange(func(e fsnotify.Event) {
 		if err := v.Unmarshal(&global.CONF); err != nil {
 			panic(err)

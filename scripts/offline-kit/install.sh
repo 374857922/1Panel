@@ -18,6 +18,8 @@ done
 for u in 1panel-core.service 1panel-agent.service fleet-agent.service; do
   [ "$(systemctl show "$u" -p LoadState --value)" = not-found ] || exit 1
 done
+[ "$(stat -c %u "$kit")" = 0 ] || { echo "Kit must be root owned"; exit 1; }
+[ -z "$(find "$kit" \( -type l -o ! -user root -o -perm /022 \) -print -quit)" ] || { echo "Unsafe kit contents"; exit 1; }
 (cd "$kit" && sha256sum -c SHA256SUMS)
 sh "$kit/dependencies.sh" --apply
 case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) exit 2;; esac
@@ -30,8 +32,14 @@ work=$(mktemp -d /root/fleet-beta5.XXXXXXXX)
 python3 "$kit/verify-offline.py" "$kit/$archive" --sha256 "$sha" --arch "$arch" --stage "$work/stage"
 mkdir -m 700 "$work/cache"
 "$work/stage/fleet-updater-linux-$arch" -cache "$work/cache" -pubkey-file "$kit/fleet-release.pub" -manifest "$kit/fleet-release.json" -archive "$kit/$archive" import
+# Install offline mode before either service can start.
+for unit in 1panel-core 1panel-agent; do
+  mkdir -p "/etc/systemd/system/$unit.service.d"
+  printf '[Service]\nEnvironment=PANEL_OFFLINE=true\nEnvironment=PANEL_FLEET_RELEASE_OFFLINE=true\n' > "/etc/systemd/system/$unit.service.d/10-offline.conf"
+done
 sh "$work/stage/install-standalone.sh" --role core --base-dir "$base" --port "$port" --language zh
-systemctl is-active 1panel-core.service 1panel-agent.service
+systemctl is-active 1panel-core.service
+systemctl is-active 1panel-agent.service
 test -S /etc/1panel/agent.sock
 echo "Panel installed; verified stage retained at $work/stage."
 echo "Enable HTTPS and restrict panel access. Follow the release-specific Updater instructions."

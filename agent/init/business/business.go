@@ -74,6 +74,9 @@ func syncTask() {
 }
 
 func initAcmeAccount() {
+	if global.CONF.Base.IsOffline {
+		return
+	}
 	acmeAccountService := service.NewIWebsiteAcmeAccountService()
 	search := dto.PageInfo{
 		Page:     1,
