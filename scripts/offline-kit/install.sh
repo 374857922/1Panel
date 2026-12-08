@@ -21,9 +21,15 @@ done
 sh "$kit/check-media.sh" "$kit"
 [ -d "$base" ] && [ "$(realpath "$base")" = "$base" ] || { echo "InstallDir must exist and be a canonical directory"; exit 1; }
 # No implicit trusted-owner exception for a new installation.
-[ "$(stat -c %u "$base")" = 0 ] && [ -z "$(find "$base" -maxdepth 0 -perm /022 -print)" ] || { echo "InstallDir must be root protected"; exit 1; }
+p=$base
+while :; do
+  [ "$(stat -c %u "$p")" = 0 ] && [ -z "$(find "$p" -maxdepth 0 -perm /022 -print)" ] || { echo "InstallDir ancestor not root protected: $p"; exit 1; }
+  [ "$p" != / ] || break
+  p=$(dirname "$p")
+done
 sh "$kit/dependencies.sh" --apply
-if ss -H -lnt "sport = :$port" | grep -q .; then echo "Panel port already occupied"; exit 1; fi
+listeners=$(ss -H -lnt "sport = :$port")
+[ -z "$listeners" ] || { echo "Panel port already occupied"; exit 1; }
 case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) exit 2;; esac
 archive=$(cat "$kit/ARCHIVE")
 case "$archive" in 1panel-fleet-linux-all-*.tar.gz) ;; *) exit 2;; esac
@@ -33,7 +39,14 @@ printf '%s  %s\n' e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f3
 work=$(mktemp -d /root/fleet-beta5.XXXXXXXX)
 python3 "$kit/verify-offline.py" "$kit/$archive" --sha256 "$sha" --arch "$arch" --stage "$work/stage"
 mkdir -m 700 "$work/cache"
-"$work/stage/fleet-updater-linux-$arch" -cache "$work/cache" -pubkey-file "$kit/fleet-release.pub" -manifest "$kit/fleet-release.json" -archive "$kit/$archive" import
+"$work/stage/fleet-updater-linux-$arch" -cache "$work/cache" -pubkey-file "$kit/fleet-release.pub" -manifest "$kit/fleet-release.json" -archive "$kit/$archive" import > "$work/import.json"
+python3 - "$work/import.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    manifest = json.load(f)
+if manifest.get("version") != "v0.1.0-fleet-beta.5":
+    raise SystemExit("Unexpected signed release version")
+PY
 # Install offline mode before either service can start.
 for unit in 1panel-core 1panel-agent; do
   mkdir -p "/etc/systemd/system/$unit.service.d"

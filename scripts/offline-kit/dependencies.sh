@@ -42,6 +42,9 @@ check iproute2 ip ss
 check util-linux unshare lsblk flock
 check mount mount
 check findutils find xargs
+check diffutils cmp
+# These are base-system bootstrap tools, not safely recoverable via this script.
+command -v awk >/dev/null || die "awk is a bootstrap requirement"
 check procps ps free sysctl
 check python3 python3
 check curl curl

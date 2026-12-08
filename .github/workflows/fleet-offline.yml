@@ -546,3 +546,52 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 30
+
+  sign-offline-kit:
+    # Separate fresh runner; never execute code from the downloaded kit.
+    if: github.ref == 'refs/heads/release/fleet-beta.5'
+    needs: offline-kit
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [ubuntu-22.04-amd64, ubuntu-22.04-arm64, ubuntu-24.04-amd64, ubuntu-24.04-arm64, debian-12-amd64, debian-12-arm64]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: beta5-offline-${{ matrix.profile }}
+          path: candidate
+      - name: Sign and verify complete offline media digest
+        env:
+          PROFILE: ${{ matrix.profile }}
+          SIGNING_KEY: ${{ secrets.FLEET_RELEASE_SIGNING_KEY }}
+        run: |
+          set -eu
+          umask 077
+          archive="1panel-fleet-beta5-offline-$PROFILE-$GITHUB_SHA.tar.gz"
+          cd candidate
+          test -f "$archive" && test ! -L "$archive"
+          test -f "$archive.sha256" && test ! -L "$archive.sha256"
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 2
+          sha256sum "$archive" > expected.sha256
+          cmp expected.sha256 "$archive.sha256"
+          rm expected.sha256
+          key=$(mktemp)
+          pub=$(mktemp)
+          trap 'rm -f "$key" "$pub"' EXIT
+          test -n "$SIGNING_KEY"
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          openssl pkey -in "$key" -pubout -out "$pub"
+          openssl pkey -in "$key" -pubout -outform DER | tail -c 32 > fleet-release.pub
+          test "$(sha256sum fleet-release.pub | cut -d ' ' -f1)" = e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391
+          openssl pkeyutl -sign -rawin -inkey "$key" -in "$archive.sha256" -out "$archive.sha256.sig"
+          openssl pkeyutl -verify -rawin -pubin -inkey "$pub" -in "$archive.sha256" -sigfile "$archive.sha256.sig"
+          test "$(wc -c < "$archive.sha256.sig")" -eq 64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta5-signed-offline-${{ matrix.profile }}
+          path: candidate/*
+          if-no-files-found: error
+          retention-days: 30

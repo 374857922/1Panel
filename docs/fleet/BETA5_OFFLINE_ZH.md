@@ -15,3 +15,20 @@
 ## 介质和安装保护
 
 安装目录必须已存在、使用规范绝对路径、由 root 拥有且非组/其他用户可写；不要递归修改已有数据盘所有权。默认检查已有 Updater、Core/Agent 服务及残留路径。介质解包到 /root 下新建 0700 目录（禁止普通用户可写的祖先目录），所有文件须 root 所有、无软/硬链接，并由完整 SHA256SUMS 覆盖。首次安装等待本机 HTTP 和 Socket 响应，失败保留现场。断网容器测试只模拟 systemd/Docker 命令，实际验证真实 APT 事务；不等于真实主机安装验收。安装依赖期间须排除其他包管理器写入。
+
+## 完整介质签名（含 DEB 包）
+
+构建和断网依赖测试全部通过后，独立签名 Job 对每种外层介质的 `.sha256` 文件使用既有 Ed25519 发布密钥签名，不仅是内部面板组件。只选 `beta5-signed-offline-*` 制品。联网可信管理机提前准备 OpenSSL 3、sha256sum，并核验管理员已有信任锚：
+
+```sh
+sha256sum fleet-release.pub
+# e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391
+# 上述指纹必须与独立保存的可信值一致。
+# 将原始 32 字节 Ed25519 公钥转为 DER SPKI：
+{ printf '\060\052\060\005\006\003\053\145\160\003\041\000'; cat fleet-release.pub; } > fleet-release.der
+ARCHIVE=实际下载的完整介质文件名.tar.gz
+openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey fleet-release.der -in "$ARCHIVE.sha256" -sigfile "$ARCHIVE.sha256.sig"
+sha256sum -c "$ARCHIVE.sha256"
+```
+
+验签与摘要均成功后通过受控介质传输，在内网复核可信摘要，再解包至 root 私有目录。不要在未核验外层签名时运行内置脚本。签名候选制品依然不等于实际 systemd VM 安装验收或生产认证。
