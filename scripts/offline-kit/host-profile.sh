@@ -18,6 +18,15 @@ elif command -v rpm >/dev/null && command -v dnf >/dev/null; then family=rpm
 elif command -v dpkg >/dev/null && command -v apt-get >/dev/null && [ -f /var/lib/dpkg/status ]; then family=deb
 else echo "Unsupported package manager" >&2; exit 1; fi
 case "$id:$family" in kylin:rpm|openeuler:rpm|uos:rpm|uniontech:rpm|uos:deb|uniontech:deb) ;; *) exit 1;; esac
+edition=server
+case "$id" in
+  uos|uniontech)
+    [ -f /etc/os-version ] || { echo "UOS edition metadata missing" >&2; exit 1; }
+    edition=$(sed -n 's/^EditionName=//p' /etc/os-version | head -n1 | tr '[:upper:]' '[:lower:]' | sed 's/^"//;s/"$//')
+    grep -Eqi '^SystemName=.*server' /etc/os-version || { echo "UOS server required" >&2; exit 1; }
+    case "$edition:$family" in a:rpm|e:rpm|d:deb) ;; *) echo "UOS edition/package system mismatch" >&2; exit 1;; esac
+    ;;
+esac
 # Restrict Kylin to server, not desktop. The vendor build ID includes SP.
 if [ "$id" = kylin ]; then
   if ! { cat /etc/os-release; cat /etc/kylin-release 2>/dev/null || :; } | grep -Eqi 'server'; then
@@ -36,4 +45,4 @@ fingerprint=$(
   fi
   } | sha256sum | cut -d ' ' -f1
 )
-printf '%s\n' "id=$id" "version=$version" "arch=$arch" "family=$family" "release_fingerprint=$fingerprint"
+printf '%s\n' "id=$id" "version=$version" "arch=$arch" "family=$family" "edition=$edition" "release_fingerprint=$fingerprint"

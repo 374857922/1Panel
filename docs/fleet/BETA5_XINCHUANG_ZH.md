@@ -8,4 +8,11 @@ openEuler 官方容器矩阵已接入 Actions（四个架构/版本组合），�
 
 ## 厂商 CI 接入
 
-独立 `fleet-vendor-offline.yml` 使用官方镜像的固定 `@sha256:` 摘要作为仓库 Actions Variables（`KYLIN_V10_AMD64_IMAGE`、`KYLIN_V10_ARM64_IMAGE`、`UOS_V20_{A,E,D}_{AMD64,ARM64}_IMAGE`）。必须核对镜像的版本和版型，镜像内软件源须为对应厂商授权源。没有配置时明确标记 NOT TESTED，不能把工作流绿灯当作兼容通过。该工作流不持有签名密钥、不会发布厂商安装包；测试使用断网容器中的真实 APT/DNF。可以在具备授权镜像的构建机手工运行 `sh scripts/offline-kit/test-vendor-image.sh IMAGE@sha256:DIGEST kylin rpm`。V10 SP3 2403 官方更新源参见 https://update.cs2c.com.cn/NS/V10/V10SP3-2403/ 。
+独立 `fleet-vendor-offline.yml` 使用官方镜像的固定 `@sha256:` 摘要作为仓库 Actions Variables（`KYLIN_V10_AMD64_IMAGE`、`KYLIN_V10_ARM64_IMAGE`、`UOS_V20_{A,E,D}_{AMD64,ARM64}_IMAGE`）。必须核对镜像的版本和版型，镜像内软件源须为对应厂商授权源。没有配置时标记 NOT TESTED 并令对应 Job 失败。该工作流不持有签名密钥、不会发布厂商安装包；测试使用断网容器中的真实 APT/DNF。可以在具备授权镜像的构建机手工运行 `sh scripts/offline-kit/test-vendor-image.sh IMAGE@sha256:DIGEST kylin rpm kylin-v10-amd64`。V10 SP3 2403 官方更新源参见 https://update.cs2c.com.cn/NS/V10/V10SP3-2403/ 。
+
+## 官方镜像来源与实机验收
+
+- 麒麟软件官方基础镜像中心：https://cr.kylinos.cn/zh/image?imgType=base （选择 V10 SP3 2403 对应架构）。
+- 统信官方镜像中心：https://uoscr.chinauos.com （选择 V20 Server 实际 A/E/D 版型与架构）。
+- 不使用未经核实的第三方镜像作为交付依据。需要人工确认官方拉取地址、授权与 OCI digest，再配置 Actions Variables；A/E 即使同为 RPM 也不得互相冒充。测试工具检查 /etc/os-version 的 EditionName 和 SystemName，拒绝不同版型、架构。若厂商镜像省略 metadata，需要先核实真实系统字段，不能伪造元数据通过测试。
+- scripts/offline-kit/check-media.py 在最小化 RPM 系统上无需 find/xargs；原有 DEB shell 校验器将这些工具列为引导要求。独立快测验证脚本语法和介质权限/篡改/额外文件/软硬链接，不替代真实 DNF 与 VM 验收。

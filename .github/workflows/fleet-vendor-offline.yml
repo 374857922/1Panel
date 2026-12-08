@@ -38,7 +38,7 @@ jobs:
         if: env.VENDOR_IMAGE != ''
       - name: Exercise vendor native package manager offline
         if: env.VENDOR_IMAGE != ''
-        run: sh scripts/offline-kit/test-vendor-image.sh "$VENDOR_IMAGE" "$VENDOR" "$FAMILY"
+        run: sh scripts/offline-kit/test-vendor-image.sh "$VENDOR_IMAGE" "$VENDOR" "$FAMILY" "$PROFILE"
       - name: Record successful dependency test
         if: success() && env.VENDOR_IMAGE != ''
         run: echo "## $PROFILE — offline dependency smoke test passed; VM acceptance pending" >> "$GITHUB_STEP_SUMMARY"

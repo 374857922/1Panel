@@ -2,8 +2,8 @@
 # Run on a disposable native-architecture CI host with Docker.
 # Supply an operator-approved official OCI digest; never use random mirrors.
 set -eu
-[ "$#" -eq 3 ] || { echo "usage: $0 VENDOR_IMAGE@sha256:DIGEST kylin|uos rpm|deb"; exit 2; }
-image=$1; vendor=$2; family=$3
+[ "$#" -eq 4 ] || { echo "usage: $0 VENDOR_IMAGE@sha256:DIGEST kylin|uos rpm|deb PROFILE"; exit 2; }
+image=$1; vendor=$2; family=$3; expected=$4
 case "$vendor:$family" in kylin:rpm|uos:rpm|uos:deb) ;; *) exit 2;; esac
 case "$image" in *@sha256:*) ;; *) echo "Pinned image digest required"; exit 2;; esac
 digest=${image##*@sha256:}
@@ -21,6 +21,18 @@ case "$vendor" in
   uos) grep -Eq '^id=(uos|uniontech)$' "$tmp/profile";;
 esac
 grep -qx "family=$family" "$tmp/profile"
+case "$expected" in
+  *-amd64) grep -qx arch=amd64 "$tmp/profile";;
+  *-arm64) grep -qx arch=arm64 "$tmp/profile";;
+  *) exit 2;;
+esac
+case "$expected" in
+  uos-v20-a-*) grep -qx edition=a "$tmp/profile";;
+  uos-v20-e-*) grep -qx edition=e "$tmp/profile";;
+  uos-v20-d-*) grep -qx edition=d "$tmp/profile";;
+  kylin-v10-*) grep -qx edition=server "$tmp/profile";;
+  *) exit 2;;
+esac
 # Keep connected baseline preparation separate from the disconnected test.
 tag="fleet-vendor-fixture-$$"
 if [ "$family" = rpm ]; then
