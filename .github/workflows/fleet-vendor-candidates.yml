@@ -1,4 +1,4 @@
-name: Fleet vendor candidate image diagnostics
+name: Fleet Kylin V10 pinned-image offline regression
 on:
   push:
     branches: ['feat/fleet-multi-node']
@@ -15,12 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { profile: kylin-v10-amd64, vendor: kylin, family: rpm, arch: amd64, runner: ubuntu-24.04, image: 'cr.kylinos.cn/kylin/kylin-server-init:v10sp3-2403', origin: vendor-registry-candidate }
-          - { profile: kylin-v10-arm64, vendor: kylin, family: rpm, arch: arm64, runner: ubuntu-24.04-arm, image: 'cr.kylinos.cn/kylin/kylin-server-init:v10sp3-2403', origin: vendor-registry-candidate }
-          - { profile: uos-v20-a-amd64, vendor: uos, family: rpm, arch: amd64, runner: ubuntu-24.04, image: 'registry.uniontech.com/uos-server-base/uos-server-20-1070a:latest', origin: vendor-registry-candidate }
-          - { profile: uos-v20-a-arm64, vendor: uos, family: rpm, arch: arm64, runner: ubuntu-24.04-arm, image: 'registry.uniontech.com/uos-server-base/uos-server-20-1070a:latest', origin: vendor-registry-candidate }
-          - { profile: uos-v20-e-amd64, vendor: uos, family: rpm, arch: amd64, runner: ubuntu-24.04, image: 'docker.io/macrosan/uos:v20-1060', origin: third-party-diagnostic-only }
-          - { profile: uos-v20-e-arm64, vendor: uos, family: rpm, arch: arm64, runner: ubuntu-24.04-arm, image: 'docker.io/macrosan/uos:v20-1060', origin: third-party-diagnostic-only }
+          - { profile: kylin-v10-amd64, vendor: kylin, family: rpm, arch: amd64, runner: ubuntu-24.04, image: 'cr.kylinos.cn/kylin/kylin-server-init@sha256:970aa22627792722a4a1196ce91644c3493a953029f1df88376a6e4acd0fbf86', origin: previously-tested-vendor-digest }
+          - { profile: kylin-v10-arm64, vendor: kylin, family: rpm, arch: arm64, runner: ubuntu-24.04-arm, image: 'cr.kylinos.cn/kylin/kylin-server-init@sha256:970aa22627792722a4a1196ce91644c3493a953029f1df88376a6e4acd0fbf86', origin: previously-tested-vendor-digest }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
