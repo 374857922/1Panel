@@ -11,8 +11,10 @@ on:
       - 'release/fleet-beta.4-fix2'
       - 'release/fleet-beta.4-fix3'
       - 'release/fleet-beta.5'
+      - 'release/fleet-beta.5-full'
     tags:
       - 'v*'
+      - '!v0.1.5-fleet-beta.5'
   workflow_dispatch:
     inputs:
       release_tag:
@@ -62,7 +64,7 @@ jobs:
       - name: Fetch KVM helpers and package universal bundle
         env:
           AMD_HASH: ${{ inputs.kvm_amd64_sha256 || '506a0724b65b50632198b2e2bf53d4063b8bbc0bfef15c1c2fca0536939b54b6' }}
-          FLEET_RELEASE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || (github.ref == 'refs/heads/release/fleet-beta.5' && 'v0.1.0-fleet-beta.5') || (github.ref == 'refs/heads/release/fleet-beta.4-fix3' && 'v0.1.3-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4-fix2' && 'v0.1.2-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4-fix1' && 'v0.1.1-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4' && 'v0.1.0-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.3' && 'v0.1.0-fleet-beta.3') || '' }}
+          FLEET_RELEASE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || (github.ref == 'refs/heads/release/fleet-beta.5-full' && 'v0.1.5-fleet-beta.5') || (github.ref == 'refs/heads/release/fleet-beta.5' && 'v0.1.0-fleet-beta.5') || (github.ref == 'refs/heads/release/fleet-beta.4-fix3' && 'v0.1.3-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4-fix2' && 'v0.1.2-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4-fix1' && 'v0.1.1-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.4' && 'v0.1.0-fleet-beta.4') || (github.ref == 'refs/heads/release/fleet-beta.3' && 'v0.1.0-fleet-beta.3') || '' }}
           ARM_HASH: ${{ inputs.kvm_arm64_sha256 || 'f1008adbadbc7c10bb198a8dca7a40aafa9b053a486560606713fff3063fa9ab' }}
         run: |
           set -eu
@@ -301,6 +303,20 @@ jobs:
           python3 scripts/fleet-agent/verify-offline.py "$archive" --sha256 "$digest" --arch amd64 --stage "$scratch/native-parent/universal"
           python3 -m py_compile "$scratch/native-parent/universal/migrate-legacy.py"
           python3 "$scratch/native-parent/universal/migrate-legacy.py" --help
+      - name: Sign full offline release candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/fleet-beta.5-full'
+        env:
+          SIGNING_KEY: ${{ secrets.FLEET_RELEASE_SIGNING_KEY }}
+        run: |
+          set -eu
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          test -n "$SIGNING_KEY"
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          openssl pkey -in "$key" -pubout -outform DER | tail -c 32 > dist/fleet-release.pub
+          printf '%s  %s\n' e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391 dist/fleet-release.pub | sha256sum -c -
+          (cd core && go run ./cmd/fleet-release -key "$key" -version v0.1.5-fleet-beta.5 -upgrade-from v0.1.4-fleet-beta.4 -revision "$GITHUB_SHA" -archive "../dist/1panel-fleet-linux-all-$GITHUB_SHA.tar.gz" -out ../dist/fleet-release.json)
       - name: Embed signed assets in the single-file installer
         run: |
           set -eu
@@ -502,7 +518,7 @@ jobs:
           gh release create "$TAG" "$archive" "$archive.sha256" dist/fleet-release.json dist/fleet-release.pub --verify-tag --prerelease --title "1Panel Fleet v0.1.3-fleet-beta.4 (Universal amd64 + arm64)" --notes-file docs/fleet/BETA4_FIX3_RELEASE_ZH.md
 
   offline-kit:
-    if: github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/feat/fleet-multi-node'
+    if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full') || github.ref == 'refs/heads/feat/fleet-multi-node'
     needs: package-all
     strategy:
       fail-fast: false
@@ -539,7 +555,7 @@ jobs:
           cp scripts/offline-kit/dependencies.sh scripts/offline-kit/install.sh scripts/offline-kit/check-media.sh scripts/fleet-agent/verify-offline.py kit/
           cp docs/fleet/BETA5_OFFLINE_ZH.md kit/README.md
           cp panel/1panel-fleet-linux-all-"$GITHUB_SHA".tar.gz kit/
-          if [ "$GITHUB_REF" = refs/heads/release/fleet-beta.5 ]; then
+          if [ "$GITHUB_REF" = refs/heads/release/fleet-beta.5 ] || [ "$GITHUB_REF" = refs/heads/release/fleet-beta.5-full ]; then
             cp panel/fleet-release.json panel/fleet-release.pub kit/
           fi
           printf '1panel-fleet-linux-all-%s.tar.gz\n' "$GITHUB_SHA" > kit/ARCHIVE
@@ -564,7 +580,7 @@ jobs:
             -v "$PWD/kit:/kit:ro" -v "$PWD/scripts/offline-kit:/tests:ro" \
             offline-kit-test sh /tests/test-deb-offline.sh
       - name: Pack tested candidate
-        if: github.ref == 'refs/heads/release/fleet-beta.5'
+        if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full')
         env:
           PROFILE: ${{ matrix.os.profile }}-${{ matrix.arch.name }}
         run: |
@@ -574,7 +590,7 @@ jobs:
           tar --owner=0 --group=0 --numeric-owner -czf "dist/$archive" -C kit .
           (cd dist && sha256sum "$archive" > "$archive.sha256")
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/release/fleet-beta.5'
+        if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full')
         with:
           name: beta5-offline-${{ matrix.os.profile }}-${{ matrix.arch.name }}
           path: dist/*
@@ -582,7 +598,7 @@ jobs:
           retention-days: 30
 
   vendor-python-compat:
-    if: github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/feat/fleet-multi-node'
+    if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full') || github.ref == 'refs/heads/feat/fleet-multi-node'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -601,12 +617,13 @@ jobs:
             '
 
   offline-rpm-kit:
-    if: github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/feat/fleet-multi-node'
+    if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full') || github.ref == 'refs/heads/feat/fleet-multi-node'
     needs: package-all
     strategy:
       fail-fast: false
       matrix:
         os:
+          - { image: 'cr.kylinos.cn/kylin/kylin-server-init@sha256:970aa22627792722a4a1196ce91644c3493a953029f1df88376a6e4acd0fbf86', profile: 'kylin-v10-sp3-2403' }
           - { image: 'openeuler/openeuler:22.03-lts-sp4', profile: 'openeuler-22.03-sp4' }
           - { image: 'openeuler/openeuler:24.03-lts-sp4', profile: 'openeuler-24.03-sp4' }
         arch:
@@ -630,6 +647,7 @@ jobs:
           set -eu
           mkdir -p kit
           docker pull "$IMAGE"
+          test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = '${{ matrix.arch.name }}'
           docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE" | tee kit/BASE-IMAGE
           docker build --build-arg BASE="$IMAGE" -t offline-rpm-test -f - . <<'EOF'
           ARG BASE
@@ -642,8 +660,9 @@ jobs:
           cp scripts/offline-kit/{dependencies-rpm.sh,host-profile.sh,rpm-transaction.py,install.sh,check-media.sh,check-media.py} kit/
           cp scripts/fleet-agent/verify-offline.py kit/
           cp docs/fleet/BETA5_XINCHUANG_ZH.md kit/README.md
+          cp docs/fleet/BETA5_OFFLINE_ZH.md kit/INSTALL_ZH.md
           cp panel/1panel-fleet-linux-all-"$GITHUB_SHA".tar.gz kit/
-          if [ "$GITHUB_REF" = refs/heads/release/fleet-beta.5 ]; then
+          if [ "$GITHUB_REF" = refs/heads/release/fleet-beta.5 ] || [ "$GITHUB_REF" = refs/heads/release/fleet-beta.5-full ]; then
             cp panel/fleet-release.json panel/fleet-release.pub kit/
           fi
           printf '1panel-fleet-linux-all-%s.tar.gz\n' "$GITHUB_SHA" > kit/ARCHIVE
@@ -656,7 +675,7 @@ jobs:
             --entrypoint /bin/sh -v "$PWD/kit:/kit:ro" -v "$PWD/scripts/offline-kit:/tests:ro" \
             offline-rpm-test /tests/test-rpm-offline.sh
       - name: Pack tested candidate
-        if: github.ref == 'refs/heads/release/fleet-beta.5'
+        if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full')
         env:
           PROFILE: ${{ matrix.os.profile }}-${{ matrix.arch.name }}
         run: |
@@ -666,7 +685,7 @@ jobs:
           tar --owner=0 --group=0 --numeric-owner -czf "dist/$archive" -C kit .
           (cd dist && sha256sum "$archive" > "$archive.sha256")
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/release/fleet-beta.5'
+        if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full')
         with:
           name: beta5-offline-${{ matrix.os.profile }}-${{ matrix.arch.name }}
           path: dist/*
@@ -675,7 +694,7 @@ jobs:
 
   sign-offline-kit:
     # Separate fresh runner; never execute code from the downloaded kit.
-    if: github.ref == 'refs/heads/release/fleet-beta.5'
+    if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full')
     needs: [offline-kit, offline-rpm-kit, vendor-python-compat]
     runs-on: ubuntu-24.04
     permissions:
@@ -683,7 +702,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [ubuntu-22.04-amd64, ubuntu-22.04-arm64, ubuntu-24.04-amd64, ubuntu-24.04-arm64, debian-12-amd64, debian-12-arm64, openeuler-22.03-sp4-amd64, openeuler-22.03-sp4-arm64, openeuler-24.03-sp4-amd64, openeuler-24.03-sp4-arm64]
+        profile: [ubuntu-22.04-amd64, ubuntu-22.04-arm64, ubuntu-24.04-amd64, ubuntu-24.04-arm64, debian-12-amd64, debian-12-arm64, kylin-v10-sp3-2403-amd64, kylin-v10-sp3-2403-arm64, openeuler-22.03-sp4-amd64, openeuler-22.03-sp4-arm64, openeuler-24.03-sp4-amd64, openeuler-24.03-sp4-arm64]
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -721,3 +740,56 @@ jobs:
           path: candidate/*
           if-no-files-found: error
           retention-days: 30
+
+  publish-full-offline:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/fleet-beta.5-full'
+    needs: [package-all, sign-offline-kit]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1panel-fleet-linux-all-offline
+          path: universal
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: beta5-signed-offline-*
+          path: kits
+      - name: Verify complete release assets and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.1.5-fleet-beta.5
+        run: |
+          set -eu
+          mkdir assets
+          archive="1panel-fleet-linux-all-$GITHUB_SHA.tar.gz"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          (cd universal && sha256sum -c "$archive.sha256")
+          cp universal/"$archive" universal/"$archive.sha256" universal/fleet-release.json universal/fleet-release.pub universal/fleet-install.pyz assets/
+          printf '%s  %s\n' e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391 assets/fleet-release.pub | sha256sum -c -
+          { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; cat assets/fleet-release.pub; } > release.der
+          for profile in ubuntu-22.04-amd64 ubuntu-22.04-arm64 ubuntu-24.04-amd64 ubuntu-24.04-arm64 debian-12-amd64 debian-12-arm64 kylin-v10-sp3-2403-amd64 kylin-v10-sp3-2403-arm64 openeuler-22.03-sp4-amd64 openeuler-22.03-sp4-arm64 openeuler-24.03-sp4-amd64 openeuler-24.03-sp4-arm64; do
+            dir="kits/beta5-signed-offline-$profile"
+            file="1panel-fleet-beta5-offline-$profile-$GITHUB_SHA.tar.gz"
+            cmp assets/fleet-release.pub "$dir/fleet-release.pub"
+            (cd "$dir" && sha256sum -c "$file.sha256")
+            openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey release.der -in "$dir/$file.sha256" -sigfile "$dir/$file.sha256.sig"
+            cp "$dir/$file" "$dir/$file.sha256" "$dir/$file.sha256.sig" assets/
+          done
+          test "$(find assets -maxdepth 1 -type f | wc -l)" -eq 41
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release exists; refusing to replace assets."
+            exit 1
+          fi
+          gh release create "$TAG" assets/* --verify-tag --draft --prerelease --title "1Panel Fleet $TAG — complete offline installation candidate" --notes-file docs/fleet/RELEASE_FULL_OFFLINE_ZH.md
+          # Do not expose a partially uploaded release.
+          gh release edit "$TAG" --draft=false

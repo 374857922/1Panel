@@ -19,3 +19,7 @@
 正式交付前仍需生成并独立验签匹配的麒麟/openEuler 完整介质，并在真实断网 systemd VM 中验证 Core/Agent、HTTPS、登录、Docker/Compose、文件、SELinux、防火墙保留、重启、失败恢复及 Updater。麒麟官方镜像目录：https://cr.kylinos.cn/zh/image?imgType=base ，更新源：https://update.cs2c.com.cn/NS/V10/V10SP3-2403/ 。禁止将容器级依赖成功描述为完整面板部署成功。
 
 主开发分支 push 执行 DEB/RPM 断网依赖矩阵及 Python/介质安全快测。RPM 事务通过厂商 Python 调用 Linux unshare 系统调用隔离网络，不再要求缺失的 util-linux 先提供 unshare 命令。该路径已有容器级测试，实机仍须确认。
+
+## 完整离线候选发布
+
+v0.1.5-fleet-beta.5 从 release/fleet-beta.5-full 分支构建；麒麟固定此前通过测试的双架构镜像，纳入 RPM 介质矩阵。全部 12 个介质经依赖事务、签名计划预检及独立介质签名后才创建预发布版本。真实 VM 验收仍待完成。

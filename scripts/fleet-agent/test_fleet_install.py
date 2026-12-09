@@ -57,6 +57,15 @@ class FleetInstallTest(unittest.TestCase):
                 installer.install(self.args, self.release, self.key, self.stage, "arm64", intent)
         run.assert_not_called()
 
+    def test_resume_refuses_offline_mode_change(self):
+        self.args.offline = True
+        intent = {**self.release, "phase": "native", "offline": False, "baseDir": str(self.root),
+                  "port": 18080, "host": "10.0.0.5", "keySHA256": hashlib.sha256(self.key.read_bytes()).hexdigest()}
+        with patch.object(installer, "run") as run:
+            with self.assertRaisesRegex(ValueError, "离线模式"):
+                installer.install(self.args, self.release, self.key, self.stage, "amd64", intent)
+            run.assert_not_called()
+
     def test_resume_at_updater_does_not_rewrite_native_installation(self):
         intent = {**self.release, "phase": "updater", "baseDir": str(self.root), "port": 18080,
                   "host": "10.0.0.5", "keySHA256": hashlib.sha256(self.key.read_bytes()).hexdigest()}

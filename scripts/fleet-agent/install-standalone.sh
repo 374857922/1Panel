@@ -17,6 +17,7 @@ ENTRANCE=""
 LANGUAGE="zh"
 VERSION="v9.9.9"
 FRESH_MANAGED=0
+OFFLINE=0
 
 usage() {
     cat <<'EOF'
@@ -45,6 +46,7 @@ while [ "$#" -gt 0 ]; do
         --entrance) ENTRANCE="${2:-}"; shift 2 ;;
         --language) LANGUAGE="${2:-}"; shift 2 ;;
         --fresh-managed) FRESH_MANAGED=1; shift ;;
+        --offline) OFFLINE=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -54,6 +56,9 @@ case "$ROLE" in
     core|agent) ;;
     *) echo "Error: --role must be 'core' or 'agent'." >&2; usage >&2; exit 2 ;;
 esac
+if [ "$OFFLINE" -eq 1 ] && [ "$FRESH_MANAGED" -ne 1 ]; then
+    echo "Offline mode requires managed fresh installation." >&2; exit 2
+fi
 if [ "$FRESH_MANAGED" -eq 1 ] && { [ "$ROLE" != core ] || [ -z "$PORT" ]; }; then
     echo "Managed fresh installation requires the Core role and a planned port." >&2
     exit 2
@@ -317,6 +322,14 @@ EOF
     if [ "$FRESH_MANAGED" -eq 1 ]; then
         printf '%s\n' 'Environment=PANEL_FLEET_INITIAL_HTTPS=true' 'Environment=PANEL_FLEET_MANAGED_ENROLLMENT=true' >> "$config"
         install_component "$config" /etc/systemd/system/1panel-core.service.d/fleet.conf 0644
+    fi
+    if [ "$OFFLINE" -eq 1 ]; then
+        offline_config="$SCRIPT_DIR/.fleet-offline.conf"
+        printf '[Service]\nEnvironment=PANEL_OFFLINE=true\nEnvironment=PANEL_FLEET_RELEASE_OFFLINE=true\n' > "$offline_config"
+        for service in 1panel-core 1panel-agent; do
+            mkdir -p "/etc/systemd/system/$service.service.d"
+            install_component "$offline_config" "/etc/systemd/system/$service.service.d/10-offline.conf" 0644
+        done
     fi
     systemctl daemon-reload
 

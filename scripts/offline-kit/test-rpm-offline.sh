@@ -54,3 +54,6 @@ sh "$kit/dependencies-rpm.sh" --apply
 test "$before" = "$(repo_hash)"
 python3 -c 'import sqlite3,ssl'
 command -v zip unzip curl ip ss
+
+# Signed complete release kit preflight after actual dependency installation.
+if [ -f "$kit/fleet-release.json" ]; then sh /tests/test-install-plan.sh "$kit"; fi

@@ -116,6 +116,16 @@ class StandaloneRoles(unittest.TestCase):
         self.assertFalse((self.bin/"1pctl").exists())
 
     @unittest.skipUnless(getattr(os, "geteuid", lambda: -1)() == 0, "requires root ownership checks")
+    def test_managed_offline_dropins_and_retry(self):
+        for _ in range(2):
+            result = self.run_install("core", "--fresh-managed", "--offline")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for name in ("1panel-core", "1panel-agent"):
+                config = self.units / (name + ".service.d") / "10-offline.conf"
+                self.assertIn("Environment=PANEL_OFFLINE=true", config.read_text())
+                self.assertIn("Environment=PANEL_FLEET_RELEASE_OFFLINE=true", config.read_text())
+
+    @unittest.skipUnless(getattr(os, "geteuid", lambda: -1)() == 0, "requires root ownership checks")
     def test_managed_reuses_control_plane_and_refuses_binary_drift(self):
         first = self.run_install("core", "--fresh-managed")
         self.assertEqual(first.returncode, 0, first.stderr)

@@ -12,11 +12,12 @@ case "$base" in *[!a-zA-Z0-9_./-]*) exit 2;; esac
 case "$port" in ''|*[!0-9]*) exit 2;; esac
 [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || exit 2
 # Only fresh installations. Do not let dependency install mutate old hosts.
-for p in /usr/local/bin/1pctl /usr/local/bin/1panel-core /usr/local/bin/1panel-agent /usr/local/sbin/fleet-agent /usr/local/sbin/fleet-updater /etc/1panel /etc/systemd/system/1panel-core.service.d /etc/systemd/system/1panel-agent.service.d /var/lib/1panel-fleet-releases /var/lib/1panel-fleet-upgrade-jobs /var/lib/1panel-fleet-upgrade-work /opt/1panel "$base/1panel"; do
+for p in /usr/local/bin/1pctl /usr/local/bin/1panel-core /usr/local/bin/1panel-agent /usr/local/sbin/fleet-agent /usr/local/sbin/fleet-updater /etc/1panel /etc/systemd/system/1panel-core.service.d /etc/systemd/system/1panel-agent.service.d /usr/local/lib/1panel-fleet /var/lib/1panel-fleet-install /var/lib/1panel-fleet-legacy-migration /var/lib/1panel-fleet-releases /var/lib/1panel-fleet-upgrade-jobs /var/lib/1panel-fleet-upgrade-work /opt/1panel "$base/1panel"; do
   [ ! -e "$p" ] && [ ! -L "$p" ] || { echo "Existing panel state: $p"; exit 1; }
 done
 for u in 1panel-core.service 1panel-agent.service fleet-agent.service fleet-updater.service fleet-updater.timer; do
-  [ "$(systemctl show "$u" -p LoadState --value)" = not-found ] || exit 1
+  load=$(systemctl show "$u" -p LoadState --value) || [ "$load" = not-found ] || exit 1
+  [ "$load" = not-found ] || exit 1
 done
 if [ -f "$kit/HOST-PROFILE" ] && grep -qx family=rpm "$kit/HOST-PROFILE"; then
   /usr/bin/python3 "$kit/check-media.py" "$kit"
@@ -53,28 +54,12 @@ python3 - "$work/import.json" <<'PY'
 import json, sys
 with open(sys.argv[1]) as f:
     manifest = json.load(f)
-if manifest.get("version") != "v0.1.0-fleet-beta.5":
+if manifest.get("version") != "v0.1.5-fleet-beta.5":
     raise SystemExit("Unexpected signed release version")
 PY
-# Install offline mode before either service can start.
-for unit in 1panel-core 1panel-agent; do
-  mkdir -p "/etc/systemd/system/$unit.service.d"
-  printf '[Service]\nEnvironment=PANEL_OFFLINE=true\nEnvironment=PANEL_FLEET_RELEASE_OFFLINE=true\n' > "/etc/systemd/system/$unit.service.d/10-offline.conf"
-done
-sh "$work/stage/install-standalone.sh" --role core --base-dir "$base" --port "$port" --language zh
-# Native initialization is asynchronous. Do not report success until both
-# units, the socket, and the local panel HTTP endpoint respond.
-ready=0
-i=0
-while [ "$i" -lt 90 ]; do
-  if systemctl is-active --quiet 1panel-core.service &&
-     systemctl is-active --quiet 1panel-agent.service &&
-     test -S /etc/1panel/agent.sock &&
-     curl --noproxy '*' -sS --max-time 2 -o /dev/null "http://127.0.0.1:$port/"; then
-    ready=1; break
-  fi
-  i=$((i+1)); sleep 2
-done
-[ "$ready" -eq 1 ] || { echo "Panel not ready; inspect journalctl and retain $work"; exit 1; }
-echo "Panel installed; verified stage retained at $work/stage."
-echo "Enable HTTPS and restrict panel access. Follow the release-specific Updater instructions."
+# Use the managed installer to configure HTTPS and the independent Updater.
+# Its persistent journal allows recovery with the same signed release.
+python3 "$work/stage/fleet-install.py" --verifier "$work/stage/fleet-updater-linux-$arch" \
+  --bundle "$kit/$archive" --manifest "$kit/fleet-release.json" --public-key "$kit/fleet-release.pub" \
+  --base-dir "$base" --port "$port" --offline --fresh-only --yes
+echo "Verified stage retained at $work/stage; use sudo 1pctl user-info."

@@ -45,3 +45,6 @@ cp "$kit/dependencies.sh" /wrong/
 if [ "$profile_file" = HOST-PROFILE ]; then cp "$kit/host-profile.sh" /wrong/; fi
 printf 'wrong\n' >"/wrong/$profile_file"
 if sh /wrong/dependencies.sh --plan; then exit 1; fi
+
+# Signed complete release kit preflight after actual dependency installation.
+if [ -f "$kit/fleet-release.json" ]; then sh /tests/test-install-plan.sh "$kit"; fi

@@ -324,7 +324,10 @@ def install(a, release, key, stage, arch, previous):
         raise ValueError("主控安装期间检测到已有 1Panel 或 Fleet 文件")
     if not (stage / "fleet-install.py").is_file():
         raise ValueError("该发行包不包含一键主控安装支持")
-    intent = previous or {"phase": "native", "baseDir": str(base), "port": choose_port(a.port),
+    offline = getattr(a, "offline", False)
+    if previous and offline != previous.get("offline", False):
+        raise ValueError("恢复须沿用原离线模式")
+    intent = previous or {"offline": offline, "phase": "native", "baseDir": str(base), "port": choose_port(a.port),
                           "host": panel_host(a.host), "sha256": release["sha256"],
                           "revision": release["revision"], "version": release["version"], "keySHA256": verify.file_hash(key)}
     print(json.dumps({**intent, "role": "core", "arch": arch}, ensure_ascii=False), flush=True)
@@ -341,8 +344,9 @@ def install(a, release, key, stage, arch, previous):
         write_state(intent)
     if intent["phase"] == "native":
         cert = install_certificate(base, intent["host"])
+        flags = ("--offline",) if offline else ()
         run("sh", stage / "install-standalone.sh", "--role", "core", "--fresh-managed",
-            "--base-dir", base, "--port", str(intent["port"]))
+            "--base-dir", base, "--port", str(intent["port"]), *flags)
         ready(intent["port"], cert)
         intent["phase"] = "updater"
         write_state(intent)
@@ -374,6 +378,8 @@ def main():
     parser.add_argument("--base-dir", type=Path, help="新装默认使用 /opt")
     parser.add_argument("--port", type=int, default=0, help="默认选择可用端口")
     parser.add_argument("--host", help="浏览器访问的 IPv4 地址或 DNS 名称，默认自动识别")
+    parser.add_argument("--offline", action="store_true", help="首次启动前持久化纯离线模式")
+    parser.add_argument("--fresh-only", action="store_true", help="拒绝既有安装的迁移或覆盖")
     parser.add_argument("--yes", action="store_true", help="确认空白主控安装")
     parser.add_argument("--plan", action="store_true", help="仅验证和显示计划")
     parser.add_argument("--bridge-upgrade", action="store_true", help="将已部署的 v0.1.3 Fleet Core 或子节点过渡到 v0.1.4")
@@ -383,6 +389,8 @@ def main():
         parser.error("请在 systemd Linux 主机以 sudo 运行")
     if a.base_dir and (not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(a.base_dir)) or ".." in a.base_dir.parts):
         parser.error("--base-dir 须为绝对路径，且只能使用字母、数字、下划线、点、斜线和连字符")
+    if (a.offline or a.fresh_only) and (a.migrate is not None or a.bridge_upgrade):
+        parser.error("离线新装与迁移/过渡升级入口分开")
     if a.plan and a.migrate is not None:
         parser.error("--plan 与 --migrate 分开运行")
     if a.bridge_upgrade and (a.migrate is not None or a.yes):
@@ -415,6 +423,8 @@ def main():
             print("主控已完成安装。查看当前入口：sudo 1pctl user-info")
             return
         legacy = not previous and not assert_empty_host(a.base_dir or Path("/opt"))
+        if legacy and (a.fresh_only or a.offline):
+            raise ValueError("离线新装拒绝已有面板；请使用独立升级入口")
         with tempfile.TemporaryDirectory(prefix=".fleet-install-", dir=STATE.parent) as tmp:
             tmp = Path(tmp)
             public_key = (a.public_key or a.bundle.with_name("fleet-release.pub")) if a.bundle else read_embedded_release(tmp, a)
