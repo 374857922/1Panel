@@ -119,7 +119,7 @@ jobs:
           (cd core && go run ./cmd/fleet-updater -cache "$scratch/rolling-cache" -pubkey-file "$scratch/test.pub" -manifest "$scratch/rolling.json" -archive "$archive" import)
           (cd core && go run ./cmd/fleet-updater -cache "$scratch/rolling-cache" -pubkey-file "$scratch/test.pub" -digest "$(sha256sum "$archive" | cut -d ' ' -f1)" -stage "$scratch/work/rolling-stage" stage) | python3 -c 'import json,sys; assert json.load(sys.stdin)["upgradeFrom"] == ["v0.1.4-fleet-beta.4"]'
       - name: Sign independent Fleet release
-        if: (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') && (github.ref_name != 'v0.1.0-fleet-beta.2' && inputs.release_tag != 'v0.1.0-fleet-beta.2')
+        if: (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') && (github.ref_name != 'v0.1.0-fleet-beta.2' && inputs.release_tag != 'v0.1.0-fleet-beta.2') && github.ref_name != 'v0.1.5-fleet-beta.5' && inputs.release_tag != 'v0.1.5-fleet-beta.5'
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
           RELEASE_UPGRADE_FROM: ${{ inputs.upgrade_from }}
@@ -341,7 +341,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+        if: (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') && github.ref_name != 'v0.1.5-fleet-beta.5' && inputs.release_tag != 'v0.1.5-fleet-beta.5'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag || github.ref_name }}
@@ -745,6 +745,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/release/fleet-beta.5-full'
     needs: [package-all, sign-offline-kit]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -766,8 +767,10 @@ jobs:
           mkdir assets
           archive="1panel-fleet-linux-all-$GITHUB_SHA.tar.gz"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          (cd universal && sha256sum -c "$archive.sha256")
-          cp universal/"$archive" universal/"$archive.sha256" universal/fleet-release.json universal/fleet-release.pub universal/fleet-install.pyz assets/
+          expected=$(cut -d ' ' -f1 "universal/$archive.sha256")
+          (cd universal && printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -)
+          cp universal/"$archive" universal/fleet-release.json universal/fleet-release.pub universal/fleet-install.pyz assets/
+          (cd assets && sha256sum "$archive" > "$archive.sha256")
           printf '%s  %s\n' e3e2556f3b1a91d3f6bd974133fbce668b1650f0dfc5945b0b8bc9bc4a03f391 assets/fleet-release.pub | sha256sum -c -
           { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; cat assets/fleet-release.pub; } > release.der
           for profile in ubuntu-22.04-amd64 ubuntu-22.04-arm64 ubuntu-24.04-amd64 ubuntu-24.04-arm64 debian-12-amd64 debian-12-arm64 kylin-v10-sp3-2403-amd64 kylin-v10-sp3-2403-arm64 openeuler-22.03-sp4-amd64 openeuler-22.03-sp4-arm64 openeuler-24.03-sp4-amd64 openeuler-24.03-sp4-arm64; do
