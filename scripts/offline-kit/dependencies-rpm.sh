@@ -5,7 +5,8 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH
 kit=$(cd "$(dirname "$0")" && pwd -P)
 mode=${1:---plan}
 case "$mode" in --plan|--apply) ;; *) exit 2;; esac
-[ "$#" -le 1 ] || exit 2
+[ "$#" -le 2 ] || exit 2
+case "${2:-}" in ""|--with-docker) ;; *) exit 2;; esac
 die() { echo "ERROR: $*" >&2; exit 1; }
 profile=$(sh "$kit/host-profile.sh")
 [ "$profile" = "$(cat "$kit/HOST-PROFILE")" ] || die "Vendor release/edition/architecture mismatch"
@@ -40,7 +41,9 @@ check findutils find xargs
 check diffutils cmp
 check gawk awk
 rpm -q ca-certificates >/dev/null 2>&1 || missing="$missing ca-certificates"
-command -v docker >/dev/null && docker compose version >/dev/null 2>&1 || die "Existing Docker and Compose required"
+if [ "${2:-}" = --with-docker ] && ! command -v docker >/dev/null 2>&1; then
+    check iptables iptables
+fi
 # Do not replace system Python. The supported release must satisfy Fleet's runtime.
 # Kylin V10 SP3 2403 still ships a vendor-patched Python 3.7.
 # Require the actual capabilities used by the maintenance tools.
@@ -57,6 +60,6 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 # Only local repository; no network, external repos, plugins or key import.
 # shellcheck disable=SC2086
 env -i PATH="$PATH" HOME=/root LC_ALL=C /usr/bin/python3 "$kit/rpm-transaction.py" "$kit/repo" "$tmp" $missing
-out=$(sh "$0" --plan)
+out=$(sh "$0" --plan "${2:-}")
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -q 'Missing packages: none$' || die "Dependencies remain missing"

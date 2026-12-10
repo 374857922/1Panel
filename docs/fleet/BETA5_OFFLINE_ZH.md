@@ -1,12 +1,32 @@
 # beta.5 完全离线安装（开发候选）
 
-目标：在已有 Docker Engine、Compose V2 的空白 systemd Linux 主机，提供发行版专用的完整安装介质。目标机不访问 APT 外部源、不下载 Docker、不修改原有软件源或防火墙。
+本分支新构建的离线介质包含 Docker Engine 29.10.1 和 Docker Compose v5.8.1 的对应架构二进制。目标机不连接外部软件源、不现场下载 Docker，也不直接编辑防火墙配置。首次启动 Docker 时，守护进程会创建容器网络所需的规则。
 
-支持 Ubuntu 22.04 / 24.04、Debian 12、麒麟 V10 SP3 2403、openEuler 22.03/24.03 LTS SP4，amd64 / arm64；必须使用实际系统版本与架构匹配的介质，禁止混用。构建机需要联网，目标机需要基本 POSIX shell、tar、sha256sum、APT/dpkg、util-linux/unshare、systemd；不能在缺少这些引导工具的裸系统上自举。Python 及常用工具由介质补齐。已有 Docker 和 Compose 不升级不重装。防火墙保留现状，应用镜像不包含在依赖包内。
+支持 Ubuntu 22.04 / 24.04、Debian 12、麒麟 V10 SP3 2403、openEuler 22.03/24.03 LTS SP4，amd64 / arm64；必须使用实际系统版本与架构匹配的介质，禁止混用。构建机需要联网，目标机需要基本 POSIX shell、tar、sha256sum、APT/dpkg、util-linux/unshare、systemd；不能在缺少这些引导工具的裸系统上自举。Python 及常用工具由介质补齐。已有 Docker 和 Compose 不升级不重装。安装器保留系统防火墙配置，应用镜像不包含在依赖包内。
+
+在已验签的介质目录中，空白 systemd 主机可运行 `sudo sh install.sh /opt 18080 --with-docker`。省略该选项时复用已运行的本机 Docker 和 Compose。已有 Engine 但缺少 Compose 时，该选项只安装 Compose 插件。介质不含容器镜像。已发布的 v0.1.5 介质仍按原发布说明使用。
 
 ## 安装
 
-只从独立可信渠道获取外层介质 SHA256，核对后再解包至 root 私有的新目录；不能只信同一个不可信介质附带的摘要。核验全部文件 SHA256SUMS 后执行 DEB 执行 `sh dependencies.sh --plan`，RPM 执行 `sh dependencies-rpm.sh --plan`（不安装、不访问网络）。确认无已有面板、备份原系统、防火墙限制管理来源，运行 `sudo sh install.sh /opt 18080`。APT 使用临时本地 file 源和隔离网络命名空间，拒绝包删除和已安装包升级；若目标系统补丁版本不兼容，停止并为该系统制作匹配介质，不使用强制安装。包维护脚本具有 root 权限，介质必须可信。安装器调用受控新装流程，首次启动前写入离线配置、生成 HTTPS 并初始化独立 Updater；安装后仍须检查服务和业务。
+只从独立可信渠道获取外层介质 SHA256，核对后再解包至 root 私有的新目录；不能只信同一个不可信介质附带的摘要。核验全部文件 SHA256SUMS 后，DEB 执行 `sh dependencies.sh --plan`，RPM 执行 `sh dependencies-rpm.sh --plan`（不安装、不访问网络）。确认无已有面板、备份原系统、防火墙限制管理来源，运行 `sudo sh install.sh /opt 18080`，需要安装 Docker 时加 `--with-docker`。APT 使用临时本地 file 源和隔离网络命名空间，拒绝包删除和已安装包升级；若目标系统补丁版本不兼容，停止并为该系统制作匹配介质，不使用强制安装。包维护脚本具有 root 权限，介质必须可信。安装器调用受控新装流程，首次启动前写入离线配置、生成 HTTPS 并初始化独立 Updater；安装后仍须检查服务和业务。
+
+## 预检与失败恢复
+
+用 `sudo sh install.sh --plan /opt 18080 --with-docker` 在安装前检查介质文件覆盖、目标系统和架构、已有面板、端口、磁盘、Docker 冲突与缺失依赖。预检不安装软件或修改服务。它列出缺失包，实际包事务和内层发布签名仍在执行阶段校验。
+
+失败时终端会给出阶段名。停在 `preflight` 时修正报出的条件后重新预检。停在 `dependencies` 时先检查包管理器日志和现有包状态。停在 `release-verification` 时应重新核验介质后再继续，已完成的依赖安装会保留。停在 `docker` 时检查 `journalctl -u docker.service`，避免清除现有 Docker 数据。停在 `panel` 时使用同一签名版本和安装日志进行恢复，禁止删除安装记录来绕过新装保护。
+
+## 断网 VM 验收
+
+使用已验签的新介质，在可回滚的空白 systemd VM 上执行。先从虚拟化平台隔离外网，并确认 VM 无 IPv4/IPv6 默认路由。保留独立控制台，便于断网后恢复操作。
+
+```bash
+sudo sh accept-vm.sh --install /root/verified-kit /opt 18080 > before-reboot.json
+# 手动重启 VM，继续保持断网，再执行
+sudo sh accept-vm.sh --verify /root/verified-kit /opt 18080 > after-reboot.json
+```
+
+脚本检查 Core、原生 Agent、Updater timer、本机 HTTPS、Docker 守护进程、临时网桥创建与清理，以及 Compose 配置解析。它保留 JSON 状态、失败阶段、启动 ID 和介质清单摘要，不输出登录凭据。重启前后的证据应具有不同的启动 ID 和相同的介质清单摘要。脚本不替代后台服务联网审计、浏览器登录、容器起停、双机纳管、升级和故障回滚验收。
 
 ## 验收和限制
 
@@ -14,7 +34,7 @@
 
 ## 介质和安装保护
 
-安装目录必须已存在、使用规范绝对路径、由 root 拥有且非组/其他用户可写；不要递归修改已有数据盘所有权。默认检查已有 Updater、Core/Agent 服务及残留路径。介质解包到 /root 下新建 0700 目录（禁止普通用户可写的祖先目录），所有文件须 root 所有、无软/硬链接，并由完整 SHA256SUMS 覆盖。首次安装等待本机 HTTPS 和 Socket 响应，失败保留现场。断网容器测试只模拟 systemd/Docker 命令，实际验证真实 APT 事务；不等于真实主机安装验收。安装依赖期间须排除其他包管理器写入。
+安装目录必须已存在、使用规范绝对路径、由 root 拥有且非组/其他用户可写；不要递归修改已有数据盘所有权。默认检查已有 Updater、Core/Agent 服务及残留路径。介质解包到 /root 下新建 0700 目录（禁止普通用户可写的祖先目录），所有文件须 root 所有、无软/硬链接，并由完整 SHA256SUMS 覆盖。首次安装等待本机 HTTPS 和 Socket 响应，失败保留现场。断网容器测试验证真实依赖事务和 Docker 二进制执行，systemd 服务启动仍需实机验收。安装依赖期间须排除其他包管理器写入。
 
 ## 完整介质签名（含 DEB 包）
 

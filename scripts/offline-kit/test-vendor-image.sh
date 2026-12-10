@@ -2,9 +2,9 @@
 # Run on a disposable native-architecture CI host with Docker.
 # Supply an operator-approved official OCI digest; never use random mirrors.
 set -eu
-[ "$#" -eq 4 ] || { echo "usage: $0 VENDOR_IMAGE@sha256:DIGEST kylin|uos rpm|deb PROFILE"; exit 2; }
+[ "$#" -eq 4 ] || { echo "usage: $0 VENDOR_IMAGE@sha256:DIGEST kylin|uos|anolis|opencloudos rpm|deb PROFILE"; exit 2; }
 image=$1; vendor=$2; family=$3; expected=$4
-case "$vendor:$family" in kylin:rpm|uos:rpm|uos:deb) ;; *) exit 2;; esac
+case "$vendor:$family" in kylin:rpm|uos:rpm|uos:deb|anolis:rpm|opencloudos:rpm) ;; *) exit 2;; esac
 case "$image" in *@sha256:*) ;; *) echo "Pinned image digest required"; exit 2;; esac
 digest=${image##*@sha256:}
 [ "${#digest}" = 64 ] || exit 2
@@ -17,7 +17,7 @@ docker pull "$image"
 # No repository rewrite; use the vendor image's approved repositories.
 docker run --rm --entrypoint /bin/sh -v "$root:/scripts:ro" "$image" /scripts/host-profile.sh > "$tmp/profile"
 case "$vendor" in
-  kylin) grep -qx id=kylin "$tmp/profile";;
+  kylin|anolis|opencloudos) grep -qx "id=$vendor" "$tmp/profile";;
   uos) grep -Eq '^id=(uos|uniontech)$' "$tmp/profile";;
 esac
 grep -qx "family=$family" "$tmp/profile"
@@ -31,6 +31,8 @@ case "$expected" in
   uos-v20-e-*) grep -qx edition=e "$tmp/profile";;
   uos-v20-d-*) grep -qx edition=d "$tmp/profile";;
   kylin-v10-*) grep -qx edition=server "$tmp/profile";;
+  anolis-23.4-*) grep -qx version=23.4 "$tmp/profile";;
+  opencloudos-9-*) grep -Eq '^version=9(\.[0-9]+)*$' "$tmp/profile";;
   *) exit 2;;
 esac
 # Keep connected baseline preparation separate from the disconnected test.

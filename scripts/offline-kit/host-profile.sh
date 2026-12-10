@@ -9,6 +9,7 @@ case "$id:$version" in
   kylin:10|kylin:v10) ;;
   uos:20|uos:20.*|uos:v20|uniontech:20|uniontech:20.*|uniontech:v20) ;;
   openeuler:22.03*|openeuler:24.03*) ;;
+  anolis:23.4|opencloudos:9|opencloudos:9.*) ;;
   *) echo "Unsupported vendor/version: $id $version" >&2; exit 1;;
 esac
 case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) echo "Unsupported architecture" >&2; exit 1;; esac
@@ -17,7 +18,7 @@ if command -v rpm >/dev/null && command -v dnf >/dev/null && [ -f /var/lib/dpkg/
 elif command -v rpm >/dev/null && command -v dnf >/dev/null; then family=rpm
 elif command -v dpkg >/dev/null && command -v apt-get >/dev/null && [ -f /var/lib/dpkg/status ]; then family=deb
 else echo "Unsupported package manager" >&2; exit 1; fi
-case "$id:$family" in kylin:rpm|openeuler:rpm|uos:rpm|uniontech:rpm|uos:deb|uniontech:deb) ;; *) exit 1;; esac
+case "$id:$family" in kylin:rpm|openeuler:rpm|anolis:rpm|opencloudos:rpm|uos:rpm|uniontech:rpm|uos:deb|uniontech:deb) ;; *) exit 1;; esac
 edition=server
 case "$id" in
   uos|uniontech)
@@ -37,7 +38,7 @@ fi
 # SPs, vendor builds or UOS A/D/E repositories. No machine IDs or serials.
 fingerprint=$(
   {
-  for p in /etc/os-release /etc/kylin-release /etc/os-version /etc/openEuler-release /etc/uos-release /etc/redhat-release; do
+  for p in /etc/os-release /etc/kylin-release /etc/os-version /etc/openEuler-release /etc/anolis-release /etc/opencloudos-release /etc/uos-release /etc/redhat-release; do
     if [ -f "$p" ]; then printf '%s\n' "$p"; sha256sum < "$p"; fi
   done
   if [ "$id" = kylin ] && [ -f /etc/.kyinfo ]; then

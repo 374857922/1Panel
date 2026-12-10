@@ -1,9 +1,7 @@
 #!/bin/sh
-# Real DNF transaction; Docker/systemd are fixture stubs only.
+# Real DNF transaction including fresh Docker dependencies; systemd is a fixture.
 set -eu
 mkdir -p /run/systemd/system /usr/local/bin
-printf '#!/bin/sh\n[ "$*" = "compose version" ]\n' > /usr/local/bin/docker
-chmod 755 /usr/local/bin/docker
 if ! command -v systemctl >/dev/null; then
   printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/systemctl
   chmod 755 /usr/local/bin/systemctl
@@ -38,11 +36,12 @@ rm "$kit/extra"
 printf x >> "$kit/HOST-PROFILE"
 if /usr/bin/python3 "$kit/check-media.py" "$kit"; then exit 1; fi
 cp /tmp/profile "$kit/HOST-PROFILE"
-plan=$(sh "$kit/dependencies-rpm.sh" --plan)
+plan=$(sh "$kit/dependencies-rpm.sh" --plan --with-docker)
 printf '%s\n' "$plan"
 printf '%s\n' "$plan" | grep -q 'MISSING'
-sh "$kit/dependencies-rpm.sh" --apply
-sh "$kit/dependencies-rpm.sh" --plan | grep -q 'Missing packages: none$'
+sh "$kit/dependencies-rpm.sh" --apply --with-docker
+command -v iptables >/dev/null
+sh "$kit/dependencies-rpm.sh" --plan --with-docker | grep -q 'Missing packages: none$'
 rpm -qa --qf '%{NAME} %{EPOCH} %{VERSION} %{RELEASE} %{ARCH}\n' | sort > /tmp/after-rpms
 /usr/bin/python3 - <<'PY'
 from pathlib import Path

@@ -553,6 +553,8 @@ jobs:
             sh /scripts/build-deb-repo.sh /kit
           sudo chown -R "$(id -u):$(id -g)" kit
           cp scripts/offline-kit/dependencies.sh scripts/offline-kit/install.sh scripts/offline-kit/check-media.sh scripts/fleet-agent/verify-offline.py kit/
+          cp scripts/offline-kit/docker-runtime.sh scripts/offline-kit/accept-vm.sh kit/
+          sh scripts/offline-kit/build-docker-runtime.sh kit '${{ matrix.arch.name }}'
           cp docs/fleet/BETA5_OFFLINE_ZH.md kit/README.md
           cp panel/1panel-fleet-linux-all-"$GITHUB_SHA".tar.gz kit/
           if [ "$GITHUB_REF" = refs/heads/release/fleet-beta.5 ] || [ "$GITHUB_REF" = refs/heads/release/fleet-beta.5-full ]; then
@@ -578,7 +580,7 @@ jobs:
           EOF
           docker run --rm --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
             -v "$PWD/kit:/kit:ro" -v "$PWD/scripts/offline-kit:/tests:ro" \
-            offline-kit-test sh /tests/test-deb-offline.sh
+            offline-kit-test sh -c 'sh /kit/docker-runtime.sh --verify && sh /tests/test-deb-offline.sh'
       - name: Pack tested candidate
         if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full')
         env:
@@ -658,6 +660,8 @@ jobs:
             /scripts/build-rpm-repo.sh /kit
           sudo chown -R "$(id -u):$(id -g)" kit
           cp scripts/offline-kit/{dependencies-rpm.sh,host-profile.sh,rpm-transaction.py,install.sh,check-media.sh,check-media.py} kit/
+          cp scripts/offline-kit/docker-runtime.sh scripts/offline-kit/accept-vm.sh kit/
+          sh scripts/offline-kit/build-docker-runtime.sh kit '${{ matrix.arch.name }}'
           cp scripts/fleet-agent/verify-offline.py kit/
           cp docs/fleet/BETA5_XINCHUANG_ZH.md kit/README.md
           cp docs/fleet/BETA5_OFFLINE_ZH.md kit/INSTALL_ZH.md
@@ -673,7 +677,7 @@ jobs:
         run: |
           docker run --rm --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
             --entrypoint /bin/sh -v "$PWD/kit:/kit:ro" -v "$PWD/scripts/offline-kit:/tests:ro" \
-            offline-rpm-test /tests/test-rpm-offline.sh
+            offline-rpm-test -c 'sh /kit/docker-runtime.sh --verify && sh /tests/test-rpm-offline.sh'
       - name: Pack tested candidate
         if: (github.ref == 'refs/heads/release/fleet-beta.5' || github.ref == 'refs/heads/release/fleet-beta.5-full')
         env:

@@ -1,4 +1,4 @@
-name: Fleet Kylin approved-image acceptance (manual)
+name: Fleet approved vendor image offline checks (manual)
 on:
   workflow_dispatch:
 permissions:
@@ -12,6 +12,16 @@ jobs:
         include:
           - { profile: kylin-v10-amd64, vendor: kylin, family: rpm, runner: ubuntu-24.04, variable: KYLIN_V10_AMD64_IMAGE }
           - { profile: kylin-v10-arm64, vendor: kylin, family: rpm, runner: ubuntu-24.04-arm, variable: KYLIN_V10_ARM64_IMAGE }
+          - { profile: uos-v20-a-amd64, vendor: uos, family: rpm, runner: ubuntu-24.04, variable: UOS_V20_A_AMD64_IMAGE }
+          - { profile: uos-v20-a-arm64, vendor: uos, family: rpm, runner: ubuntu-24.04-arm, variable: UOS_V20_A_ARM64_IMAGE }
+          - { profile: uos-v20-e-amd64, vendor: uos, family: rpm, runner: ubuntu-24.04, variable: UOS_V20_E_AMD64_IMAGE }
+          - { profile: uos-v20-e-arm64, vendor: uos, family: rpm, runner: ubuntu-24.04-arm, variable: UOS_V20_E_ARM64_IMAGE }
+          - { profile: uos-v20-d-amd64, vendor: uos, family: deb, runner: ubuntu-24.04, variable: UOS_V20_D_AMD64_IMAGE }
+          - { profile: uos-v20-d-arm64, vendor: uos, family: deb, runner: ubuntu-24.04-arm, variable: UOS_V20_D_ARM64_IMAGE }
+          - { profile: anolis-23.4-amd64, vendor: anolis, family: rpm, runner: ubuntu-24.04, variable: ANOLIS_23_4_AMD64_IMAGE }
+          - { profile: anolis-23.4-arm64, vendor: anolis, family: rpm, runner: ubuntu-24.04-arm, variable: ANOLIS_23_4_ARM64_IMAGE }
+          - { profile: opencloudos-9-amd64, vendor: opencloudos, family: rpm, runner: ubuntu-24.04, variable: OPENCLOUDOS_9_AMD64_IMAGE }
+          - { profile: opencloudos-9-arm64, vendor: opencloudos, family: rpm, runner: ubuntu-24.04-arm, variable: OPENCLOUDOS_9_ARM64_IMAGE }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:

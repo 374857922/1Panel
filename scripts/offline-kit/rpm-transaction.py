@@ -8,7 +8,7 @@ import dnf.transaction
 
 ALLOWED = {"coreutils","bash","sed","grep","tar","gzip","iproute","util-linux",
            "procps-ng","python3","curl","openssl","ca-certificates","zip",
-           "unzip","findutils","diffutils","gawk"}
+           "unzip","findutils","diffutils","gawk","iptables"}
 
 def main():
     if len(sys.argv) < 4 or os.geteuid() != 0:

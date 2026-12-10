@@ -23,3 +23,10 @@
 ## 完整离线候选发布
 
 v0.1.5-fleet-beta.5 从 release/fleet-beta.5-full 分支构建；麒麟固定此前通过测试的双架构镜像，纳入 RPM 介质矩阵。全部 12 个介质经依赖事务、签名计划预检及独立介质签名后才创建预发布版本。真实 VM 验收仍待完成。
+
+
+## 后续发行版候选
+
+手动工作流 `fleet-vendor-offline.yml` 已加入统信 UOS V20 服务器 A/E（RPM）和 D（DEB）、龙蜥 Anolis OS 23.4、OpenCloudOS 9，均按 amd64 / arm64 分开验收。维护者须在对应 GitHub Actions 仓库变量配置官方 OCI 镜像 digest。缺少镜像或测试失败会明确阻止该候选通过。依赖事务通过后，再用对应发行版真实 VM 执行断网新装和重启验收。候选不进入现有 12 套签名发布矩阵。
+
+后续发行版按同一流程接入，先确认服务器版本、包管理器、基础架构和厂商依赖源，再新增独立候选。保留实际发行版指纹，不用兼容发行版代测。LoongArch、RISC-V 等架构需要另行补齐面板、Updater、Docker 和 Compose 构建及验证，不能复用 amd64 或 arm64 介质。

@@ -19,7 +19,7 @@ apt-get -y --download-only --no-install-recommends \
   -o "Dir::State::status=$status" \
   -o "Dir::Cache::archives=$out/repo" \
   install coreutils bash sed grep tar gzip iproute2 util-linux mount findutils diffutils procps \
-  python3 curl openssl ca-certificates zip unzip
+  python3 curl openssl ca-certificates zip unzip iptables
 rm -rf "$out/repo/partial" "$out/repo/lock"
 (cd "$out/repo" && dpkg-scanpackages --multiversion . /dev/null > Packages)
 test -s "$out/repo/Packages"

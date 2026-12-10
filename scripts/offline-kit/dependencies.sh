@@ -7,7 +7,8 @@ CDPATH=; export CDPATH
 kit=$(cd "$(dirname "$0")" && pwd -P)
 mode=${1:---plan}
 case "$mode" in --plan|--apply) ;; *) echo "usage: dependencies.sh [--plan|--apply]" >&2; exit 2;; esac
-[ "$#" -le 1 ] || exit 2
+[ "$#" -le 2 ] || exit 2
+case "${2:-}" in ""|--with-docker) ;; *) exit 2;; esac
 die() { echo "ERROR: $*" >&2; exit 1; }
 os_value() { sed -n "s/^$1=//p" /etc/os-release | sed 's/^"//;s/"$//'; }
 id=$(os_value ID)
@@ -67,7 +68,9 @@ if command -v python3 >/dev/null 2>&1; then
         die "Existing Python is incompatible; do not replace an administrator-managed interpreter"
     fi
 fi
-command -v docker >/dev/null && docker compose version >/dev/null 2>&1 || die "Existing Docker and Compose V2 required"
+if [ "${2:-}" = --with-docker ] && ! command -v docker >/dev/null 2>&1; then
+    check iptables iptables
+fi
 echo "Profile: $expected; missing packages:${missing:- none}"
 [ "$mode" = --apply ] || exit 0
 [ "$(id -u)" -eq 0 ] || die "Run --apply as root"
@@ -115,6 +118,6 @@ fi
 # shellcheck disable=SC2086
 apt_local -y --no-remove --no-upgrade install $missing
 # Recheck all requirements rather than trusting package-manager exit alone.
-out=$(sh "$0" --plan)
+out=$(sh "$0" --plan "${2:-}")
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -q 'missing packages: none$' || die "Dependencies remain missing"
